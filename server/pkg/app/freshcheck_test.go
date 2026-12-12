@@ -1,0 +1,248 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/romtenma/monasync/pkg/config"
+	"github.com/romtenma/monasync/pkg/dat"
+	"github.com/romtenma/monasync/pkg/syncxml"
+)
+
+// mapDatFetcher は新着チェック用に URL ごとの出来合い結果を出すんや。
+type mapDatFetcher struct {
+	results map[string]*dat.Result
+	errs    map[string]error
+}
+
+func (m mapDatFetcher) Fetch(_ context.Context, threadURL string) (*dat.Result, error) {
+	if err, ok := m.errs[threadURL]; ok {
+		return nil, err
+	}
+	if result, ok := m.results[threadURL]; ok {
+		return result, nil
+	}
+	return nil, errors.New("unexpected fetch: " + threadURL)
+}
+
+func datResultWithPosts(n int) *dat.Result {
+	posts := make([]dat.Post, 0, n)
+	for i := 1; i <= n; i++ {
+		posts = append(posts, dat.Post{Number: i, Name: "名無しさん", Body: "x"})
+	}
+	return &dat.Result{Thread: &dat.Thread{Title: "t", Posts: posts}, Source: dat.SourceDat}
+}
+
+const (
+	freshThreadNew   = "https://example.com/test/read.cgi/board/101/"
+	freshThreadAhead = "https://example.com/test/read.cgi/board/102/"
+	freshThreadKnown = "https://example.com/test/read.cgi/board/103/"
+	freshThreadErr   = "https://example.com/test/read.cgi/board/104/"
+	freshThreadStale = "https://example.com/test/read.cgi/board/105/"
+)
+
+// seed は ChMate の形や：Now は Read の鏡（読み位置）で、
+// Count が既知の総数を運ぶんや。
+func seedFreshThreads(t *testing.T, srv *Server) {
+	t.Helper()
+	req := syncxml.Request{
+		SyncNumber: 0,
+		Entities: syncxml.RequestItems{Threads: []syncxml.RequestThread{
+			{ID: "1", URL: freshThreadNew, Title: "has news", Read: 2, Now: 2, Count: 2},
+			{ID: "2", URL: freshThreadAhead, Title: "store ahead", Read: 1, Now: 1, Count: 10},
+			{ID: "3", URL: freshThreadKnown, Title: "known total covers dat", Read: 3, Now: 3, Count: 8},
+			{ID: "4", URL: freshThreadErr, Title: "fetch fails", Read: 0, Now: 0, Count: 1},
+			{ID: "5", URL: freshThreadStale, Title: "stale cache", Read: 3, Now: 3, Count: 3},
+		}},
+		ThreadGroup: syncxml.RequestGroup{Dirs: []syncxml.RequestDir{{Name: "★", IDList: "1,2,3,4,5"}}},
+	}
+	if _, _, err := srv.store.ReplaceSnapshot(context.Background(), "user", req, 99); err != nil {
+		t.Fatalf("seed ReplaceSnapshot: %v", err)
+	}
+}
+
+// 新着チェックは、生きとるレス総数を max ガード付き進捗更新で
+// Count に畳み込むんや：Count は上がってもええけど、Read と Now —
+// つまり読み位置 — は絶対に動かへんし、何も後ろには戻らへん。
+// 「新着」の判定は既知総数の Count に対してやるで：DAT が
+// Now より大きくても Count 以下なら新着やない。Now は読んだ人が
+// 止まった場所の鏡でしかあらへんからな。
+func TestRunFreshCheck(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	stale := datResultWithPosts(3)
+	stale.Stale = true
+	srv.dat = mapDatFetcher{
+		results: map[string]*dat.Result{
+			freshThreadNew:   datResultWithPosts(5),
+			freshThreadAhead: datResultWithPosts(4),
+			freshThreadKnown: datResultWithPosts(6),
+			freshThreadStale: stale,
+		},
+		errs: map[string]error{
+			freshThreadErr: errors.New("boom"),
+		},
+	}
+	seedFreshThreads(t, srv)
+
+	srv.runFreshCheck(context.Background(), "user", srv.freshEpochOf("user"))
+
+	status := srv.freshStatusSnapshot("user")
+	if status.Running {
+		t.Fatal("job should be finished after runFreshCheck returns")
+	}
+	if status.Total != 5 || status.Checked != 5 {
+		t.Fatalf("total/checked = %d/%d, want 5/5", status.Total, status.Checked)
+	}
+	if status.WithNew != 1 {
+		t.Fatalf("with_new = %d, want 1 (only the count 2→5 thread)", status.WithNew)
+	}
+	if status.Failed != 2 {
+		t.Fatalf("failed = %d, want 2 (fetch error + stale)", status.Failed)
+	}
+
+	ctx := context.Background()
+	assertCounters := func(url string, read, now, count int64) {
+		t.Helper()
+		record, found, err := srv.store.GetThread(ctx, "user", url)
+		if err != nil || !found {
+			t.Fatalf("GetThread %s: found=%v err=%v", url, found, err)
+		}
+		if record.Read != read || record.Now != now || record.Count != count {
+			t.Fatalf("%s counters = %d/%d/%d, want %d/%d/%d", url, record.Read, record.Now, record.Count, read, now, count)
+		}
+	}
+	// 新着レスは Count にだけ畳み込むで。読み位置
+	// （Read/Now）には触らへん — チェックで既読にしたり、
+	// 読んだ人が進んだフリをしたりしたらあかんのや。
+	assertCounters(freshThreadNew, 2, 2, 5)
+	// store の既知総数は DAT より先行っとった（10 > 4）：
+	// max ガードが 10 を守るんや。
+	assertCounters(freshThreadAhead, 1, 1, 10)
+	// DAT（6）は Now（3）を超えるけど既知総数（8）は超えへん：
+	// 新着やないし、Count は 8 のままや。
+	assertCounters(freshThreadKnown, 3, 3, 8)
+	// 失敗したらレコードはそのままやで。
+	assertCounters(freshThreadErr, 0, 0, 1)
+	assertCounters(freshThreadStale, 3, 3, 3)
+}
+
+// blockingDatFetcher は解放されるまで全 fetch を停めるんや。せやからテストが
+// 実行中のジョブを観察できるんやで。
+type blockingDatFetcher struct {
+	release chan struct{}
+}
+
+func (b blockingDatFetcher) Fetch(ctx context.Context, _ string) (*dat.Result, error) {
+	select {
+	case <-b.release:
+		return datResultWithPosts(1), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestFreshCheckStartRejectsConcurrentRunAndReportsStatus(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	fetcher := blockingDatFetcher{release: make(chan struct{})}
+	srv.dat = fetcher
+	seedFreshThreads(t, srv)
+
+	if !srv.startFreshCheck("user") {
+		t.Fatal("first startFreshCheck should start the job")
+	}
+	if srv.startFreshCheck("user") {
+		t.Fatal("second startFreshCheck must be rejected while a job is running")
+	}
+
+	// ステータスエンドポイントは実行中のジョブを JSON で報告するんや。
+	req := httptest.NewRequest(http.MethodGet, "/threads/check-fresh/status", nil)
+	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	rec := httptest.NewRecorder()
+	srv.handleFreshCheckStatus(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status endpoint = %d, want 200", rec.Code)
+	}
+	var decoded freshCheckStatus
+	if err := json.NewDecoder(rec.Body).Decode(&decoded); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
+	if !decoded.Running {
+		t.Fatal("status should report running=true while the job is parked")
+	}
+
+	close(fetcher.release)
+	deadline := time.Now().Add(5 * time.Second)
+	for srv.freshStatusSnapshot("user").Running {
+		if time.Now().After(deadline) {
+			t.Fatal("job did not finish after the fetcher was released")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := srv.freshStatusSnapshot("user").Checked; got != 5 {
+		t.Fatalf("checked = %d, want 5 after release", got)
+	}
+
+	// 開始ハンドラは管理画面へリダイレクトで戻るんや（fetcher は
+	// もう解放済みやから、別のジョブも蹴るで）。
+	post := httptest.NewRequest(http.MethodPost, "/threads/check-fresh", nil)
+	post.Header.Set("Authorization", basicAuth("user", "pass"))
+	postRec := httptest.NewRecorder()
+	srv.handleFreshCheckStart(postRec, post)
+	if postRec.Code != http.StatusSeeOther {
+		t.Fatalf("start handler = %d, want 303", postRec.Code)
+	}
+	// store を閉じる前に、ハンドラが始めたジョブを捌き切るんや。
+	deadline = time.Now().Add(5 * time.Second)
+	for srv.freshStatusSnapshot("user").Running {
+		if time.Now().After(deadline) {
+			t.Fatal("handler-started job did not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// 管理画面そのものの H1 + チェックボタンや：未読数はバッジで出て、
+// ボタンは DAT が配線されとる時だけ出るんや。
+func TestAdminPageShowsUnreadBadgeAndFreshButton(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	srv.dat = stubDatFetcher{result: sampleDatResult()}
+	seedNeighborThreads(t, srv) // B: 既読 1 / レス数 4 → 未読 3； C: 既読 0 / レス数 3 → 未読 3 や
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	rec := httptest.NewRecorder()
+	srv.handleAdminPage(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `data-sort-key="unread"`) {
+		t.Fatal("admin page should have the Unread column")
+	}
+	// （描画された <span> 形式で数えるやつや：裸のクラス名はページの
+	// CSS と保存スクリプトにも出てくるからな。）
+	if got := strings.Count(body, `<span class="unread-badge">3</span>`); got != 2 {
+		t.Fatalf("unread badges showing 3 = %d, want 2 (threads B and C)", got)
+	}
+	if got := strings.Count(body, `class="thread-row has-unread"`); got != 2 {
+		t.Fatalf("has-unread rows = %d, want 2", got)
+	}
+	if !strings.Contains(body, "新着チェック") {
+		t.Fatal("admin page should show the fresh-check button when DAT is available")
+	}
+}

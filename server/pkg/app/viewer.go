@@ -1,0 +1,987 @@
+package app
+
+import (
+	"errors"
+	"html"
+	"html/template"
+	"log"
+	"net/http"
+	neturl "net/url"
+	"strconv"
+	"strings"
+
+	"github.com/romtenma/monasync/pkg/dat"
+	"github.com/romtenma/monasync/pkg/post"
+	"github.com/romtenma/monasync/pkg/store"
+)
+
+type viewerPost struct {
+	Number   int
+	NameHTML template.HTML
+	// NameLink はこのレスの名前（トリップを除く）の投稿者抽出
+	// URL や (WishList 03 / 11)。名前に使えるテキストが無い
+	// ときは "" や。あるときは名前の span がそれで包まれるで
+	NameLink string
+	// TripHTML はトリップ部分（◆…）を描いたやつや
+	// (WishList 11)。トリップが無いレスでは空や。名前とは
+	// 別項目で、TripLink はトリップ単体の抽出 URL や
+	TripHTML template.HTML
+	TripLink string
+	Mail     string
+	// DateHTML はレスの日付/ID 欄をヘッダ行用に描いたやつで、
+	// ID / ワッちょい のトークンが抽出リンクになっとる
+	// (WishList 03)。renderDateHeader が作るもんで、生のレス
+	// データから直接は絶対作らへんで
+	DateHTML template.HTML
+	BodyHTML template.HTML
+	IsNew    bool // この表示の前の既読位置より後に投稿されたレスや
+	Depth    int  // ツリー表示のインデント深さや; ツリー表示以外では 0 や
+	// Context はツリー表示で新しいレスの隣に出る、グレー表示の
+	// アンカー先コピーを示すやつや (ChMate の配置や)。コピーは
+	// ページ上の本物のレスやない: id="resN" を持たへん (本物が
+	// ページで唯一のそれを保持するから、ジャンプは相変わらず
+	// そこに着く) し、ツリー表示の表示済みレス追跡はその id で
+	// article を選ぶから、コピーを表示済みに数えることは
+	// 絶対あらへんで
+	Context bool
+}
+
+type viewerNavLink struct {
+	URL   string
+	Title string
+}
+
+type viewerPageData struct {
+	Title  string
+	URL    string
+	Posts  []viewerPost
+	Total  int
+	JumpTo int // 読み込み時にジャンプするレス番号や; 0 = ジャンプなしや
+	// JumpFragment は "#res<JumpTo>" や (JumpTo が 0 のときは空)。
+	// 表示モード切替リンクがそれを持っとるから、切り替えても
+	// 位置が生き残る: 通常表示を開くと既読位置が末尾まで書き
+	// 戻されるから、その後に要求されたツリー表示は store から
+	// 未読の先頭を導けんくなる — 代わりにブラウザ自身の
+	// フラグメントジャンプがそのレスに着くんや。全既読スレでは
+	// JumpTo は最後のレスで、フラグメントはその着地も切り替え
+	// 越しに保つ。template.URL 型なのは "#" がクエリ文字列へ
+	// エスケープされんようにするためや; 値はジャンプ先の
+	// レス番号だけから作られるで
+	JumpFragment template.URL
+	Stale        bool
+	Archived     bool
+	// PrevUnread / NextUnread は管理リスト順で未読レスのある
+	// 一番近いお気に入りへのリンクや; その側に無いときは nil や
+	PrevUnread *viewerNavLink
+	NextUnread *viewerNavLink
+	// Tree はツリー表示 (レスが返信構造順で、Depth でインデント)
+	// のとき true や。既定の時系列表示とはちゃうで
+	Tree bool
+	// CanPost は書き込みやリンクを出すかどうかや (このサーバーで
+	// 書き込みモジュールが有効なとき)
+	CanPost bool
+	// Filter は有効な投稿者抽出や (WishList 03)。ページがスレ
+	// 全体を出しとるときは nil や
+	Filter *viewerFilterInfo
+	// FontStyle は全体のフォントサイズの断片や (WishList 02)
+	FontStyle template.HTML
+}
+
+// viewerFilterInfo はバナー用に有効な投稿者抽出を説明するやつや:
+// 何を抽出しとるか、何件マッチしたか、スレ全体への戻り方やで
+type viewerFilterInfo struct {
+	Label    string // "ID: xxx" / "ﾜｯﾁｮｲ xxx" / "名前: xxx" (板データ由来のラベルや)
+	Count    int
+	ClearURL string
+}
+
+var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}}</title>
+  {{.FontStyle}}
+  <style>
+    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; color: var(--ink); background: #fbf6ee; padding-bottom: 84px; }
+    .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
+    h1 { font-size: 1.25rem; line-height: 1.4; margin: 8px 0 4px; }
+    /* タイトル見出し自体が「5chで開く」リンクや; リンク色やなく
+       見出し自身の見た目を保つで */
+    h1 a { color: inherit; text-decoration: none; }
+    .notice { padding: 10px 14px; border-left: 4px solid var(--accent); background: rgba(15,118,110,0.08); border-radius: 10px; margin: 10px 0; font-size: 0.92rem; }
+    .warn { border-left-color: #b42318; background: #fff1ef; }
+    /* バーのレイアウトはトップレベル画面のタブバーと同じや:
+       全リンクが等幅セグメント (flex: 1 1 0) で、存在する
+       セグメントが全幅を分け合って、細線で区切られて、横
+       スクロールはあらへん。フォントサイズはビューポートに
+       合わせて伸縮するから、一番詰まったバー (7セグメント)
+       でも 360px のスマホに収まる: 一番広いラベル (← 前の未読や /
+       次の未読や →) は 6.23em (Noto Sans CJK、太字; CJK グリフと
+       矢印は全部 1em、空白は約 0.23em) で、360px ビューポート
+       では 2.2vw = 7.92px より下限の 0.5rem (8px) が勝つから、
+       一番広いラベルは約 49.8px で 51.4px セグメントに収まるんや
+       (リンクの横パディングは 0 や) */
+    nav.floatbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: nowrap; background: rgba(251, 246, 238, 0.97); -webkit-transform: translateZ(0); transform: translateZ(0); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); font-size: clamp(0.5rem, 2.2vw, 0.9rem); box-shadow: 0 -2px 10px rgba(77, 57, 36, 0.08); }
+    nav.floatbar a { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; text-align: center; overflow: hidden; color: var(--accent); font-weight: 700; text-decoration: none; white-space: nowrap; padding: 10px 0; }
+    nav.floatbar a + a { border-left: 1px solid var(--line); }
+    nav.floatbar a:active { background: rgba(15, 118, 110, 0.16); }
+    article.post { background: rgba(255,255,255,0.8); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; }
+    article.post.new { background: #fff6d8; border-color: rgba(180, 120, 20, 0.45); }
+    /* ツリー表示で新しいレスに付くグレー表示のアンカー先コピー
+       や (ChMate の配置): 見て分かる文脈であって、この位置の
+       レスやない — フラットなグレー地に muted なテキストと
+       破線の縁で、ヘッダの番号/名前もアクセントを失うで */
+    article.post.context { background: rgba(107, 98, 88, 0.10); color: var(--muted); border-style: dashed; }
+    article.post.context .post-head, article.post.context .post-head .num, article.post.context .post-head .name { color: var(--muted); }
+    article.post:target { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(15,118,110,0.35); }
+    .new-chip { display: inline-block; padding: 0 6px; border-radius: 999px; background: #b45309; color: #fff; font-size: 0.72rem; font-weight: 700; vertical-align: 1px; }
+    .post-head { font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; word-break: break-all; }
+    .post-head .num { font-weight: 700; color: var(--ink); }
+    .post-head .name { color: var(--accent); font-weight: 700; }
+    /* 名前・トリップ・ID・ワッちょいは個別の抽出リンクや
+       (WishList 03 / 11): 項目ごとに点線下線と余白を持たせて、
+       どこからどこまでが1つのクリック対象か見て分かるように
+       するんや。全部が繋がって反応して見えたらあかんで。
+       padding がタップ領域を広げて、margin が隣の項目との
+       境界を作る。ヘッダ自身の色は保つから、ヘッダはボタン
+       の列やなくヘッダとして読めるままやで */
+    .post-head a.name-link, .post-head a.trip-link, .post-head a.filter-link { text-decoration: none; border-bottom: 1px dotted var(--muted); padding: 2px 4px; margin: 0 1px; border-radius: 4px; }
+    .post-head a.filter-link, .post-head a.trip-link { color: inherit; }
+    .post-head a.name-link:active, .post-head a.trip-link:active, .post-head a.filter-link:active { background: rgba(15, 118, 110, 0.16); }
+    .post-body { line-height: 1.65; word-break: break-word; overflow-wrap: anywhere; }
+    .post-body a { color: #1d4ed8; }
+    /* 画像サムネイルや (WishList 13): 固定枠の中に原寸中継の
+       画像を CSS で縮小して入れる。枠の高さが固定やから、
+       画像が読み込まれてもレイアウトがずれてツリー表示の
+       既読追跡やジャンプ位置が狂うことはあらへんで。
+       モザイクは blur + scale (端の透け防止) で、クリックで
+       鮮明化、もう1回で原寸を開くんや */
+    .thumb-wrap { display: block; width: 160px; height: 120px; margin: 6px 0; border-radius: 8px; overflow: hidden; background: rgba(107, 98, 88, 0.12); }
+    .thumb-wrap img.thumb { width: 100%; height: 100%; object-fit: cover; display: block; cursor: pointer; }
+    .thumb-wrap img.thumb.blurred { filter: blur(14px); transform: scale(1.15); }
+    .tree article.post[data-depth="1"] { margin-left: 14px; }
+    .tree article.post[data-depth="2"] { margin-left: 28px; }
+    .tree article.post[data-depth="3"] { margin-left: 42px; }
+    .tree article.post[data-depth="4"] { margin-left: 56px; }
+    .tree article.post[data-depth="5"] { margin-left: 70px; }
+    .tree article.post[data-depth="6"] { margin-left: 84px; }
+    .tree article.post[data-depth="7"] { margin-left: 98px; }
+    .tree article.post[data-depth="8"] { margin-left: 112px; }
+    .tree article.post[data-depth="9"] { margin-left: 126px; }
+    .tree article.post[data-depth="10"] { margin-left: 140px; }
+  </style>
+  {{if .JumpTo}}
+  <script>
+    // URL のフラグメントは読み手が選んだ明示的な着地や (表示
+    // モード切替が持ち越す); 下で導くジャンプがそれを上書き
+    // したらあかんで
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.location.hash) { return; }
+      const el = document.getElementById('res{{.JumpTo}}');
+      if (el) { el.scrollIntoView(); }
+    });
+  </script>
+  {{end}}
+</head>
+<body>
+  <main class="shell{{if .Tree}} tree{{end}}">
+    <!-- ヘッダナビはあらへん: 常時表示のフロートバーが一覧 /
+         隣 / モード / 書き込みのリンクを持っとるから、ページの
+         上部はタイトルだけや。タイトル自体が「5chで開く」
+         リンクで、ヘッダのリンクと同じ target/rel を持ち、
+         h1 は id="top" を持つ — フロートバーの ↑ 先頭や の
+         ターゲットで、ページにちょうど1つやで -->
+    <h1 id="top"><a href="{{.URL}}" target="_blank" rel="noopener">{{.Title}}</a></h1>
+    {{if .Stale}}<p class="notice warn">新しいの取れんかったから、キャッシュ出しとるで</p>{{end}}
+    {{if .Archived}}<p class="notice">このスレは DAT落ちしとるから、過去ログ倉庫から持ってきたで</p>{{end}}
+    {{if .Filter}}<p class="notice">{{.Filter.Label}} のレスだけ出してるで（{{.Filter.Count}}件） <a href="{{.Filter.ClearURL}}">抽出やめる</a></p>{{end}}
+    {{range .Posts}}
+    <article class="post{{if .IsNew}} new{{end}}{{if .Context}} context{{end}}"{{if not .Context}} id="res{{.Number}}"{{end}} data-depth="{{.Depth}}">
+      <div class="post-head"><span class="num">{{.Number}}</span>{{if .IsNew}} <span class="new-chip">新着</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
+      <div class="post-body">{{.BodyHTML}}</div>
+    </article>
+    {{end}}
+    <!-- フロートバーの ↓ 末尾や リンクは #bottom を狙う; マーカーは
+         最後のレスの後に残る。以前それを持っとったインラインの
+         下部ナビはもうあらへんけどな (常時表示バーで冗長に
+         なったんや) -->
+    <span id="bottom"></span>
+  </main>
+  <nav class="floatbar"><a href="/">← 一覧やで</a>{{if .PrevUnread}}<a href="/thread?url={{urlquery .PrevUnread.URL}}" title="{{.PrevUnread.Title}}">← 前の未読や</a>{{end}}{{if .Tree}}<a href="/thread?url={{urlquery .URL}}&view=normal{{.JumpFragment}}">通常表示やで</a>{{else}}<a href="/thread?url={{urlquery .URL}}&view=tree{{.JumpFragment}}">ツリー表示やで</a>{{end}}{{if .NextUnread}}<a href="/thread?url={{urlquery .NextUnread.URL}}" title="{{.NextUnread.Title}}">次の未読や →</a>{{end}}{{if .CanPost}}<a href="/threads/post?url={{urlquery .URL}}">書き込みや</a>{{end}}<a href="#top">↑ 先頭や</a><a href="#bottom">↓ 末尾や</a></nav>
+  <script>
+    // 画像サムネイルのクリックや (WishList 13): モザイク中は
+    // 鮮明化、鮮明化後は原寸を新規タブで開くんや。取得に
+    // 失敗したサムネイルは枠ごと隠す (壊れた画像アイコンを
+    // 並べへんためや; リンク自体は本文に残っとる)。
+    // error イベントはバブルせえへんから capture で拾うで
+    (() => {
+      document.addEventListener('click', (event) => {
+        const img = event.target.closest('img.thumb');
+        if (!img) { return; }
+        event.preventDefault();
+        if (img.classList.contains('blurred')) {
+          img.classList.remove('blurred');
+        } else if (img.dataset.full) {
+          window.open(img.dataset.full, '_blank', 'noopener');
+        }
+      });
+      document.addEventListener('error', (event) => {
+        const img = event.target;
+        if (img && img.classList && img.classList.contains('thumb')) {
+          const wrap = img.closest('.thumb-wrap');
+          if (wrap) { wrap.style.display = 'none'; }
+        }
+      }, true);
+    })();
+  </script>
+  <script>
+    // iOS WebKit (Safari も iOS Chrome も同じや) は、最初の
+    // フラグメントやスクリプトのジャンプの後、読み手が1回
+    // スクロールするまでこの position:fixed バーを未描画の
+    // ままにすることがある — 手動スクロールが再描画の
+    // トリガーになっとったんや。代わりに、読み込みが落ち着いた
+    // らそのトリガーを供給する: バーの transform を等価な
+    // 表記に切り替えてレイアウトを読むことで合成レイヤーが
+    // 再ラスタライズされて、それからプロパティをスタイル
+    // シートに返す。このスクリプトはバーの後ろに座って、
+    // DOMContentLoaded リスナーをジャンプスクリプトの後で
+    // 登録して、二重のアニメーションフレームでジャンプの
+    // スクロールが先に落ち着くから、2つが競合することは
+    // あらへん; URL にフラグメントがある場合も、フレームが
+    // 走る頃にはブラウザ自身のジャンプは終わっとる。pageshow は
+    // 戻る/進むキャッシュをカバーして、visualViewport の
+    // リサイズはバーの下でブラウザツールバーが伸び縮みする
+    // のをカバーするで
+    (() => {
+      const bar = document.querySelector('nav.floatbar');
+      if (!bar) { return; }
+      let scheduled = false;
+      const repaint = () => {
+        if (scheduled) { return; }
+        scheduled = true;
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            scheduled = false;
+            bar.style.transform = 'translate3d(0, 0, 0)';
+            void bar.offsetHeight;
+            bar.style.transform = '';
+          });
+        });
+      };
+      document.addEventListener('DOMContentLoaded', repaint);
+      window.addEventListener('load', repaint);
+      window.addEventListener('pageshow', repaint);
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', repaint);
+      }
+    })();
+  </script>
+  {{if .Tree}}
+  <script>
+    // ツリー表示: 実際に画面に届いたレスを覚えて一番大きい
+    // やつを報告する。そうしたら表示された分ちょうどが既読に
+    // なる — ChMate の既読の付け方や。ツリー表示のサーバー側
+    // 書き戻しはわざと既読位置に触らへん (レスが並び替わっとる
+    // ときは開くことは読むことやない); 代わりに進めるのが
+    // このスクリプトで、JavaScript が無かったら前と同じく
+    // 何も進まへん。ツリー順では表示番号は連続せえへんけど、
+    // 既読位置は1つの数字やから、報告された最大値がそこまでの
+    // 全部を代表する — ChMate がやるのと同じ数値位置の
+    // トレードオフや。報告は pagehide と ページが隠れたとき
+    // (モバイルブラウザが遷移時に保証するパスや) に、スクロール
+    // 中は間引いて、sendBeacon 経由で出るから、ページを離れる
+    // のがブロックされることはあらへんで
+    (() => {
+      if (!('IntersectionObserver' in window)) { return; }
+      const threadURL = new URLSearchParams(window.location.search).get('url');
+      if (!threadURL) { return; }
+      let maxSeen = 0;
+      let dirty = false;
+      let timer = null;
+      const report = () => {
+        if (!dirty || maxSeen <= 0) { return; }
+        dirty = false;
+        const csrfMatch = document.cookie.match(/(?:^|; )nanjsync_csrf=([^;]*)/);
+        const params = new URLSearchParams({ url: threadURL, seen: String(maxSeen), csrf: csrfMatch ? decodeURIComponent(csrfMatch[1]) : '' });
+        const sent = navigator.sendBeacon ? navigator.sendBeacon('/threads/viewed', params) : false;
+        if (!sent && window.fetch) {
+          window.fetch('/threads/viewed', { method: 'POST', body: params, keepalive: true }).catch(() => {});
+        }
+      };
+      const schedule = () => {
+        if (timer !== null) { return; }
+        timer = window.setTimeout(() => { timer = null; report(); }, 3000);
+      };
+      const noteSeen = (el) => {
+        const n = parseInt(el.id.replace('res', ''), 10);
+        if (!isNaN(n) && n > maxSeen) {
+          maxSeen = n;
+          dirty = true;
+          schedule();
+        }
+      };
+      const observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) { noteSeen(entry.target); }
+        }
+      });
+      const posts = document.querySelectorAll('article.post[id^="res"]');
+      posts.forEach((el) => observer.observe(el));
+      // 戻るボタン (や任意の遷移) で離れると pagehide が発火
+      // して、sendBeacon はページのアンロード中でも届く —
+      // その時点までの読みが報告されるで
+      window.addEventListener('pagehide', report);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') { report(); }
+      });
+      // 戻るボタンで戻ってくると、このページは戻る/進む
+      // キャッシュからスクリプト状態 (maxSeen、observer) が
+      // そのままで復元される — 追跡はそのまま再開や。けど
+      // フリーズ前に間引かれた報告がまだ保留中かもしれんし、
+      // 復元されたスクロール位置が画面にあるものの真実の
+      // 出所や: それに対して見えるレスを再確認して、保留中の
+      // もんを全部流すで
+      window.addEventListener('pageshow', (event) => {
+        if (!event.persisted) { return; }
+        posts.forEach((el) => {
+          const rect = el.getBoundingClientRect();
+          if (rect.bottom > 0 && rect.top < window.innerHeight) { noteSeen(el); }
+        });
+        if (timer !== null) { window.clearTimeout(timer); timer = null; }
+        report();
+      });
+    })();
+  </script>
+  {{end}}
+</body>
+</html>`))
+
+var viewerErrorTmpl = template.Must(template.New("thread-view-error").Parse(`<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>スレ出せんかったわ</title>
+  {{.FontStyle}}
+  <style>
+    body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; background: #fbf6ee; color: #1d1a17; }
+    .shell { width: min(880px, calc(100% - 20px)); margin: 24px auto; }
+    .warn { padding: 12px 16px; border-left: 4px solid #b42318; background: #fff1ef; border-radius: 10px; }
+    a { color: #0f766e; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <p><a href="/">← お気に入り一覧やで</a></p>
+    <div class="warn">
+      <p><strong>{{.Message}}</strong></p>
+      <p>このスレはスマホで開いてや: <a href="{{.URL}}" target="_blank" rel="noopener">{{.URL}}</a></p>
+    </div>
+  </main>
+</body>
+</html>`))
+
+// handleThreadView はお気に入りスレ1件をブラウザに描いて、取得が
+// 成功したら既読位置を store に書き戻すやつや。通常表示はスレを
+// 末尾まで既読にする (v1); ツリー表示は構造を覗くもんや — 新しい
+// レスは読み通すために並んどるんやなく返信ツリーのあちこちに
+// 散らばっとる — せやからその書き戻しは Count を更新するだけで、
+// 既読位置はあった場所のままや。その代わりツリーページは、実際に
+// 表示されたレスを追跡して一番大きいのを /threads/viewed に報告
+// するスクリプトを持っとって、それが表示された分ちょうどだけ
+// 位置を進めるんや (handleThreadViewed を見てや)
+func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+
+	username, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+
+	threadURL := strings.TrimSpace(r.URL.Query().Get("url"))
+	if threadURL == "" {
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+
+	// 見られるのは保存済みお気に入りだけや: viewer が任意の DAT
+	// URL へのオープンプロキシになったらあかんで
+	record, found, err := s.store.GetThread(r.Context(), username, threadURL)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		log.Printf("viewer: スレ取れんかったわ: %v", err)
+		return
+	}
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	oldRead := record.Read
+
+	// 隣の未読スレは、この表示の書き戻しの「前」に保存リストから
+	// 選ぶ。せやないと隣の集合が、ユーザーがお気に入りリストで
+	// 見た未読状態と合わんくなる。findUnreadNeighbors はその
+	// リストをリストページの表示順 (星ランク、次にタイトル) で
+	// 歩くで
+	var prevUnread, nextUnread *store.ThreadRecord
+	if threads, lerr := s.store.ListThreads(r.Context(), username); lerr == nil {
+		prevUnread, nextUnread = findUnreadNeighbors(threads, threadURL)
+	} else {
+		log.Printf("viewer: 隣接スレ用の一覧取れんかったわ: %v", lerr)
+	}
+
+	if s.dat == nil {
+		s.renderViewerError(w, r, http.StatusServiceUnavailable, threadURL, "スレ閲覧はこのサーバーでは使えんのや")
+		return
+	}
+
+	result, err := s.dat.Fetch(r.Context(), threadURL)
+	if err != nil {
+		message := "DAT 取れんかったわ…"
+		if errors.Is(err, dat.ErrForbidden) {
+			message = "5ch 側に取得を拒否されたわ（403）。このスレはスマホで読んでや"
+		} else if errors.Is(err, dat.ErrNotFound) {
+			message = "DAT があらへんかったわ（DAT落ち先にも無いわ）"
+		}
+		log.Printf("viewer: %s 取れんかったわ: %v", threadURL, err)
+		s.renderViewerError(w, r, http.StatusBadGateway, threadURL, message)
+		return
+	}
+
+	// 合計はレス番号単位 (最後のレスの番号) で、保存された
+	// Read/Now/Count の単位や。5ch の DAT ではそれはレス数と
+	// 等しい; 生の形が削除されたレスの行を落とす板 (したらば)
+	// では、生き残ったレスの数はそれを過小評価して、ChMate の
+	// カウンタと単位が混ざってしまうで
+	total := result.Thread.LastPostNumber()
+
+	// ジャンプ先は、この表示の書き戻しの「前」の既読位置から
+	// 決める; 書き戻しの後はスレは末尾まで既読で、ジャンプする
+	// 先はあらへんくなる。3ケースや:
+	//   - 未読レスが残っとる (前の位置があって合計に届いてへん):
+	//     最初の未読レスに着く。
+	//   - 全既読 (前の位置がもう合計をカバーしとる): 最後の
+	//     レスに着く。専用ブラウザが読み通したスレを開く
+	//     やり方や。
+	//   - 初回オープン (前の位置が無い): ジャンプなし — スレは
+	//     先頭から読む。初回オープンは「全既読」やない。まだ
+	//     何も既読にマークされとらんくてもな
+	jumpTo := 0
+	switch {
+	case oldRead >= 1 && oldRead < int64(total):
+		// 最初の未読レスに着く: 既読位置より先の最小のレス
+		// 番号や。(素の数字としての oldRead+1 やない: 番号に
+		// 隙間のある板では、その番号は着く要素の無い削除済み
+		// レスかもしれん。隙間の無いスレでは両者は同じや)
+		for _, post := range result.Thread.Posts {
+			if int64(post.Number) > oldRead {
+				jumpTo = post.Number
+				break
+			}
+		}
+	case total > 0 && oldRead >= int64(total):
+		jumpTo = total
+	}
+
+	// 投稿者抽出 (WishList 03 / 11): ?filter=<kind>&fv=<value>
+	// でページが1人の投稿者のレスに絞られる — 各レスの名前、
+	// トリップ、ID、ワッちょいのリンクがこの URL を作る。
+	// 項目は個別抽出や：名前は名前のみ、トリップはトリップ
+	// のみで絞るで。未知の kind や空の値は抽出では一切
+	// あらへんし、ページは前とまったく同じに全体を描くで
+	filterKind := strings.TrimSpace(r.URL.Query().Get("filter"))
+	filterValue := r.URL.Query().Get("fv")
+	filterActive := filterValue != "" &&
+		(filterKind == "id" || filterKind == "watchoi" || filterKind == "name" || filterKind == "trip")
+	if filterActive {
+		// 抽出中は意味のある着地レスはあらへん: 最初の未読
+		// レスが出とらんかもしれんからな
+		jumpTo = 0
+	}
+
+	// 「新着」の分離 (H2): 書き戻し前の既読位置より後のレスは
+	// 新着で、makeViewerPost がレスごとにマークする (ツリー
+	// 表示では buildTreeViewPosts が自分らのブロックに集める)。
+	// 初めて開かれるスレ (oldRead == 0) は全レスが新着や:
+	// 未読一覧が「未読 N 件」と出しとるのに開いたら何も
+	// 新着やない、は整合せえへんからや (2026-12-11 運用者判断)。
+	// 着地ジャンプだけは初読ではせえへん (先頭から読む)。
+	// この分離は以前は
+	// ページ上部のジャンプリンクナビにも供給しとった; その
+	// ナビはもうあらへん (自動ジャンプがもう最初の新着レスに
+	// 着くから)、せやから境界値はもうテンプレートに渡されへん。
+	// 書き戻し自体は変わっとらんで
+
+	// ツリー表示はレスを返信構造順に並べる。モードはここで
+	// 決める。書き戻しの範囲も決めるからや。表示モードは
+	// ちょうど1つだけあって、全体の既定表示設定に保持される:
+	// このページの明示的な ?view= 切替はその設定を書き換える
+	// (設定フォームも同じ値を編集する)、せやから全スレが同じ
+	// 開き方をして、スレごとのモード記憶はあらへん。明示的な
+	// 切替が無かったら、保存された設定が適用される。切替
+	// リンクが出す正確な値 ("tree" / "normal") だけが切替として
+	// 数えられる: それ以外の ?view= 値は切替やないから、この
+	// 表示を切り替えもせえへんし、全体モードを書き換えも
+	// せえへんで (設定はユーザー別や、WishList 06)
+	// GET の副作用 (表示モード保存・既読進行) は同一オリジン
+	// からの遷移でだけやるんや (決定事項15)。他サイトの <img>
+	// やリンクで既読を潰されへんようにやで。表示自体は
+	// cross-site でもそのまま出す (読むだけは無害や)。
+	sideEffects := sameOriginRequest(r)
+	treeMode := false
+	switch viewParam := r.URL.Query().Get("view"); viewParam {
+	case "tree", "normal":
+		treeMode = viewParam == "tree"
+		if sideEffects {
+			if err := s.store.SetDefaultViewTree(r.Context(), username, treeMode); err != nil {
+				// このページは切り替えたモードで描かれるままや;
+				// 遅れるのは保存されたモードだけや
+				log.Printf("viewer: 表示モード保存できんかったわ: %v", err)
+			}
+		}
+	default:
+		if defaultTree, derr := s.store.DefaultViewTree(r.Context(), username); derr != nil {
+			log.Printf("viewer: 既定の表示設定取れんかったわ: %v", derr)
+		} else {
+			treeMode = defaultTree
+		}
+	}
+
+	if total > 0 && sideEffects {
+		// 書き戻しはレス番号 (位置) で定義されて、表示順では
+		// 絶対あらへん。通常表示はスレを末尾まで既読にする;
+		// ツリー表示はしたらあかん — レスが並び替わっとるから、
+		// 開くことは新しいレスを読んだことにはならへん。保存
+		// された Read/Now をそのまま返す (max-merge はそれらに
+		// 触らへん) して、Count だけを取得した合計に更新する。
+		// 新着チェックがやるのと同じやで
+		readPos, nowPos := int64(total), int64(total)
+		if treeMode || filterActive {
+			// ツリー表示はレスを並び替えるし、抽出は1人の
+			// 投稿者の分だけ出すから、どっちを開いてもスレを
+			// 読み通したことにはならへん: 両方とも既読位置は
+			// そのままにして、Count だけ更新するで
+			readPos, nowPos = oldRead, record.Now
+		}
+		if _, err := s.store.UpdateThreadProgress(r.Context(), username, threadURL, readPos, nowPos, int64(total)); err != nil {
+			// ページ自体は問題あらへん; 遅れるのは共有の既読
+			// 位置だけや。ログして続けるで
+			log.Printf("viewer: %s への書き戻しできんかったわ: %v", threadURL, err)
+		}
+	}
+
+	title := result.Thread.Title
+	if title == "" {
+		title = record.Title
+	}
+
+	// 画像サムネイルの設定や (WishList 13)。設定はユーザー別で
+	// 全スレ共通の1つだけや (表示関係は全体で1つの状態の原則)。
+	// 中継モジュールが無効なサーバーでは、設定が ON でも
+	// サムネイル要素は出さへん (壊れた画像を並べへんためや)。
+	renderOpts := dat.RenderOptions{}
+	if s.thumbs != nil {
+		if enabled, terr := s.store.ThumbEnabled(r.Context(), username); terr != nil {
+			log.Printf("viewer: サムネイル設定取れんかったわ: %v", terr)
+		} else {
+			renderOpts.Thumbs = enabled
+		}
+		if renderOpts.Thumbs {
+			if mosaic, terr := s.store.ThumbMosaic(r.Context(), username); terr != nil {
+				log.Printf("viewer: モザイク設定取れんかったわ: %v", terr)
+				renderOpts.Mosaic = true
+			} else {
+				renderOpts.Mosaic = mosaic
+			}
+		}
+	}
+
+	// ツリー表示は同じレスを時系列やなく返信構造順に出す。新着の
+	// 分離、ジャンプ先、#resN の id は通常表示と共有やから、
+	// アンカーは両方で効き続ける; 違うのは順序と書き戻しの
+	// 範囲 (上記) だけやで
+	posts := make([]viewerPost, 0, total)
+	switch {
+	case filterActive:
+		// 抽出はマッチしたレスのフラットな時系列リストや —
+		// ツリーモードでもな: フィルタしたツリーはマッチを
+		// 親の下に埋めてしまう。それは抽出の目的と正反対や
+		for _, post := range result.Thread.Posts {
+			if postMatchesFilter(post, filterKind, filterValue) {
+				posts = append(posts, makeViewerPost(post, oldRead, threadURL, renderOpts))
+			}
+		}
+	case treeMode:
+		posts = buildTreeViewPosts(result.Thread.Posts, oldRead, threadURL, renderOpts)
+	default:
+		for _, post := range result.Thread.Posts {
+			posts = append(posts, makeViewerPost(post, oldRead, threadURL, renderOpts))
+		}
+	}
+
+	var filterInfo *viewerFilterInfo
+	if filterActive {
+		filterInfo = &viewerFilterInfo{
+			Label:    filterLabel(filterKind, filterValue),
+			Count:    len(posts),
+			ClearURL: "/thread?url=" + neturl.QueryEscape(threadURL),
+		}
+	}
+
+	var jumpFragment template.URL
+	if jumpTo > 0 {
+		jumpFragment = template.URL("#res" + strconv.Itoa(jumpTo))
+	}
+
+	data := viewerPageData{
+		Title:        title,
+		URL:          threadURL,
+		Posts:        posts,
+		Total:        total,
+		JumpTo:       jumpTo,
+		JumpFragment: jumpFragment,
+		Stale:        result.Stale,
+		Archived:     result.Source == dat.SourceOyster,
+		Tree:         treeMode && !filterActive,
+		CanPost:      s.posterFactory != nil && post.PostableThreadURL(threadURL),
+		Filter:       filterInfo,
+		FontStyle:    s.fontStyle(r.Context()),
+	}
+	if prevUnread != nil {
+		data.PrevUnread = &viewerNavLink{URL: prevUnread.URL, Title: prevUnread.Title}
+	}
+	if nextUnread != nil {
+		data.NextUnread = &viewerNavLink{URL: nextUnread.URL, Title: nextUnread.Title}
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := viewerPageTmpl.Execute(w, data); err != nil {
+		log.Printf("スレ画面描けんかったわ: %v", err)
+	}
+}
+
+// handleThreadViewed はツリー表示の「実際に表示されたレス」の
+// 報告を受け取って、スレの既読位置を読み手の画面が出した最大の
+// レス番号まで進めるやつや。ツリー表示自体はページを開いても
+// 位置を絶対進めへん (レスが並び替わっとるから、開くことは
+// 読むことやない); 代わりにそのスクリプトが、どのレスが
+// ビューポートに入ったかを追跡して最大値をここに報告する。
+// ChMate が表示されたレスを覚えてちょうどその分を既読にする
+// やり方や。位置は1つの数字やから、古い位置と報告された最大値
+// の間のレスは、ツリー順が画面に置かんかったとしてもそれで
+// カバーされる — ChMate がやるのと同じ数値位置のトレード
+// オフや。マージは store の通常の max-merge (巻き戻しなし) で、
+// 報告は保存された Count にクランプされて、Now は既読位置に
+// 従う。WebUI 専用や: ここは何も同期 API に触らへんで
+func (s *Server) handleThreadViewed(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+
+	username, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+
+	// sendBeacon は値をフォーム符号化で post する (ボディか
+	// クエリ文字列で); FormValue は両方をカバーするで
+	threadURL := strings.TrimSpace(r.FormValue("url"))
+	seen, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("seen")), 10, 64)
+	if threadURL == "" || err != nil || seen < 0 {
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+
+	// 報告できるのは保存済みお気に入りだけや。viewer 自身と
+	// 同じや: このエンドポイントが読み手自身のリストの外の
+	// スレを作ったり触ったりしたらあかんで
+	record, found, err := s.store.GetThread(r.Context(), username, threadURL)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		log.Printf("viewed: スレ取れんかったわ: %v", err)
+		return
+	}
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+
+	// 保存された Count にクランプする: クライアントが見られた
+	// のはサーバーが知っとるレスだけやし、末尾を越えた報告が
+	// max-merge 経由で Count を膨らましたらあかんで
+	if seen > record.Count {
+		seen = record.Count
+	}
+	if seen > record.Read {
+		if _, err := s.store.UpdateThreadProgress(r.Context(), username, threadURL, seen, seen, record.Count); err != nil {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			log.Printf("viewed: %s への書き戻しできんかったわ: %v", threadURL, err)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// buildTreeViewPosts はツリー表示のレスリストを、ChMate が
+// 新着のあるスレを出すやり方で組み立てるやつや:
+//
+//   - 既読部分 (oldRead までのレス番号) は dat.BuildTree の
+//     素の返信ツリーを、確立したルール (レスの親はその最初の
+//     アンカーや) の下で保つ。既読レスの親は常にその前に
+//     来るから、既読部分はそれだけで完全なツリーや。
+//   - 新着 (oldRead を越えた番号) はそのツリーには入らへん
+//     — 入ったら、新しい返信は親がおる場所に埋もれてしまう。
+//     代わりに既読部分の後ろに、自分らの
+//     森として続く。同じ親ルールを新着だけに絞って作るんや:
+//     最初のアンカーが別の新着を指す新着は、その本物のレスの
+//     下に巣食うから、新着同士で返信構造を保つ。
+//   - 最初のアンカーが既読部分のレスを指す新着は巣食えへん
+//     (親が森の外におる)、せやから森のルートになって、その
+//     既読レスがグレー表示の文脈コピーとして直前に付く。
+//     何への返信かが新着自身の位置で見えるようにな; ルートと
+//     その部分木全体は1段深く出て、コピーの下にその返信として
+//     ぶら下がる。コピーは Context マーク付きや: テンプレートは
+//     それに id を付けへん (本物が唯一の #resN を保持するから、
+//     ジャンプと表示済みレス追跡は影響を受けへん) し、深さ 0 に
+//     座る。アンカーが無い、不正、存在せえへんレスを指す新着は、
+//     コピー無しの深さ 0 の素のルートや。
+//
+// 前の位置が無い (初読) か新着が無い場合、結果は全レスへの素の
+// BuildTree で、前とまったく同じや — 初読は1つのツリーや
+// (全レスに新着マークは付くけどな)
+func buildTreeViewPosts(all []dat.Post, oldRead int64, threadURL string, renderOpts dat.RenderOptions) []viewerPost {
+	plain := func() []viewerPost {
+		entries := dat.BuildTree(all)
+		posts := make([]viewerPost, 0, len(entries))
+		for _, entry := range entries {
+			post := makeViewerPost(entry.Post, oldRead, threadURL, renderOpts)
+			post.Depth = entry.Depth
+			posts = append(posts, post)
+		}
+		return posts
+	}
+	if oldRead < 1 {
+		return plain()
+	}
+
+	// レスを既読境界で分ける。重複した番号は先勝ちで解決する。
+	// BuildTree が適用するのと同じルールやから、下の検索マップは
+	// ツリー自身の見方と一致するで
+	byNumber := make(map[int]dat.Post, len(all))
+	readPosts := make([]dat.Post, 0, len(all))
+	var newPosts []dat.Post
+	for _, post := range all {
+		if _, dup := byNumber[post.Number]; dup {
+			continue
+		}
+		byNumber[post.Number] = post
+		if int64(post.Number) > oldRead {
+			newPosts = append(newPosts, post)
+		} else {
+			readPosts = append(readPosts, post)
+		}
+	}
+	if len(newPosts) == 0 {
+		return plain()
+	}
+
+	posts := make([]viewerPost, 0, len(all)+len(newPosts))
+	for _, entry := range dat.BuildTree(readPosts) {
+		post := makeViewerPost(entry.Post, oldRead, threadURL, renderOpts)
+		post.Depth = entry.Depth
+		posts = append(posts, post)
+	}
+	// 新着は自分らの森を作る: 新着だけへの BuildTree は確立した
+	// 親ルールをブロック内に適用するから、別の新着にアンカーした
+	// 新着はその本物のレスの下に巣食って、コピーは作られへん。
+	// 既読部分にアンカーした新着はこの森のルートとして出てくる
+	// (対象が集合の外におる); 最初のアンカーで識別されて、既読の
+	// 対象が文脈コピーとして前に付き、ルートはその部分木全体と
+	// 一緒に1段深くずれる。エントリは前順やから、ルートの部分木は
+	// 次の深さ 0 エントリまでのエントリの並びで、1つのシフト値が
+	// それをカバーするで
+	shift := 0
+	for _, entry := range dat.BuildTree(newPosts) {
+		if entry.Depth == 0 {
+			shift = 0
+			if target := dat.FirstAnchor(entry.Post.Body); target >= 1 && target < entry.Post.Number && int64(target) <= oldRead {
+				if targetPost, ok := byNumber[target]; ok {
+					contextCopy := makeViewerPost(targetPost, oldRead, threadURL, renderOpts)
+					contextCopy.IsNew = false
+					contextCopy.Context = true
+					posts = append(posts, contextCopy)
+					shift = 1
+				}
+			}
+		}
+		post := makeViewerPost(entry.Post, oldRead, threadURL, renderOpts)
+		depth := entry.Depth + shift
+		if depth > dat.MaxTreeDepth {
+			depth = dat.MaxTreeDepth
+		}
+		post.Depth = depth
+		posts = append(posts, post)
+	}
+	return posts
+}
+
+// makeViewerPost はパースしたレス1件をそのビューモデルに変換
+// するやつや。oldRead はこの表示の書き戻し前の既読位置で、
+// 新着マークを決める。threadURL はスレ自身の URL で、ヘッダの
+// 抽出リンク (WishList 03) はそれに対して作られるで
+func makeViewerPost(post dat.Post, oldRead int64, threadURL string, renderOpts dat.RenderOptions) viewerPost {
+	// 名前とトリップは別項目や (WishList 11)：名前部分と
+	// トリップ部分を分けて描いて、それぞれ単体の抽出リンクを
+	// 付けるで。分割は dat.SplitNameField が生フィールドで
+	// 行い、各断片は RenderName のホワイトリストを通るから、
+	// 安全設計は緩まへんで
+	nameRaw, tripRaw := dat.SplitNameField(post.Name)
+	vp := viewerPost{
+		Number:   post.Number,
+		NameHTML: template.HTML(dat.RenderName(strings.TrimRight(nameRaw, " "))),
+		NameLink: filterURL(threadURL, "name", dat.NameKey(post.Name)),
+		Mail:     post.Mail,
+		DateHTML: renderDateHeader(post.Date, threadURL),
+		BodyHTML: template.HTML(dat.RenderBodyWithOptions(post.Body, renderOpts)),
+		IsNew:    int64(post.Number) > oldRead,
+	}
+	if tripRaw != "" {
+		vp.TripHTML = template.HTML(dat.RenderName(tripRaw))
+		vp.TripLink = filterURL(threadURL, "trip", dat.TripKey(post.Name))
+	}
+	return vp
+}
+
+// filterURL はキー1つ分の投稿者抽出 URL を作るやつや: スレ
+// ページを、ヘッダがこの名前 / トリップ / ID / ワッちょいを
+// 持つレスに絞ったもんや。空の値は抽出が無くて "" を生む
+// (リンクは描かれへん)
+func filterURL(threadURL, kind, value string) string {
+	if value == "" {
+		return ""
+	}
+	query := neturl.Values{}
+	query.Set("url", threadURL)
+	query.Set("filter", kind)
+	query.Set("fv", value)
+	return "/thread?" + query.Encode()
+}
+
+// renderDateHeader はレスの日付/ID 欄をヘッダ行用に描くやつや。
+// ID と ワッちょい のトークンは抽出リンクになる。どっちの
+// トークンも無い欄は verbatim (エスケープ済み) で描かれる。
+// 抽出が存在する前の素の欄とまったく同じや; トークンがある
+// 場合は、行は分解された部分から再組み立てされる — 日付
+// テキスト (と他のトークン。例: BE 値。それらは主要部に
+// 残る)、次にリンクされた識別子やで
+func renderDateHeader(date, threadURL string) template.HTML {
+	parts := dat.SplitHeader(date)
+	if parts.ID == "" && parts.Watchoi == "" {
+		return template.HTML(html.EscapeString(date))
+	}
+	var b strings.Builder
+	b.WriteString(html.EscapeString(parts.Main))
+	if parts.ID != "" {
+		b.WriteString(" ID:")
+		b.WriteString(filterLinkHTML(filterURL(threadURL, "id", parts.ID), parts.ID))
+	}
+	if parts.Watchoi != "" {
+		b.WriteString(" ﾜｯﾁｮｲ ")
+		b.WriteString(filterLinkHTML(filterURL(threadURL, "watchoi", parts.Watchoi), parts.Watchoi))
+	}
+	return template.HTML(b.String())
+}
+
+// filterLinkHTML はレスヘッダ内の抽出リンク1つや
+func filterLinkHTML(href, text string) string {
+	return `<a class="filter-link" href="` + html.EscapeString(href) + `">` + html.EscapeString(text) + `</a>`
+}
+
+// postMatchesFilter は、レスが抽出キーの指す投稿者のものか
+// どうかを返すやつや
+func postMatchesFilter(post dat.Post, kind, value string) bool {
+	switch kind {
+	case "id":
+		return dat.SplitHeader(post.Date).ID == value
+	case "watchoi":
+		return dat.SplitHeader(post.Date).Watchoi == value
+	case "name":
+		return dat.NameKey(post.Name) == value
+	case "trip":
+		return dat.TripKey(post.Name) == value
+	}
+	return false
+}
+
+// filterLabel はバナー用に抽出に名前を付けるやつや
+func filterLabel(kind, value string) string {
+	switch kind {
+	case "id":
+		return "ID: " + value
+	case "watchoi":
+		return "ﾜｯﾁｮｲ " + value
+	case "name":
+		return "名前: " + value
+	case "trip":
+		return "トリップ: " + value
+	}
+	return value
+}
+
+// findUnreadNeighbors は、currentURL の前後でまだ未読レスのある
+// 一番近いスレを返すやつや。お気に入りを管理リストの表示順
+// (sortThreadsForDisplay: 星ランクグループ、次にタイトル) で
+// 歩くから、前/次リンクはリストページが出すのと同じ順序で
+// 未読スレをたどる。今のスレ自身は絶対返されへんし、その側に
+// 未読スレが存在せえへん場合 (か currentURL がリストに
+// まったく無い場合) はどっちの結果も nil やで
+func findUnreadNeighbors(threads []store.ThreadRecord, currentURL string) (prev, next *store.ThreadRecord) {
+	ordered := make([]store.ThreadRecord, len(threads))
+	copy(ordered, threads)
+	sortThreadsForDisplay(ordered)
+
+	index := -1
+	for i, record := range ordered {
+		if record.URL == currentURL {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return nil, nil
+	}
+	for i := index - 1; i >= 0; i-- {
+		if ordered[i].Unread() > 0 {
+			prev = &ordered[i]
+			break
+		}
+	}
+	for i := index + 1; i < len(ordered); i++ {
+		if ordered[i].Unread() > 0 {
+			next = &ordered[i]
+			break
+		}
+	}
+	return prev, next
+}
+
+type viewerErrorData struct {
+	URL       string
+	Message   string
+	FontStyle template.HTML
+}
+
+func (s *Server) renderViewerError(w http.ResponseWriter, r *http.Request, status int, threadURL, message string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := viewerErrorTmpl.Execute(w, viewerErrorData{URL: threadURL, Message: message, FontStyle: s.fontStyle(r.Context())}); err != nil {
+		log.Printf("スレのエラー画面描けんかったわ: %v", err)
+	}
+}

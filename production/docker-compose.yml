@@ -1,0 +1,37 @@
+services:
+  nanjsync:
+    build:
+      # ビルドコンテキストは1つ上（リポジトリのルート）。Dockerfile 内では
+      # server/ 以下がフォークのソースになる
+      context: ..
+      dockerfile: production/Dockerfile
+    container_name: nanjsync
+    restart: unless-stopped
+    # .env の中身は全部コンテナへ渡す (env_file)。接尾辞付きの
+    # ユーザー別資格 (UPLIFT_EMAIL_<ユーザー名> 等、将来の
+    # DONGURI_*_<ユーザー名> も) は名前を列挙できへんから、
+    # environment: への列挙方式やと届かへんのや。
+    env_file:
+      - .env
+    # --dump-xml は付けない（お気に入り一覧がログに残るため）
+    # ここに書いた値は env_file より優先される (コンテナ内の
+    # 配置を固定する分だけや)。
+    environment:
+      MONASYNC_ADDR: ":8081"
+      MONASYNC_DB_PATH: "/work/data/monasync.db"
+      # WebUI 閲覧用 DAT キャッシュは同期 DB とは別ファイルにする
+      # （同期 DB のバックアップを太らせないため）
+      MONASYNC_DAT_CACHE_PATH: "/work/data/dat_cache.db"
+      # 画像サムネイル中継のキャッシュも別ファイルにする
+      # （使い捨てで、ユーザーあたり 100MB まで）
+      MONASYNC_THUMB_CACHE_PATH: "/work/data/thumb_cache.db"
+      MONASYNC_DAILY_LIMIT: "99"
+    ports:
+      # 待ち受けは既定で全アドレス。絞る場合は .env に BIND_IP を書く
+      # （例: BIND_IP=192.168.1.10 で自宅 LAN のアドレスだけに絞る）
+      - "${BIND_IP:-0.0.0.0}:8081:8081"
+    volumes:
+      - nanjsync_data:/work/data
+
+volumes:
+  nanjsync_data:
