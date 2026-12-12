@@ -3,16 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>なんJ Sync（NanJ-Sync）</title>
+<title>nanjsync.cool-r32.com</title>
 <style>
-body{font-family:sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.8;color:#222}
-h1{font-size:1.8rem}h2{font-size:1.2rem;margin-top:2em}
-a{color:#0969da}.btn{display:inline-block;background:#0969da;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none}
-ul{padding-left:1.2em}
+body{background:#808080;color:#000;font-family:Verdana,Arial,sans-serif;font-size:12px;margin:0}
+.wrap{width:900px;max-width:96%;margin:0 auto;background:#d3d3d3;padding:10px 16px 20px}
+h1{font-size:28px;margin:6px 0 2px}
+.nav{border-bottom:3px solid #ff6600;padding:4px 0;font-weight:bold}
+.nav a{color:#000;text-decoration:none;margin-right:14px}
+.nav a:hover{color:#ff6600}
+h2.page{font-size:22px;margin:14px 0 10px}
+.cols{display:flex;gap:0}
+.left{width:180px;padding-right:14px;border-right:3px solid #ff6600}
+.center{flex:1;padding:0 16px}
+.right{width:180px;padding-left:14px}
+.bar{background:#666;color:#fff;font-weight:bold;padding:4px 8px;margin:0 0 10px}
+.bar2{background:#444;color:#fff;font-weight:bold;padding:4px 8px;margin:14px 0 10px}
+.left p.en{font-weight:bold;font-size:11px}
+.left ul,.right ul{list-style:none;padding:0;margin:0;text-align:right}
+.right ul{text-align:center}
+.left a,.right a{color:#000;text-decoration:none}
+.left a:hover,.right a:hover{color:#ff6600}
+.diary{border:1px solid #999;background:#e8e8e8;padding:10px;height:260px;overflow:auto}
+.diary h3{margin:0 0 4px;font-size:13px}
+.diary h3:before{content:"■ ";color:#ff6600}
+.date{font-weight:bold}
+.btn{display:inline-block;background:#000;color:#ff6600;border:2px solid #ff6600;padding:8px 14px;font-weight:bold;text-decoration:none;margin-top:10px}
+.footer{text-align:center;font-size:11px;margin-top:24px}
+@media(max-width:700px){.cols{flex-direction:column}.left,.right{width:auto;border:none;padding:0}}
 </style>
 </head>
 <body>
-<h1>なんJ Sync（NanJ-Sync）</h1>
+<div class="wrap">
+<h1>nanjsync.cool-r32.com</h1>
+<div class="nav"><a href="./">＞Home</a><a href="https://github.com/cool-r32/NanJ-Sync">＞GitHub</a><a href="https://github.com/cool-r32/NanJ-Sync/blob/main/CHANGELOG.md">＞Changelog</a><a href="https://github.com/cool-r32/NanJ-Sync/blob/main/README.md">＞README</a></div>
+<h2 class="page">Home.</h2>
+<div class="cols">
+<div class="left">
+<p class="en">This website is distributed from my home server. This website is written about NanJ-Sync, a self-hosted Sync2ch server.</p>
+<ul>
+<li><a href="https://github.com/cool-r32/NanJ-Sync">GitHub.</a></li>
+<li><a href="https://github.com/cool-r32/NanJ-Sync/blob/main/README.md">README.</a></li>
+<li><a href="https://github.com/cool-r32/NanJ-Sync/blob/main/CHANGELOG.md">Changelog.</a></li>
+<li><a href="https://github.com/cool-r32/NanJ-Sync/releases">Releases.</a></li>
+</ul>
+</div>
+<div class="center">
+<p class="bar">NanJ-Sync.</p>
 <p>ChMate・Sikiのお気に入りと未読位置を、Sync2ch方式で自前サーバーに同期するツールです。MonaSyncのフォークで、WebUIでの閲覧・書き込みにも対応しています。</p>
 <p><a class="btn" href="https://github.com/cool-r32/NanJ-Sync">GitHubで見る</a></p>
 <h2>できること</h2>
@@ -28,8 +64,33 @@ ul{padding-left:1.2em}
 <li>UPLIFTでの書き込みにも対応</li>
 <li>表示は全部猛虎弁です（趣味）</li>
 </ul>
-<h2>注意</h2>
-<p>自宅・身内運用前提です。不特定多数への開放は想定していません。接続先は必ず <code>/api/sync</code> を使ってください（<code>/api/sync3</code> はChMateが取り込めず、お気に入りが全消えします）。</p>
+<p class="bar">Master's talk.</p>
+<div class="diary">
+<p><span class="date">2026/12/12</span></p>
+<h3>v1.0.0</h3>
+<p>複数ユーザー対応、どんぐり対応、画像サムネイル、個別抽出を追加しました。公開リポジトリを作り直して、履歴も綺麗にしました。</p>
+<p><span class="date">2026/12/09</span></p>
+<h3>公開</h3>
+<p>初public。Sync2chの代替として、自宅サーバーで動く同期サーバーを公開しました。</p>
+</div>
+<p><strong>注意：</strong>自宅・身内運用前提です。不特定多数への開放は想定していません。接続先は必ず <code>/api/sync</code> を使ってください（<code>/api/sync3</code> はChMateが取り込めず、お気に入りが全消えします）。</p>
 <p>原作は <a href="https://github.com/romtenma/monasync">RomTenmaさんのMonaSync</a> です。ありがとうございます。</p>
+</div>
+<div class="right">
+<p class="bar2">Quick Links.</p>
+<ul>
+<li><a href="https://github.com/cool-r32/NanJ-Sync">GitHub</a></li>
+<li><a href="https://github.com/romtenma/monasync">MonaSync</a></li>
+<li><a href="https://github.com/cool-r32/NanJ-Sync/releases/tag/v1.0.0">v1.0.0</a></li>
+</ul>
+<p class="bar2">More info.</p>
+<ul>
+<li><a href="https://github.com/cool-r32/NanJ-Sync/blob/main/CHANGELOG.md">Changelog</a></li>
+<li><a href="https://github.com/cool-r32/NanJ-Sync/blob/main/production/README.md">導入手順</a></li>
+</ul>
+</div>
+</div>
+<p class="footer">Copyright © 2002-26 cool_r32 All Rights Reserved.</p>
+</div>
 </body>
 </html>
