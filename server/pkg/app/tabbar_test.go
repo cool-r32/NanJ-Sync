@@ -84,6 +84,7 @@ func TestTabBarHTMLMarksActiveAndCounts(t *testing.T) {
 		`<a href="/unread" class="active" aria-current="page">未読やん<span class="tab-count">646</span></a>`,
 		`<a href="/boards">板やん</a>`,
 		`<a href="/trash">ゴミ箱やん</a>`,
+		`<a href="/history">履歴やん</a>`,
 		`<a href="/settings">設定やん</a>`,
 	} {
 		if !strings.Contains(html, want) {
@@ -107,6 +108,7 @@ func TestTabBarOnTopLevelPages(t *testing.T) {
 		{"unread", "/unread", srv.handleUnreadPage, `<a href="/unread" class="active" aria-current="page">未読`},
 		{"boards", "/boards", srv.handleBoardsPage, `<a href="/boards" class="active" aria-current="page">板やん</a>`},
 		{"trash", "/trash", srv.handleTrashPage, `<a href="/trash" class="active" aria-current="page">ゴミ箱やん</a>`},
+		{"history", "/history", srv.handleHistoryPage, `<a href="/history" class="active" aria-current="page">履歴やん</a>`},
 		{"settings", "/settings", srv.handleSettings, `<a href="/settings" class="active" aria-current="page">設定やん</a>`},
 	}
 	for _, page := range pages {
@@ -123,6 +125,19 @@ func TestTabBarOnTopLevelPages(t *testing.T) {
 		if !strings.Contains(body, `<span class="tab-count">12</span>`) {
 			t.Fatalf("%s: tab bar should show the total unread count 12", page.name)
 		}
+	}
+}
+
+// タブのラベルは狭い画面で折り返すことや。6 タブになって
+// 「ゴミ箱やん」が 320〜390px 幅の画面に1行で収まらへんから、
+// nowrap やと隣のタブへはみ出して文字が重なるんや
+// (WishList 18 のセルフレビューで発覚)。折り返し可なら
+// バーが少し高くなるだけで済むで
+func TestTabBarLabelsWrapOnNarrowScreens(t *testing.T) {
+	rule := tabBarCSS[strings.Index(tabBarCSS, "nav.tabbar a {"):]
+	rule = rule[:strings.Index(rule, "}")]
+	if strings.Contains(rule, "white-space: nowrap") {
+		t.Errorf("tab bar labels must be allowed to wrap (6 tabs overflow on narrow phones with nowrap)")
 	}
 }
 
@@ -360,5 +375,26 @@ func TestHandleBoardPageTabBar(t *testing.T) {
 	}
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+}
+
+// WishList 19: 未読一覧も生 URL の行を出さへん — タイトルと板名だけや。
+func TestHandleUnreadPageHidesRawThreadURL(t *testing.T) {
+	srv := newTabBarTestServer(t)
+
+	code, _, body := doGet(t, srv, "/unread", srv.handleUnreadPage)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	for _, url := range []string{
+		"https://example.com/test/read.cgi/software/200/",
+		"https://example.com/test/read.cgi/game/300/",
+	} {
+		if strings.Contains(body, `<div class="url">`+url+`</div>`) {
+			t.Errorf("unread page still shows the raw thread URL line %q", url)
+		}
+	}
+	if !strings.Contains(body, "Beta thread") {
+		t.Errorf("unread page should still list the thread title")
 	}
 }

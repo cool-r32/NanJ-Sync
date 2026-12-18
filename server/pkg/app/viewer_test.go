@@ -15,10 +15,29 @@ import (
 type stubDatFetcher struct {
 	result *dat.Result
 	err    error
+	// cached は FetchCached が返すやつや; nil なら未ヒットや。
+	// fetchCalls / cachedCalls は呼ばれた回数を数えるための
+	// カウンタで、渡されとらんかったら数えへんで。
+	cached      *dat.Result
+	fetchCalls  *int
+	cachedCalls *int
 }
 
 func (s stubDatFetcher) Fetch(_ context.Context, _ string) (*dat.Result, error) {
+	if s.fetchCalls != nil {
+		*s.fetchCalls++
+	}
 	return s.result, s.err
+}
+
+func (s stubDatFetcher) FetchCached(_ context.Context, _ string) (*dat.Result, bool, error) {
+	if s.cachedCalls != nil {
+		*s.cachedCalls++
+	}
+	if s.cached == nil {
+		return nil, false, nil
+	}
+	return s.cached, true, nil
 }
 
 const viewerThreadURL = "https://example.com/test/read.cgi/board/100/"

@@ -28,6 +28,9 @@ import (
 // スタブに差し替えられるようインターフェースにしとるで
 type datFetcher interface {
 	Fetch(ctx context.Context, threadURL string) (*dat.Result, error)
+	// FetchCached はキャッシュにある DAT だけを返すやつや:
+	// ネットワークには一切触らへん。無かったら (nil, false, nil) やで
+	FetchCached(ctx context.Context, threadURL string) (*dat.Result, bool, error)
 }
 
 // subjectFetcher は板ページが使う dat.Service の部分や:
@@ -65,6 +68,9 @@ type threadPoster interface {
 	Post(ctx context.Context, threadURL, name, mail, message string) (*post.Result, error)
 	PostWithOptions(ctx context.Context, threadURL, name, mail, message string, opts post.PostOptions) (*post.Result, error)
 	Confirm(ctx context.Context, token string) (*post.Result, error)
+	// CreateThread は板に新しいスレッドを立てるやつや
+	// (WishList 16)。boardURL は板トップ URL や。
+	CreateThread(ctx context.Context, boardURL, subject, name, mail, message string, opts post.PostOptions) (*post.Result, error)
 	// UpliftEnabled は UPLIFT 会員が設定済みかどうかを返す
 	// やつや。それが書き込みフォームにレスごとのチェック
 	// ボックスを出す条件や (WishList 08)
@@ -205,6 +211,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/boards/menu", s.handleMenuPage)
 	mux.HandleFunc("/board", s.handleBoardPage)
 	mux.HandleFunc("/trash", s.handleTrashPage)
+	mux.HandleFunc("/history", s.handleHistoryPage)
 	mux.HandleFunc("/settings", s.handleSettings)
 	mux.HandleFunc("/settings/users", s.handleUsers)
 	mux.HandleFunc("/threads/check-fresh", s.handleFreshCheckStart)
@@ -212,6 +219,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/threads/viewed", s.handleThreadViewed)
 	mux.HandleFunc("/threads/post", s.handlePost)
 	mux.HandleFunc("/threads/post/confirm", s.handlePostConfirm)
+	mux.HandleFunc("/threads/new", s.handleNewThread)
+	mux.HandleFunc("/threads/new/confirm", s.handleNewThreadConfirm)
 	mux.HandleFunc("/threads/add", s.handleAddThread)
 	mux.HandleFunc("/threads/delete", s.handleDeleteThread)
 	mux.HandleFunc("/threads/update", s.handleUpdateThread)

@@ -17,8 +17,11 @@ type settingsPageData struct {
 	DeletionSyncEnabled bool
 	DefaultViewTree     bool
 	FontSizePercent     int
+	Theme               string
+	ThemeChoices        []ThemeChoice
 	ThumbEnabled        bool
 	ThumbMosaic         bool
+	CheckFreshOnOpen    bool
 	FontSizeSteps       []int
 	BBSMenuSlots        []bbsMenuSlot
 	TabBar              template.HTML
@@ -84,12 +87,12 @@ func bbsMenuSlots(stored string) []bbsMenuSlot {
 // 隠しの return 欄が、保存後のリダイレクトをリストやなく
 // ここへ戻すんや
 var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — 設定やで</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     :root {
       color-scheme: light;
@@ -219,6 +222,18 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCT
           </div>
         </div>
         <div style="margin-top: 18px;">
+          <strong>テーマやで</strong><br>
+          <span style="color: var(--muted); font-size: 0.92rem;">
+            この WebUI の全画面に効く見た目はこれ1つだけや。ページごとの設定はあらへん。
+            自動は端末の設定に合わせるで。
+          </span>
+          <div style="margin-top: 8px;">
+            <select name="theme" style="font: inherit; padding: 6px 10px; border-radius: 8px;">
+              {{range .ThemeChoices}}<option value="{{.Value}}"{{if eq .Value $.Theme}} selected{{end}}>{{.Label}}</option>{{end}}
+            </select>
+          </div>
+        </div>
+        <div style="margin-top: 18px;">
           <strong>画像サムネイルやで</strong><br>
           <span style="color: var(--muted); font-size: 0.92rem;">
             スレ本文の画像 URL の下にサムネイルを出すで。画像はこのサーバーが
@@ -240,6 +255,18 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCT
           </label>
         </div>
         <div style="margin-top: 18px;">
+          <strong>スレを開いたときの新着チェックやで</strong><br>
+          <span style="color: var(--muted); font-size: 0.92rem;">
+            スレを開いたときに差分を取りに行くかどうかや。OFF（既定）やと保存しとる
+            dat だけ表示して、新着チェックは新着チェックボタンだけがやるで。
+            ON やと今まで通り、開くときに差分だけ取りに行くで。
+          </span>
+          <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
+            <input type="checkbox" name="check_fresh_on_open" value="1" {{if .CheckFreshOnOpen}}checked{{end}} style="margin-top: 4px;">
+            <span>スレを開いたときに新着チェックするで</span>
+          </label>
+        </div>
+        <div style="margin-top: 18px;">
           <strong>bbsmenu の URL やで</strong><br>
           <span style="color: var(--muted); font-size: 0.92rem;">
             板が別サーバーへ引っ越したときと、メニューから板を探すときに見る BBS メニューや。
@@ -250,7 +277,7 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCT
           {{range .BBSMenuSlots}}
           <div style="margin-top: 8px;">
             <label style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">{{.Label}}</label>
-            <input type="url" name="{{.Name}}" value="{{.Value}}" placeholder="https://menu.5ch.io/bbsmenu.html" style="font: inherit; width: 100%; max-width: 560px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: inherit;">
+            <input type="url" name="{{.Name}}" value="{{.Value}}" placeholder="https://menu.5ch.io/bbsmenu.html" style="font: inherit; width: 100%; max-width: 560px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--input-bg); color: inherit;">
           </div>
           {{end}}
         </div>
@@ -259,7 +286,7 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCT
         </div>
       </form>
     </section>
-` + forkCreditHTML + `
+` + forkCreditHTML() + `
   </main>
   {{.TabBar}}
 </body>
@@ -288,6 +315,11 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		log.Printf("フォントサイズ設定取れんかったわ: %v", err)
 	}
 
+	theme, err := s.store.Theme(r.Context(), username)
+	if err != nil {
+		log.Printf("テーマ設定取れんかったわ: %v", err)
+	}
+
 	bbsMenuURLs, err := s.store.BBSMenuURLs(r.Context(), username)
 	if err != nil {
 		log.Printf("bbsmenu URL 設定取れんかったわ: %v", err)
@@ -305,6 +337,11 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		thumbMosaic = true
 	}
 
+	checkFreshOnOpen, err := s.store.CheckFreshOnOpen(r.Context(), username)
+	if err != nil {
+		log.Printf("開いたときの新着チェック設定取れんかったわ: %v", err)
+	}
+
 	// 他のタブバー画面と同じで no-store や: 戻る/進むの復元は
 	// 設定を今の状態で見せなあかん (表示モードはスレ画面の
 	// 切り替えからも変わりうる) し、保存するで が古い値を
@@ -320,8 +357,11 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		DefaultViewTree:     defaultViewTree,
 		FontSizePercent:     fontSizePercent,
 		FontSizeSteps:       FontSizeSteps,
+		Theme:               theme,
+		ThemeChoices:        ThemeChoices,
 		ThumbEnabled:        thumbEnabled,
 		ThumbMosaic:         thumbMosaic,
+		CheckFreshOnOpen:    checkFreshOnOpen,
 		BBSMenuSlots:        bbsMenuSlots(bbsMenuURLs),
 		TabBar:              tabBarHTML(tabSettings, s.unreadTotal(r.Context(), username)),
 		FontStyle:           s.fontStyle(r.Context()),

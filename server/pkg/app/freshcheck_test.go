@@ -31,6 +31,13 @@ func (m mapDatFetcher) Fetch(_ context.Context, threadURL string) (*dat.Result, 
 	return nil, errors.New("unexpected fetch: " + threadURL)
 }
 
+func (m mapDatFetcher) FetchCached(_ context.Context, threadURL string) (*dat.Result, bool, error) {
+	if result, ok := m.results[threadURL]; ok {
+		return result, true, nil
+	}
+	return nil, false, nil
+}
+
 func datResultWithPosts(n int) *dat.Result {
 	posts := make([]dat.Post, 0, n)
 	for i := 1; i <= n; i++ {
@@ -148,6 +155,10 @@ func (b blockingDatFetcher) Fetch(ctx context.Context, _ string) (*dat.Result, e
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+func (b blockingDatFetcher) FetchCached(_ context.Context, _ string) (*dat.Result, bool, error) {
+	return nil, false, nil
 }
 
 func TestFreshCheckStartRejectsConcurrentRunAndReportsStatus(t *testing.T) {

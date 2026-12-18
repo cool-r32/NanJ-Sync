@@ -517,6 +517,144 @@ func (s *Store) GetRecentSyncLogs(ctx context.Context, username string, limit in
 	return logs, nil
 }
 
+// HistoryRetention はユーザーごとの履歴の保持件数や (WishList 18)。
+// 読み込み履歴も書き込み履歴も、この件数を超えた古い分は捨てるで
+const HistoryRetention = 200
+
+// HistoryEntry は履歴の1行や: スレの URL とタイトル、書き込み
+// 履歴だけ抜粋を持つ。At は RFC3339Nano の文字列や (他の時刻列と
+// 同じ形や)
+type HistoryEntry struct {
+	URL     string
+	Title   string
+	Excerpt string
+	At      string
+}
+
+// RecordRead は読み込み履歴に1件入れるやつや (WishList 18)。
+// スレごとに1行だけ持って、見直したら最終閲覧時刻で上書きする
+// (スレごとの重複排除や)。そのあと保持件数を超えた古い行は捨てるで
+func (s *Store) RecordRead(ctx context.Context, username, threadURL, title string) error {
+	nowStr := nowFunc().UTC().Format(time.RFC3339Nano)
+	if _, err := retryOnLocked(ctx, func() (sql.Result, error) {
+		return s.db.ExecContext(ctx, `
+			INSERT INTO read_history (username, url, title, viewed_at)
+			VALUES (?, ?, ?, ?)
+			ON CONFLICT(username, url) DO UPDATE SET
+				title = excluded.title,
+				viewed_at = excluded.viewed_at
+		`, username, threadURL, title, nowStr)
+	}); err != nil {
+		return fmt.Errorf("record read history: %w", err)
+	}
+	return s.pruneHistory(ctx, username, "read_history", "url", "viewed_at DESC, url ASC")
+}
+
+// RecordPost は書き込み履歴に1件入れるやつや (WishList 18)。
+// 投稿ごとに1行で、抜粋は本文の先頭だけや。そのあと保持件数を
+// 超えた古い行は捨てるで
+func (s *Store) RecordPost(ctx context.Context, username, threadURL, title, excerpt string) error {
+	nowStr := nowFunc().UTC().Format(time.RFC3339Nano)
+	if _, err := retryOnLocked(ctx, func() (sql.Result, error) {
+		return s.db.ExecContext(ctx, `
+			INSERT INTO post_history (username, url, title, excerpt, posted_at)
+			VALUES (?, ?, ?, ?, ?)
+		`, username, threadURL, title, excerpt, nowStr)
+	}); err != nil {
+		return fmt.Errorf("record post history: %w", err)
+	}
+	return s.pruneHistory(ctx, username, "post_history", "id", "id DESC")
+}
+
+// pruneHistory は履歴テーブルから保持件数を超えた古い行を捨てる
+// やつや。table/key/order はこのファイルの RecordRead/RecordPost
+// から渡す固定文字列だけや — 外部入力は絶対入らへん
+func (s *Store) pruneHistory(ctx context.Context, username, table, key, order string) error {
+	query := fmt.Sprintf(`
+		DELETE FROM %s
+		WHERE username = ? AND %s NOT IN (
+			SELECT %s FROM %s
+			WHERE username = ?
+			ORDER BY %s
+			LIMIT %d
+		)
+	`, table, key, key, table, order, HistoryRetention)
+	if _, err := retryOnLocked(ctx, func() (sql.Result, error) {
+		return s.db.ExecContext(ctx, query, username, username)
+	}); err != nil {
+		return fmt.Errorf("prune %s: %w", table, err)
+	}
+	return nil
+}
+
+// ListReadHistory は読み込み履歴を新しい順に返すやつや
+// (WishList 18)。limit/offset はページング用や
+func (s *Store) ListReadHistory(ctx context.Context, username string, limit, offset int) ([]HistoryEntry, error) {
+	return s.listHistory(ctx, `
+		SELECT url, title, '' AS excerpt, viewed_at
+		FROM read_history
+		WHERE username = ?
+		ORDER BY viewed_at DESC, url ASC
+		LIMIT ? OFFSET ?
+	`, username, limit, offset)
+}
+
+// ListPostHistory は書き込み履歴を新しい順に返すやつや
+// (WishList 18)。limit/offset はページング用や
+func (s *Store) ListPostHistory(ctx context.Context, username string, limit, offset int) ([]HistoryEntry, error) {
+	return s.listHistory(ctx, `
+		SELECT url, title, excerpt, posted_at
+		FROM post_history
+		WHERE username = ?
+		ORDER BY posted_at DESC, id DESC
+		LIMIT ? OFFSET ?
+	`, username, limit, offset)
+}
+
+func (s *Store) listHistory(ctx context.Context, query, username string, limit, offset int) ([]HistoryEntry, error) {
+	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
+		return s.db.QueryContext(ctx, query, username, limit, offset)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("query history: %w", err)
+	}
+	defer rows.Close()
+
+	entries := []HistoryEntry{}
+	for rows.Next() {
+		var entry HistoryEntry
+		if err := rows.Scan(&entry.URL, &entry.Title, &entry.Excerpt, &entry.At); err != nil {
+			return nil, fmt.Errorf("scan history: %w", err)
+		}
+		entries = append(entries, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate history: %w", err)
+	}
+	return entries, nil
+}
+
+// CountReadHistory は読み込み履歴の件数を返すやつや (ページ数用や)
+func (s *Store) CountReadHistory(ctx context.Context, username string) (int, error) {
+	return s.countHistory(ctx, "read_history", username)
+}
+
+// CountPostHistory は書き込み履歴の件数を返すやつや (ページ数用や)
+func (s *Store) CountPostHistory(ctx context.Context, username string) (int, error) {
+	return s.countHistory(ctx, "post_history", username)
+}
+
+func (s *Store) countHistory(ctx context.Context, table, username string) (int, error) {
+	var count int
+	_, err := retryOnLocked(ctx, func() (struct{}, error) {
+		return struct{}{}, s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE username = ?`, table), username).Scan(&count)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count %s: %w", table, err)
+	}
+	return count, nil
+}
+
 // UpdateThread はスレの read/now/count を与えられた値に設定するんや、
 // そのままやで。管理者の Edit フォームがこれを使うんや: 明示的な手動編集は
 // カウンタを正当に下げることもあるんや。
@@ -755,6 +893,27 @@ func (s *Store) migrate(ctx context.Context) error {
 			salt BLOB NOT NULL,
 			is_admin INTEGER NOT NULL DEFAULT 0,
 			created_at TEXT NOT NULL
+	);
+
+		-- 履歴 (WishList 18): 読み込み履歴はスレごとに1行だけ
+		-- (見直したら最終閲覧時刻で上書き)、書き込み履歴は
+		-- 投稿ごとに1行や。どっちもユーザー別で、保持件数を
+		-- 超えた古い分は Record 時に捨てるで
+		CREATE TABLE IF NOT EXISTS read_history (
+			username TEXT NOT NULL,
+			url TEXT NOT NULL,
+			title TEXT NOT NULL,
+			viewed_at TEXT NOT NULL,
+			PRIMARY KEY (username, url)
+		);
+
+		CREATE TABLE IF NOT EXISTS post_history (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			username TEXT NOT NULL,
+			url TEXT NOT NULL,
+			title TEXT NOT NULL,
+			excerpt TEXT NOT NULL,
+			posted_at TEXT NOT NULL
 		);
 	`)
 	if err != nil {
@@ -1342,6 +1501,54 @@ func (s *Store) SetFontSizePercent(ctx context.Context, username string, percent
 	return s.SetSetting(ctx, username, SettingFontSizePercent, strconv.Itoa(ClampFontSizePercent(percent)))
 }
 
+// SettingTheme は WebUI のテーマ向けの設定キーや、
+// light / dark / auto のいずれかやねん: フォントサイズと
+// 同じでユーザーごとの設定や (WishList 06) — ページごとの
+// テーマはわざわざ作っとらんのやで。
+const SettingTheme = "theme"
+
+// テーマの値や: light が今の見た目、dark がダーク、
+// auto は端末の設定 (prefers-color-scheme) に合わせるんや。
+const (
+	ThemeLight   = "light"
+	ThemeDark    = "dark"
+	ThemeAuto    = "auto"
+	ThemeDefault = ThemeLight
+)
+
+// NormalizeTheme はテーマ値を light/dark/auto のいずれかへ
+// 正規化するんや。知らん値は light に倒すで。
+func NormalizeTheme(value string) string {
+	switch strings.TrimSpace(value) {
+	case ThemeDark:
+		return ThemeDark
+	case ThemeAuto:
+		return ThemeAuto
+	default:
+		return ThemeLight
+	}
+}
+
+// Theme は WebUI のテーマ設定を報告するんや。デフォルト
+// (設定が保存されてへんか、保存された値が知らんもんの場合)
+// は light や — 今の見た目やねん。
+func (s *Store) Theme(ctx context.Context, username string) (string, error) {
+	value, found, err := s.GetSetting(ctx, username, SettingTheme)
+	if err != nil {
+		return ThemeDefault, err
+	}
+	if !found {
+		return ThemeDefault, nil
+	}
+	return NormalizeTheme(value), nil
+}
+
+// SetTheme はテーマ設定を保存するんや、不明な値は light へ
+// 正規化してな。
+func (s *Store) SetTheme(ctx context.Context, username string, theme string) error {
+	return s.SetSetting(ctx, username, SettingTheme, NormalizeTheme(theme))
+}
+
 // SettingThumbEnabled / SettingThumbMosaic は画像サムネイル
 // 表示向けの設定キーや (WishList 13): ChMate の「サムネイル・
 // 画像」「セーフモード」と同型で、表示 ON/OFF とモザイク
@@ -1392,6 +1599,32 @@ func (s *Store) SetThumbMosaic(ctx context.Context, username string, enabled boo
 		value = "1"
 	}
 	return s.SetSetting(ctx, username, SettingThumbMosaic, value)
+}
+
+// SettingCheckFreshOnOpen はスレを開いたときに新着チェック (差分取得)
+// をするかどうかの設定キーや。ユーザーごとの設定や — ページごとの
+// 記憶は作らへんで。既定は OFF や: 新着チェックは新着チェックボタン
+// だけがやるんや。ON やと今まで通り、開くときに差分だけ取りに行って
+// 総数を更新するで。
+const SettingCheckFreshOnOpen = "check_fresh_on_open"
+
+// CheckFreshOnOpen はスレを開いたときに新着チェックをするかどうかを
+// 報告するんや。既定 (未保存) は false やで。
+func (s *Store) CheckFreshOnOpen(ctx context.Context, username string) (bool, error) {
+	value, found, err := s.GetSetting(ctx, username, SettingCheckFreshOnOpen)
+	if err != nil {
+		return false, err
+	}
+	return found && value == "1", nil
+}
+
+// SetCheckFreshOnOpen はスレを開いたときの新着チェック設定を保存するんや。
+func (s *Store) SetCheckFreshOnOpen(ctx context.Context, username string, enabled bool) error {
+	value := "0"
+	if enabled {
+		value = "1"
+	}
+	return s.SetSetting(ctx, username, SettingCheckFreshOnOpen, value)
 }
 
 // SettingBBSMenuURL は板移動の解決が参照する BBS メニューの

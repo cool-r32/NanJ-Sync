@@ -16,6 +16,7 @@ type unreadPageData struct {
 	TotalUnread  int64
 	TabBar       template.HTML
 	FontStyle    template.HTML
+	Theme        string
 }
 
 // 未読画面は ChMate の未読タブを WebUI の画面にしたやつや:
@@ -27,12 +28,12 @@ type unreadPageData struct {
 // 仕事や。スクリプトが無いから、ページ内再ソートの既定順
 // ミラーがずれる心配もあらへんで
 var unreadPageTmpl = template.Must(template.New("unread-page").Funcs(template.FuncMap{"urlquery": url.QueryEscape, "boardlink": boardLink}).Parse(`<!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — 未読やで</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     :root {
       color-scheme: light;
@@ -178,7 +179,7 @@ var unreadPageTmpl = template.Must(template.New("unread-page").Funcs(template.Fu
 <body>
   <main class="shell">
     <h1>未読やで</h1>
-    <p class="sub">{{.ThreadCount}} スレ ／ 未読は合計 {{.TotalUnread}} 件やで</p>
+    <p class="sub" data-total-unread="{{.TotalUnread}}">{{.ThreadCount}} スレ ／ 未読は合計 {{.TotalUnread}} 件やで</p>
     <section class="table-wrap">
       {{if .ThreadGroups}}
       <table>
@@ -199,7 +200,6 @@ var unreadPageTmpl = template.Must(template.New("unread-page").Funcs(template.Fu
           <tr>
             <td>
               <div class="title"><a href="/thread?url={{urlquery .URL}}">{{.Title}}</a></div>
-              <div class="url">{{.URL}}</div>
               {{with boardlink .URL}}<div class="url">板やで: <a href="/board?from={{urlquery .From}}" style="color: var(--accent-strong); font-weight: 700;">{{.Board}}</a> <span style="color: var(--muted);">({{.Host}})</span></div>{{end}}
             </td>
             <td class="dir">{{.Dir}}</td>
@@ -218,13 +218,61 @@ var unreadPageTmpl = template.Must(template.New("unread-page").Funcs(template.Fu
     </section>
   </main>
   {{.TabBar}}
+  <script>
+    // 戻ってきたときだけやのうて、開くたびに合計を取り直して
+    // 変わっとったら描き直すで。no-store で再取得はされとるけど、
+    // ツリー表示の既読ビーコン (pagehide で送るやつ) がまだ
+    // サーバーに届いとらんかったら、取り直した合計が古いままに
+    // なるからな。取り直しは戻る/進むの検出 (navigation.type が
+    // back_forward) に頼っとったけど、iOS Chrome (WKWebView)
+    // ではその検出が効かへん — 戻っても取り直しが走らへんかった。
+    // せやから検出はやめて毎回走らせるで。戻る/進むキャッシュ
+    // から復元されたときはこのスクリプトは再実行されへん
+    // (pageshow だけが来る) から、その場合も取り直すで。
+    // ビーコンが遅れたときのために数回まで取り直す (1回だけやと
+    // 遅いビーコンに負ける)。変わってへんかったら何もせえへん
+    // (チラつき無し)。通常表示は開いた時点で既読が進んどるから、
+    // まず変わらへん。
+    (() => {
+      const current = document.querySelector('[data-total-unread]');
+      if (!current) { return; }
+      const delays = [800, 1500, 3000, 5000];
+      let running = false;
+      const check = (attempt) => {
+        if (attempt === 0) {
+          if (running) { return; }
+          running = true;
+        }
+        window.setTimeout(() => {
+          window.fetch(window.location.href, { credentials: 'same-origin', cache: 'no-store' }).then((resp) => resp.text()).then((html) => {
+            const m = html.match(/data-total-unread="(\d+)"/);
+            if (m && m[1] !== current.getAttribute('data-total-unread')) {
+              window.location.reload();
+              return;
+            }
+            if (attempt + 1 < delays.length) { check(attempt + 1); } else { running = false; }
+          }).catch(() => { running = false; });
+        }, delays[attempt]);
+      };
+      check(0);
+      window.addEventListener('pageshow', (event) => {
+        if (event.persisted) { check(0); }
+      });
+    })();
+  </script>
 </body>
 </html>`))
 
 // handleUnreadPage は未読だけのお気に入りリストを出すやつや
 // (GET /unread)。全リストと同じで store のライブビューやし
 // no-store で出すから、読んでから戻ってきたら残りが見える。
-// 固まったページは出さへんで
+// ただし no-store だけでは足らへん: ツリー表示の既読は
+// pagehide のビーコンで届く非同期報告やから、戻るボタンの
+// 再取得がビーコンより先に処理されたら、取り直した合計が
+// 古いままになる。その窓を塞ぐのが上の再確認スクリプトや
+// (開くたびに合計を取り直して、変わっとったら reload。戻る/進む
+// キャッシュからの復元時も取り直すし、ビーコンが遅れたときは
+// 数回まで取り直す)。固まったページは出さへんで
 func (s *Server) handleUnreadPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -261,6 +309,7 @@ func (s *Server) handleUnreadPage(w http.ResponseWriter, r *http.Request) {
 		TotalUnread:  total,
 		TabBar:       tabBarHTML(tabUnread, total),
 		FontStyle:    s.fontStyle(r.Context()),
+		Theme:        s.themeName(r.Context()),
 	}); err != nil {
 		log.Printf("未読画面描けんかったわ: %v", err)
 	}

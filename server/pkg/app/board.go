@@ -57,24 +57,29 @@ type boardThreadRow struct {
 }
 
 type boardPageData struct {
-	Board     string
-	Host      string
-	From      string // ページに到達した元のスレ URL や
-	BoardURL  string // メニューブラウザから来たときの板トップ URL や (WishList 05)
-	Message   string
-	Threads   []boardThreadRow
-	TabBar    template.HTML
-	FontStyle template.HTML
-	CSRFToken string
+	Board    string
+	Host     string
+	From     string // ページに到達した元のスレ URL や
+	BoardURL string // メニューブラウザから来たときの板トップ URL や (WishList 05)
+	// NewThreadURL は新規スレ立てフォームへの板トップ URL や
+	// (WishList 16)。5ch 板で書き込みが有効なときだけ入る;
+	// したらばや書き込み無効やと "" で、リンクは出えへんで
+	NewThreadURL string
+	Message      string
+	Threads      []boardThreadRow
+	TabBar       template.HTML
+	FontStyle    template.HTML
+	Theme        string
+	CSRFToken    string
 }
 
 var boardPageTmpl = template.Must(template.New("board-page").Funcs(template.FuncMap{"urlquery": url.QueryEscape}).Parse(`<!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Board}} 板のスレ一覧やで</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
@@ -99,7 +104,7 @@ var boardPageTmpl = template.Must(template.New("board-page").Funcs(template.Func
 </head>
 <body>
   <main class="shell">
-    <nav class="links"><a href="/">← お気に入り一覧やで</a></nav>
+    <nav class="links"><a href="/">← お気に入り一覧やで</a>{{if .NewThreadURL}}<a href="/threads/new?board={{urlquery .NewThreadURL}}">新規スレを立てるで</a>{{end}}</nav>
     <h1>{{.Board}} 板のスレ一覧やで</h1>
     <div class="meta">{{.Host}} ／ {{len .Threads}} スレやで（subject.txt の順や）</div>
     {{if .Message}}<p class="notice">{{.Message}}</p>{{end}}
@@ -134,12 +139,12 @@ var boardPageTmpl = template.Must(template.New("board-page").Funcs(template.Func
 </html>`))
 
 var boardErrorTmpl = template.Must(template.New("board-error").Parse(`<!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>板出せんかったわ</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; background: #fbf6ee; color: #1d1a17; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 24px auto; }
@@ -262,21 +267,37 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 
+	// 新規スレ立て (WishList 16) へのリンク: 5ch 板で書き込みが
+	// 有効なときだけや。メニューモードは板 URL そのもの、
+	// from モードは元スレから板トップ URL を組み立てるんや
+	newThreadURL := ""
+	if !shitaraba && s.posterFor(username) != nil {
+		if boardURL != "" {
+			newThreadURL = boardURL
+		} else if from != "" {
+			if loc, ok := dat.ParseThreadURL(from); ok {
+				newThreadURL = loc.BoardURL()
+			}
+		}
+	}
+
 	// 他のリスト系ページと同じで no-store や: 読んでから戻る
 	// ボタンでここへ戻ると再リクエストが走るから、タブバーの
 	// 未読合計は今の数字になるで
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := boardPageTmpl.Execute(w, boardPageData{
-		Board:     boardName,
-		Host:      boardHost,
-		From:      from,
-		BoardURL:  boardURL,
-		Message:   r.URL.Query().Get("message"),
-		Threads:   rows,
-		TabBar:    tabBarHTML(tabBoards, totalUnread(stored)),
-		FontStyle: s.fontStyle(r.Context()),
-		CSRFToken: csrfTokenFromContext(r),
+		Board:        boardName,
+		Host:         boardHost,
+		From:         from,
+		BoardURL:     boardURL,
+		NewThreadURL: newThreadURL,
+		Message:      r.URL.Query().Get("message"),
+		Threads:      rows,
+		TabBar:       tabBarHTML(tabBoards, totalUnread(stored)),
+		FontStyle:    s.fontStyle(r.Context()),
+		Theme:        s.themeName(r.Context()),
+		CSRFToken:    csrfTokenFromContext(r),
 	}); err != nil {
 		log.Printf("板画面描けんかったわ: %v", err)
 	}
@@ -356,12 +377,13 @@ func (s *Server) handleAddThread(w http.ResponseWriter, r *http.Request) {
 type boardErrorData struct {
 	Message   string
 	FontStyle template.HTML
+	Theme     string
 }
 
 func (s *Server) renderBoardError(w http.ResponseWriter, r *http.Request, status int, message string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := boardErrorTmpl.Execute(w, boardErrorData{Message: message, FontStyle: s.fontStyle(r.Context())}); err != nil {
+	if err := boardErrorTmpl.Execute(w, boardErrorData{Message: message, FontStyle: s.fontStyle(r.Context()), Theme: s.themeName(r.Context())}); err != nil {
 		log.Printf("板エラー画面描けんかったわ: %v", err)
 	}
 }

@@ -185,6 +185,12 @@ func TestHandleThreadViewTrackingScriptOnlyInTreeView(t *testing.T) {
 	if !strings.Contains(body, "sendBeacon") {
 		t.Fatal("tree view tracking should report via sendBeacon")
 	}
+	// iOS Chrome (WKWebView) では pagehide 時の sendBeacon が
+	// 届かへんことがあるから、keepalive fetch も一緒に送るで。
+	// /threads/viewed は最大値マージで冪等やから二重送信は無害や。
+	if !strings.Contains(body, "keepalive") {
+		t.Fatal("tree view tracking should also report via keepalive fetch (sendBeacon is unreliable on iOS Chrome)")
+	}
 	// 戻るボタンの経路や：離脱（Back 経由も含む）は pagehide で報告して、
 	// back/forward キャッシュの復元は pageshow で追跡を再開するんや。
 	// 永続化された状態は保持したままやで。

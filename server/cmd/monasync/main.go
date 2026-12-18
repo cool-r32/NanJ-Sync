@@ -18,7 +18,7 @@ import (
 
 // version はリリースバージョンや。CHANGELOG.md と対応させるんやで。
 // UA は互換性のため変えへん (NanJSync/1.0 固定)。起動ログに出すだけや。
-const version = "1.0.0"
+const version = app.Version
 
 func main() {
 	dumpXML := flag.Bool("dump-xml", false, "log sync request/response XML")

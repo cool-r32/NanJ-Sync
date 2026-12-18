@@ -281,3 +281,47 @@ func TestHandleAdminPageListsInDisplayOrder(t *testing.T) {
 		t.Fatalf("group header rows = %d, want 3 (one per Dir)", got)
 	}
 }
+
+// WishList 19: スレ一覧は生 URL の行を出さへん — タイトルと板名だけや。
+// 並べ替えのタイブレークに使う URL は行の data-url に残るで。
+func TestHandleAdminPageHidesRawThreadURL(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	ctx := context.Background()
+
+	egg := "https://egg.5ch.io/test/read.cgi/"
+	req := syncxml.Request{
+		SyncNumber: 0,
+		Entities: syncxml.RequestItems{Threads: []syncxml.RequestThread{
+			{ID: "1", URL: egg + "software/1001/", Title: "Bravo", Read: 5, Now: 5, Count: 5},
+		}},
+		ThreadGroup: syncxml.RequestGroup{Dirs: []syncxml.RequestDir{
+			{Name: "★", IDList: "1"},
+		}},
+	}
+	if _, _, err := srv.store.ReplaceSnapshot(ctx, "user", req, 99); err != nil {
+		t.Fatalf("seed ReplaceSnapshot: %v", err)
+	}
+
+	httpReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	httpReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	rec := httptest.NewRecorder()
+	srv.handleAdminPage(rec, httpReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+
+	rawURL := egg + "software/1001/"
+	if strings.Contains(body, `<div class="url">`+rawURL+`</div>`) {
+		t.Errorf("admin page still shows the raw thread URL line %q", rawURL)
+	}
+	if !strings.Contains(body, `data-url="`+rawURL+`"`) {
+		t.Errorf("admin page should keep the thread URL in data-url for sorting")
+	}
+	if !strings.Contains(body, "Bravo") {
+		t.Errorf("admin page should still list the thread title")
+	}
+}
