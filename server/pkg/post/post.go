@@ -92,7 +92,21 @@ type Result struct {
 	ThreadURL    string
 	Message      string // 結果の短い人間可読な要約やで
 	Detail       string // 抽出できる場合の 5ch 自身の言葉（エラー理由）やで
+	PostedBody   string // 送った本文そのものやで。書き込み履歴の抜粋 (WishList 18) の元になるんや
+	Subject      string // 新規スレ立てのときのスレタイや (WishList 16)。確認経由の成功で書き込み履歴のタイトルにするんや
 	Confirmation *Confirmation
+}
+
+// postedBody は送信フィールドから MESSAGE 欄の本文を抜くやつや。
+// 書き込み履歴の抜粋 (WishList 18) の元になるで。欄が無かったら
+// 空文字や
+func postedBody(fields []formField) string {
+	for _, field := range fields {
+		if field.Name == "MESSAGE" {
+			return field.Value
+		}
+	}
+	return ""
 }
 
 // formField は順序付きフォームの名前/値ペア1つやで。順序が大事なんや。
@@ -117,6 +131,11 @@ type pendingPost struct {
 	jbbs      bool
 	noUplift  bool
 	noDonguri bool
+	// newThread は新規スレ立ての確認や (WishList 16): 再送信の
+	// 成功時は新しいスレの URL を応答から抜くんや。subject は
+	// そのとき subject.txt で探すときのタイトルや。
+	newThread bool
+	subject   string
 	expires   time.Time
 }
 
@@ -537,14 +556,56 @@ func (s *Service) Confirm(ctx context.Context, token string) (*Result, error) {
 	if pending.jbbs {
 		return s.submitJBBS(ctx, pending.threadURL, pending.action, pending.action, pending.fields)
 	}
-	return s.submit(ctx, pending.threadURL, pending.action, pending.action, pending.fields, pending.noUplift, pending.noDonguri)
+	// 新規スレ立ての確認 (WishList 16): 再送信も新規スレとして
+	// 分類して、成功時は新しいスレの URL を抜くんや。抜けへん
+	// かったら subject.txt で探すんや。
+	var nt *newThreadInfo
+	if pending.newThread {
+		if loc, ok := dat.ParseBoardURL(pending.threadURL); ok {
+			nt = &newThreadInfo{boardURL: pending.threadURL, board: loc.Board, subject: pending.subject}
+		}
+	}
+	result, err := s.doSubmit(ctx, pending.threadURL, pending.action, pending.action, pending.fields, pending.noUplift, pending.noDonguri, nt)
+	if err != nil {
+		return nil, err
+	}
+	if nt != nil {
+		result = s.resolveNewThreadResult(ctx, nt, result)
+	}
+	return result, nil
+}
+
+// resolveNewThreadResult は、新規スレ立ての成功結果で新しいスレの
+// URL がまだ板 URL のままやったら、subject.txt でタイトル一致の
+// 最新スレを探して埋めるやつや (WishList 16)。見つからへんかったら
+// 立てたはずやのに場所が分からん旨のエラーにするんや — 黙って
+// 重複投稿するより、板の一覧で確認してもらう方がええからな。
+func (s *Service) resolveNewThreadResult(ctx context.Context, nt *newThreadInfo, result *Result) *Result {
+	if result.Kind != KindSuccess || result.ThreadURL != nt.boardURL {
+		return result
+	}
+	if resolved, err := s.resolveNewThreadSubject(ctx, nt); err == nil {
+		result.ThreadURL = resolved
+		result.Subject = nt.subject
+		return result
+	} else {
+		return &Result{Kind: KindError, ThreadURL: nt.boardURL, Message: "スレは立てたはずやのに、新しいスレの場所が分からへんかったわ。板の一覧でタイトルを確認してや", Detail: err.Error()}
+	}
 }
 
 // submit は bbs.cgi への POST を1回やって、レスポンスを分類するんやで。
 // noUplift は投稿の投稿ごとの UPLIFT 選択や（WishList 08）。
 // noDonguri は同じくどんぐりの選択や（WishList 12）。この送信が
 // 生む確認へも運ばれて、再送信が同じ選択で送られるようにするんやで。
+// 返信が既定の経路や (nt は nil); 新規スレ立て (WishList 16) は
+// doSubmit を直接呼んで nt を渡すんや。
 func (s *Service) submit(ctx context.Context, threadURL, target, referer string, fields []formField, noUplift, noDonguri bool) (*Result, error) {
+	return s.doSubmit(ctx, threadURL, target, referer, fields, noUplift, noDonguri, nil)
+}
+
+// doSubmit は submit の本体や。nt が nil やないときは新規スレ立て
+// の送信で、classify が新しいスレの URL を応答から抜くんや。
+func (s *Service) doSubmit(ctx context.Context, threadURL, target, referer string, fields []formField, noUplift, noDonguri bool, nt *newThreadInfo) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 
@@ -587,7 +648,11 @@ func (s *Service) submit(ctx context.Context, threadURL, target, referer string,
 	}
 	page := dat.DecodeSJIS(raw)
 	staleTicket := s.scrubRejectedTicket(target, resp)
-	result := s.classify(threadURL, target, resp, page, noUplift, noDonguri)
+	result := s.classify(threadURL, target, resp, page, noUplift, noDonguri, nt)
+	// 書き込み履歴 (WishList 18) の抜粋用や: 送った本文そのものを
+	// 結果に乗せとく。確認経由でも Confirm が同じ submit を通る
+	// から、抜粋はどっちの経路でも取れるで
+	result.PostedBody = postedBody(fields)
 	if staleTicket && result.Kind == KindError {
 		result.Message = "5ch 側に古いセッション（MonaTicket）を拒否されたわ。セッションは捨てたから、もう一回書き込んでや"
 	}
@@ -688,11 +753,22 @@ func (s *Service) scrubRejectedTicket(target string, resp *http.Response) bool {
 // フォームが POST された URL や（確認フォームの action を解決するベースや）。noUplift は送信の
 // 投稿ごとの UPLIFT 選択や。noDonguri は同じくどんぐりの選択や。
 // 保留中の確認と一緒に保存して、その再送信が選択を繰り返すようにするんやで。
-func (s *Service) classify(threadURL, target string, resp *http.Response, page string, noUplift, noDonguri bool) *Result {
+// nt が nil やないときは新規スレ立て (WishList 16) の送信で、成功時は応答から
+// 新しいスレの URL を抜いて ThreadURL にするんや。抜けへんかったら板 URL のまま
+// 返すから、呼び出し側が subject.txt で探すんや。
+func (s *Service) classify(threadURL, target string, resp *http.Response, page string, noUplift, noDonguri bool, nt *newThreadInfo) *Result {
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		// リダイレクトが無効やから、3xx は bbs.cgi が投稿者を先へ送っとるってことやで。
-		// 成功した投稿の後にスレッドへ送るのが知られた形やで。
+		// 成功した投稿の後にスレッドへ送るのが知られた形やで。新規スレ立てやと
+		// 送り先がそのまま新しいスレになるから、Location を ThreadURL にするんや。
 		if location := resp.Header.Get("Location"); strings.Contains(location, "read.cgi") {
+			if nt != nil {
+				if base, err := url.Parse(target); err == nil {
+					if resolved, err := resolveAction(base, location); err == nil {
+						return &Result{Kind: KindSuccess, ThreadURL: resolved, Message: "スレ立てたで！", Subject: nt.subject}
+					}
+				}
+			}
 			return &Result{Kind: KindSuccess, ThreadURL: threadURL, Message: "書き込んだで！"}
 		}
 		return &Result{Kind: KindError, ThreadURL: threadURL, Message: "5ch 側が変な応答（リダイレクト）返してきたわ"}
@@ -715,8 +791,16 @@ func (s *Service) classify(threadURL, target string, resp *http.Response, page s
 	// 確認フォームは成功フレーズより前にチェックするんやで。
 	// 確認ページは確認対象の投稿を映すから、書きこみました 自体を含むメッセージは、そうせんかったら
 	// 起こらへんかった完了投稿として報告されてまうんやで。
+	//
+	// 新規スレ立てで UPLIFT 会員登録なしに送ると、bbs.cgi は
+	// 結果の代わりに UPLIFT ショップのページを返す (2026-12-17
+	// のスパイクで確認済み) — 成功でも確認でもあらへんから、
+	// ここで会員登録が要る旨のエラーにするんや。
+	if nt != nil && strings.Contains(page, "UPLIFT Shop") {
+		return &Result{Kind: KindError, ThreadURL: threadURL, Message: "スレ立てには UPLIFT 会員登録が要るみたいや。UPLIFT にチェックを入れて（会員設定済みなら）もう一回やってや"}
+	}
 	if confirmation, ok := extractConfirmation(page, target); ok {
-		token, err := s.storePending(threadURL, confirmation, false, noUplift, noDonguri)
+		token, err := s.storePending(threadURL, confirmation, false, noUplift, noDonguri, nt)
 		if err == nil {
 			return &Result{
 				Kind:      KindConfirmation,
@@ -735,6 +819,13 @@ func (s *Service) classify(threadURL, target string, resp *http.Response, page s
 	}
 
 	if strings.Contains(page, "書きこみました") {
+		threadURL := threadURL
+		if nt != nil {
+			if link := extractNewThreadLink(page, target, nt.board); link != "" {
+				threadURL = link
+			}
+			return &Result{Kind: KindSuccess, ThreadURL: threadURL, Message: "書き込んだで！", Subject: nt.subject}
+		}
 		return &Result{Kind: KindSuccess, ThreadURL: threadURL, Message: "書き込んだで！"}
 	}
 
@@ -883,7 +974,7 @@ func EncodeSJIS(value string) ([]byte, error) {
 
 // --- 保留中の確認やで ---
 
-func (s *Service) storePending(threadURL string, extracted *extractedConfirmation, jbbs bool, noUplift, noDonguri bool) (string, error) {
+func (s *Service) storePending(threadURL string, extracted *extractedConfirmation, jbbs bool, noUplift, noDonguri bool, nt *newThreadInfo) (string, error) {
 	raw := make([]byte, 16)
 	if _, err := rand.Read(raw); err != nil {
 		return "", fmt.Errorf("generate confirm token: %w", err)
@@ -900,7 +991,7 @@ func (s *Service) storePending(threadURL string, extracted *extractedConfirmatio
 			delete(s.pending, key)
 		}
 	}
-	s.pending[token] = &pendingPost{
+	pending := &pendingPost{
 		threadURL: threadURL,
 		action:    extracted.action,
 		fields:    extracted.fields,
@@ -909,6 +1000,11 @@ func (s *Service) storePending(threadURL string, extracted *extractedConfirmatio
 		noDonguri: noDonguri,
 		expires:   now.Add(confirmTTL),
 	}
+	if nt != nil {
+		pending.newThread = true
+		pending.subject = nt.subject
+	}
+	s.pending[token] = pending
 	return token, nil
 }
 

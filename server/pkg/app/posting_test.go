@@ -23,6 +23,8 @@ type stubPoster struct {
 	postErr        error
 	confirmResult  *post.Result
 	confirmErr     error
+	createResult   *post.Result
+	createErr      error
 	upliftEnabled  bool
 	donguriEnabled bool
 	invalidated    bool
@@ -33,6 +35,8 @@ type stubPoster struct {
 	lastMessage   string
 	lastOpts      post.PostOptions
 	lastToken     string
+	lastBoardURL  string
+	lastSubject   string
 }
 
 func (s *stubPoster) Post(ctx context.Context, threadURL, name, mail, message string) (*post.Result, error) {
@@ -75,6 +79,16 @@ func (s *stubPoster) Confirm(_ context.Context, token string) (*post.Result, err
 		return nil, s.confirmErr
 	}
 	return s.confirmResult, nil
+}
+
+func (s *stubPoster) CreateThread(_ context.Context, boardURL, subject, name, mail, message string, opts post.PostOptions) (*post.Result, error) {
+	s.lastBoardURL, s.lastSubject = boardURL, subject
+	s.lastName, s.lastMail, s.lastMessage = name, mail, message
+	s.lastOpts = opts
+	if s.createErr != nil {
+		return nil, s.createErr
+	}
+	return s.createResult, nil
 }
 
 func newPostingServer(t *testing.T, poster threadPoster) (*Server, *store.Store) {

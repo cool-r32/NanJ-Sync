@@ -96,6 +96,15 @@ func (s *Service) Fetch(ctx context.Context, threadURL string) (*Result, error) 
 	return s.Fetcher.Fetch(ctx, threadURL)
 }
 
+// FetchCached はキャッシュにある DAT だけを返すやつや:
+// ネットワークには一切触らへん。キャッシュが無かったら
+// (nil, false, nil) を返すから、呼び出し側が普通の Fetch に
+// 落とすで。キャッシュの読み取りが失敗したときも同じや —
+// キャッシュはベストエフォートやからな。
+func (s *Service) FetchCached(ctx context.Context, threadURL string) (*Result, bool, error) {
+	return s.Fetcher.FetchCached(ctx, threadURL)
+}
+
 // FetchMenus は configuredRaw (リクエストユーザーの
 // bbsmenu_urls 設定値、1行に1 URL) の BBS メニューを閲覧形式で
 // 返すやつや。使えるエントリが何も無かったら静的な MenuURL、
@@ -228,6 +237,25 @@ func (f *Fetcher) Fetch(ctx context.Context, threadURL string) (*Result, error) 
 		_ = f.Cache.Put(ctx, threadURL, body, lastModified, source)
 	}
 	return &Result{Thread: Parse(body), Raw: body, Source: source}, nil
+}
+
+// FetchCached はキャッシュにある DAT だけを返すやつや。Fetch と
+// 同じ形の Result を返すけど、ネットワークには一切触らへん:
+// 304 のとき Fetch が返すのと同じ中身 (FromCache: true) やで。
+// キャッシュが無かったら (nil, false, nil) を返すから、呼び出し側は
+// 普通の Fetch に落とすんや。したらばは ParseShitaraba で読むで。
+func (f *Fetcher) FetchCached(ctx context.Context, threadURL string) (*Result, bool, error) {
+	if f.Cache == nil {
+		return nil, false, nil
+	}
+	entry, found, err := f.Cache.Get(ctx, threadURL)
+	if err != nil || !found || len(entry.Body) == 0 {
+		return nil, false, nil
+	}
+	if _, ok := ParseShitarabaURL(threadURL); ok {
+		return &Result{Thread: ParseShitaraba(entry.Body), Raw: entry.Body, Source: entry.Source, FromCache: true}, true, nil
+	}
+	return &Result{Thread: Parse(entry.Body), Raw: entry.Body, Source: entry.Source, FromCache: true}, true, nil
 }
 
 // fetchShitaraba は rawmode.cgi 経由で したらば スレを取得するやつや。

@@ -84,6 +84,21 @@ func RenderBodyWithOptions(body string, opts RenderOptions) string {
 	return out.String()
 }
 
+var brTagPattern = regexp.MustCompile(`(?i)<br\s*/?>`)
+var htmlTagPattern = regexp.MustCompile(`<[^>]*>`)
+
+// PlainBodyText は生の DAT 本文をプレーンテキストに戻すやつや
+// (WishList 14 の引用返信で使う): <br> は改行に、アンカー等の
+// タグは内側テキストだけを残して落として、実体参照はほどくで。
+// 投稿者が打った "<" は DAT では "&lt;" になっとるから、タグと
+// 間違えて落とされることはあらへんで。末尾の空行は落とす
+// (引用の後に読み手が書く分のためや)。
+func PlainBodyText(body string) string {
+	text := brTagPattern.ReplaceAllString(body, "\n")
+	text = htmlTagPattern.ReplaceAllString(text, "")
+	return strings.TrimRight(html.UnescapeString(text), "\n")
+}
+
 // imageExtensions はサムネイル対象として扱う画像拡張子や
 // (WishList 13)。SVG はスクリプトを含みうるから入れへんし、
 // 拡張子の無い CDN URL は判定できへんから対象外や —

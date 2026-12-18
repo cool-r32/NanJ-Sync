@@ -1,10 +1,12 @@
 package app
 
 import (
+	"context"
 	"html/template"
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/romtenma/monasync/pkg/dat"
@@ -45,16 +47,17 @@ type postFormData struct {
 	ShowDonguri bool
 	UseDonguri  bool
 	FontStyle   template.HTML
+	Theme       string
 	CSRFToken   string
 }
 
 var postFormTmpl = template.Must(template.New("post-form").Parse(`<!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>書き込みやで — {{.Title}}</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
@@ -110,16 +113,17 @@ type postConfirmData struct {
 	Token       string
 	SubmitLabel string
 	FontStyle   template.HTML
+	Theme       string
 	CSRFToken   string
 }
 
 var postConfirmTmpl = template.Must(template.New("post-confirm").Parse(`<!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>書き込み確認やで — {{.Title}}</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
@@ -154,15 +158,16 @@ type postResultData struct {
 	Message   string
 	Detail    string
 	FontStyle template.HTML
+	Theme     string
 }
 
 var postResultTmpl = template.Must(template.New("post-result").Parse(`<!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>書き込めんかったわ</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; }
     * { box-sizing: border-box; }
@@ -208,7 +213,64 @@ func (s *Server) handlePostForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.renderPostForm(w, r, postFormData{Title: title, URL: threadURL, UseUplift: true, UseDonguri: true})
+	form := postFormData{Title: title, URL: threadURL, UseUplift: true, UseDonguri: true}
+	// 返信 (WishList 14): ?reply=N で本文欄に >>N を、&quote=1
+	// なら参照レスの本文を "> " 付きで足して開く。N が範囲外や
+	// DAT が取れへんときは replyPrefill がエラーを描いて、
+	// フォームは出さへん。
+	if replyParam := strings.TrimSpace(r.URL.Query().Get("reply")); replyParam != "" {
+		message, ok := s.replyPrefill(w, r, threadURL, replyParam, r.URL.Query().Get("quote") == "1")
+		if !ok {
+			return
+		}
+		form.Message = message
+	}
+	s.renderPostForm(w, r, form)
+}
+
+// replyPrefill は返信プリフィルの本文を作るやつや (WishList 14):
+// >>N だけか、quote なら >>N + 参照レスの本文を "> " 付きで。
+// 参照レスの本文は DAT から取る (viewer と同じ Fetch 経路や)。
+// N が数字やない・1 未満・スレに無い番号のときは 400、DAT が
+// 取れへんときは 502、DAT 自体が無効なサーバーでは 503 を描いて
+// false を返すで。UPLIFT・どんぐりのチェックボックスや確認
+// フローには触らへん (プリフィルは本文の初期値だけや)。
+func (s *Server) replyPrefill(w http.ResponseWriter, r *http.Request, threadURL, replyParam string, quote bool) (string, bool) {
+	n, err := strconv.Atoi(replyParam)
+	if err != nil || n < 1 {
+		http.Error(w, "返信先のレス番号がおかしいで", http.StatusBadRequest)
+		return "", false
+	}
+	if s.dat == nil {
+		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		return "", false
+	}
+	result, err := s.dat.Fetch(r.Context(), threadURL)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+		log.Printf("返信プリフィル: DAT 取れんかったわ %s: %v", threadURL, err)
+		return "", false
+	}
+	var target *dat.Post
+	for i := range result.Thread.Posts {
+		if result.Thread.Posts[i].Number == n {
+			target = &result.Thread.Posts[i]
+			break
+		}
+	}
+	if target == nil {
+		http.Error(w, "その番号のレスはあらへんで", http.StatusBadRequest)
+		return "", false
+	}
+	message := ">>" + strconv.Itoa(n) + "\n"
+	if quote {
+		if plain := dat.PlainBodyText(target.Body); plain != "" {
+			for _, line := range strings.Split(plain, "\n") {
+				message += "> " + line + "\n"
+			}
+		}
+	}
+	return message, true
 }
 
 // upliftCheckboxOffered は、threadURL 用の書き込みフォームが
@@ -294,7 +356,7 @@ func (s *Server) handlePostSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderPostForm(w, r, form)
 		return
 	}
-	s.renderPostOutcome(w, r, result, &form)
+	s.renderPostOutcome(w, r, username, result, &form)
 }
 
 // handlePostConfirm は、読み手がボタンを押したときに中継
@@ -330,7 +392,7 @@ func (s *Server) handlePostConfirm(w http.ResponseWriter, r *http.Request) {
 		s.renderPostResult(w, r, postResultData{Message: "確認の送信に失敗したわ（通信エラー等や）"})
 		return
 	}
-	s.renderPostOutcome(w, r, result, nil)
+	s.renderPostOutcome(w, r, username, result, nil)
 }
 
 // renderPostOutcome は分類済みの書き込み結果を1つ描くやつや:
@@ -339,9 +401,10 @@ func (s *Server) handlePostConfirm(w http.ResponseWriter, r *http.Request) {
 // 分かっとる間は (新規送信) その値で書き込みフォームを描き
 // 直して、分からん場合は (確認の送信 — 欄は設計上サーバー側に
 // 残っとる) 結果ページを描くで
-func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, result *post.Result, form *postFormData) {
+func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, username string, result *post.Result, form *postFormData) {
 	switch result.Kind {
 	case post.KindSuccess:
+		s.recordPostHistory(r.Context(), username, result, form)
 		http.Redirect(w, r, "/thread?url="+url.QueryEscape(result.ThreadURL), http.StatusSeeOther)
 	case post.KindConfirmation:
 		title := result.ThreadURL
@@ -354,6 +417,7 @@ func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, resul
 			URL:       result.ThreadURL,
 			Message:   result.Message,
 			FontStyle: s.fontStyle(r.Context()),
+			Theme:     s.themeName(r.Context()),
 			CSRFToken: csrfTokenFromContext(r),
 		}
 		if result.Confirmation != nil {
@@ -376,6 +440,26 @@ func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, resul
 			Message: result.Message,
 			Detail:  result.Detail,
 		})
+	}
+}
+
+// recordPostHistory は書き込み成功を書き込み履歴へ残すやつや
+// (WishList 18)。タイトルはフォームが持っとったらそっち、
+// 確認経由 (form が nil) は保存済みスレから取る。抜粋は送った
+// 本文の先頭 100 文字だけや。履歴の失敗で書き込み自体を
+// 壊したらあかんから、エラーはログだけや
+func (s *Server) recordPostHistory(ctx context.Context, username string, result *post.Result, form *postFormData) {
+	title := ""
+	if form != nil {
+		title = form.Title
+	}
+	if title == "" {
+		if record, found, err := s.store.GetThread(ctx, username, result.ThreadURL); err == nil && found {
+			title = record.Title
+		}
+	}
+	if err := s.store.RecordPost(ctx, username, result.ThreadURL, title, excerptOf(result.PostedBody)); err != nil {
+		log.Printf("書き込み履歴残せんかったわ %s: %v", result.ThreadURL, err)
 	}
 }
 
@@ -424,6 +508,7 @@ func (s *Server) renderPostForm(w http.ResponseWriter, r *http.Request, data pos
 	data.ShowUplift = s.upliftCheckboxOffered(usernameFromContext(r.Context()), data.URL)
 	data.ShowDonguri = s.donguriCheckboxOffered(usernameFromContext(r.Context()), data.URL)
 	data.FontStyle = s.fontStyle(r.Context())
+	data.Theme = s.themeName(r.Context())
 	data.CSRFToken = csrfTokenFromContext(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := postFormTmpl.Execute(w, data); err != nil {
@@ -433,6 +518,7 @@ func (s *Server) renderPostForm(w http.ResponseWriter, r *http.Request, data pos
 
 func (s *Server) renderPostResult(w http.ResponseWriter, r *http.Request, data postResultData) {
 	data.FontStyle = s.fontStyle(r.Context())
+	data.Theme = s.themeName(r.Context())
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := postResultTmpl.Execute(w, data); err != nil {
 		log.Printf("書き込み結果画面描けんかったわ: %v", err)
@@ -445,6 +531,7 @@ func (s *Server) renderPostUnsupported(w http.ResponseWriter, r *http.Request) {
 	if err := postResultTmpl.Execute(w, postResultData{
 		Message:   "この掲示板の形式には書き込み対応しとらんのや",
 		FontStyle: s.fontStyle(r.Context()),
+		Theme:     s.themeName(r.Context()),
 	}); err != nil {
 		log.Printf("書き込み非対応画面描けんかったわ: %v", err)
 	}
@@ -456,6 +543,7 @@ func (s *Server) renderPostUnavailable(w http.ResponseWriter, r *http.Request) {
 	if err := postResultTmpl.Execute(w, postResultData{
 		Message:   "書き込みはこのサーバーでは使えんのや",
 		FontStyle: s.fontStyle(r.Context()),
+		Theme:     s.themeName(r.Context()),
 	}); err != nil {
 		log.Printf("書き込み無効画面描けんかったわ: %v", err)
 	}

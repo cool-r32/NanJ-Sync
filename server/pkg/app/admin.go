@@ -25,16 +25,17 @@ type adminPageData struct {
 	Fresh          freshCheckStatus
 	TabBar         template.HTML
 	FontStyle      template.HTML
+	Theme          string
 	CSRFToken      string
 }
 
 var adminPageTmpl = template.Must(template.New("admin-page").Funcs(template.FuncMap{"urlquery": url.QueryEscape, "boardlink": boardLink}).Parse(`<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     :root {
       color-scheme: light;
@@ -372,7 +373,7 @@ var adminPageTmpl = template.Must(template.New("admin-page").Funcs(template.Func
     }
 
     function threadRowURL(row) {
-      return (row.querySelector('td[data-sort-key="thread"] .url')?.textContent || '').trim();
+      return (row.querySelector('td[data-sort-key="thread"]')?.dataset.url || '').trim();
     }
 
     function threadRowDir(row) {
@@ -837,9 +838,8 @@ var adminPageTmpl = template.Must(template.New("admin-page").Funcs(template.Func
           <tr class="dir-group-header"><td colspan="8">{{.Dir}}</td></tr>
           {{range .Threads}}
           <tr class="thread-row{{if gt .Unread 0}} has-unread{{end}}">
-            <td data-sort-key="thread">
+            <td data-sort-key="thread" data-url="{{.URL}}">
               <div class="title"><a href="/thread?url={{urlquery .URL}}" style="color: inherit;">{{.Title}}</a></div>
-              <div class="url">{{.URL}}</div>
               {{with boardlink .URL}}<div class="url">板やで: <a href="/board?from={{urlquery .From}}" style="color: var(--accent-strong); font-weight: 700;">{{.Board}}</a> <span style="color: var(--muted);">({{.Host}})</span></div>{{end}}
             </td>
             <td class="dir" data-sort-key="dir">{{.Dir}}</td>
@@ -877,7 +877,7 @@ var adminPageTmpl = template.Must(template.New("admin-page").Funcs(template.Func
       <div class="empty">まだスレあらへんわ</div>
       {{end}}
     </section>
-` + forkCreditHTML + `
+` + forkCreditHTML() + `
   </main>
   {{.TabBar}}
 </body>
@@ -1036,6 +1036,7 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		Fresh:          s.freshStatusSnapshot(username),
 		TabBar:         tabBarHTML(tabThreads, totalUnread(threads)),
 		FontStyle:      s.fontStyle(r.Context()),
+		Theme:          s.themeName(r.Context()),
 		CSRFToken:      csrfTokenFromContext(r),
 	}); err != nil {
 		log.Printf("管理画面描けんかったわ: %v", err)
@@ -1097,6 +1098,23 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// テーマ欄は light/dark/auto の select や; 欄が無い場合
+	// (それより前のフォーム) は保存値をそのままにして、
+	// 知らん値も store が light へ正規化するで
+	theme, err := s.store.Theme(r.Context(), username)
+	if err != nil {
+		log.Printf("テーマ設定取れんかったわ: %v", err)
+		theme = store.ThemeDefault
+	}
+	if raw := strings.TrimSpace(r.FormValue("theme")); raw != "" {
+		if err := s.store.SetTheme(r.Context(), username, raw); err != nil {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			log.Printf("テーマ設定保存できんかったわ: %v", err)
+			return
+		}
+		theme = store.NormalizeTheme(raw)
+	}
+
 	// 画像サムネイルとモザイクのチェックボックスや
 	// (WishList 13)。削除同期と同じで、欄が無い = OFF やで
 	// (チェックボックスは外すと送られてこへんからな)。
@@ -1110,6 +1128,15 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.SetThumbMosaic(r.Context(), username, thumbMosaic); err != nil {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		log.Printf("モザイクの設定保存できんかったわ: %v", err)
+		return
+	}
+
+	// スレを開いたときの新着チェックのチェックボックスや。
+	// 欄が無い = OFF やで (チェックボックスは外すと送られてこへんからな)。
+	checkFreshOnOpen := r.FormValue("check_fresh_on_open") == "1"
+	if err := s.store.SetCheckFreshOnOpen(r.Context(), username, checkFreshOnOpen); err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		log.Printf("開いたときの新着チェックの設定保存できんかったわ: %v", err)
 		return
 	}
 
@@ -1163,6 +1190,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 
 	message := "保存したで: 削除同期は " + deletionState + "、既定の表示は " + viewName +
 		"、フォントサイズは " + strconv.Itoa(fontPercent) + "%" +
+		"、テーマは " + themeLabel(theme) +
 		"、サムネイルは " + thumbState + "、モザイクは " + mosaicState + " やで"
 	// 設定画面のフォームは return=settings を持っとるから保存は
 	// その画面に戻る; それの無い post は元のリストへの

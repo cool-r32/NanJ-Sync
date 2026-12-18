@@ -80,11 +80,17 @@ type viewerPageData struct {
 	// CanPost は書き込みやリンクを出すかどうかや (このサーバーで
 	// 書き込みモジュールが有効なとき)
 	CanPost bool
+	// BoardURL / CanNextThread は次スレ (WishList 17) 用や: 板の
+	// トップ URL と、次スレ立てリンクを出すかどうか (5ch の板
+	// だけ。したらばはスレ立てに対応しとらん)。
+	BoardURL      string
+	CanNextThread bool
 	// Filter は有効な投稿者抽出や (WishList 03)。ページがスレ
 	// 全体を出しとるときは nil や
 	Filter *viewerFilterInfo
 	// FontStyle は全体のフォントサイズの断片や (WishList 02)
 	FontStyle template.HTML
+	Theme     string
 }
 
 // viewerFilterInfo はバナー用に有効な投稿者抽出を説明するやつや:
@@ -96,12 +102,12 @@ type viewerFilterInfo struct {
 }
 
 var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}}</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; }
     * { box-sizing: border-box; }
@@ -124,10 +130,10 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
        では 2.2vw = 7.92px より下限の 0.5rem (8px) が勝つから、
        一番広いラベルは約 49.8px で 51.4px セグメントに収まるんや
        (リンクの横パディングは 0 や) */
-    nav.floatbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: nowrap; background: rgba(251, 246, 238, 0.97); -webkit-transform: translateZ(0); transform: translateZ(0); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); font-size: clamp(0.5rem, 2.2vw, 0.9rem); box-shadow: 0 -2px 10px rgba(77, 57, 36, 0.08); }
+    nav.floatbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: nowrap; background: var(--bar-bg); -webkit-transform: translateZ(0); transform: translateZ(0); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); font-size: clamp(0.5rem, 2.2vw, 0.9rem); box-shadow: 0 -2px 10px rgba(77, 57, 36, 0.08); }
     nav.floatbar a { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; text-align: center; overflow: hidden; color: var(--accent); font-weight: 700; text-decoration: none; white-space: nowrap; padding: 10px 0; }
     nav.floatbar a + a { border-left: 1px solid var(--line); }
-    nav.floatbar a:active { background: rgba(15, 118, 110, 0.16); }
+    nav.floatbar a:active { background: var(--bar-pressed); }
     article.post { background: rgba(255,255,255,0.8); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; }
     article.post.new { background: #fff6d8; border-color: rgba(180, 120, 20, 0.45); }
     /* ツリー表示で新しいレスに付くグレー表示のアンカー先コピー
@@ -140,6 +146,22 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     .new-chip { display: inline-block; padding: 0 6px; border-radius: 999px; background: #b45309; color: #fff; font-size: 0.72rem; font-weight: 700; vertical-align: 1px; }
     .post-head { font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; word-break: break-all; }
     .post-head .num { font-weight: 700; color: var(--ink); }
+    /* レス番号は書き込み有効時は返信ポップアップを開くボタンや
+       (WishList 14)。ボタン地を消して span と同じ見た目にし、
+       点線下線だけがクリックできる印や。書き込み無効時は
+       span のままで、ポップアップもスクリプトも出えへん。
+       本文中の >>N リンクは別もんで、#resN へのジャンプの
+       ままや (ここは触らへん) */
+    .post-head button.num { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+    .post-head button.num:active { background: rgba(15, 118, 110, 0.16); }
+    /* 返信ポップアップ (WishList 14): フロートバーのすぐ上に
+       固定で出る。背景は --paper (ライトでは白) で、ダーク
+       でもそのまま読めるで */
+    .reply-popup { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 20; display: flex; gap: 8px; align-items: center; background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; box-shadow: 0 4px 16px rgba(77, 57, 36, 0.2); font-size: 0.92rem; max-width: calc(100vw - 16px); flex-wrap: wrap; justify-content: center; }
+    .reply-popup[hidden] { display: none; }
+    .reply-popup a { color: var(--accent); font-weight: 700; text-decoration: none; padding: 6px 10px; border-radius: 8px; background: rgba(15, 118, 110, 0.08); }
+    .reply-popup a:active { background: rgba(15, 118, 110, 0.16); }
+    .reply-popup button { background: none; border: 0; padding: 6px; font: inherit; color: var(--muted); cursor: pointer; }
     .post-head .name { color: var(--accent); font-weight: 700; }
     /* 名前・トリップ・ID・ワッちょいは個別の抽出リンクや
        (WishList 03 / 11): 項目ごとに点線下線と余白を持たせて、
@@ -200,7 +222,7 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     {{if .Filter}}<p class="notice">{{.Filter.Label}} のレスだけ出してるで（{{.Filter.Count}}件） <a href="{{.Filter.ClearURL}}">抽出やめる</a></p>{{end}}
     {{range .Posts}}
     <article class="post{{if .IsNew}} new{{end}}{{if .Context}} context{{end}}"{{if not .Context}} id="res{{.Number}}"{{end}} data-depth="{{.Depth}}">
-      <div class="post-head"><span class="num">{{.Number}}</span>{{if .IsNew}} <span class="new-chip">新着</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
+      <div class="post-head">{{if $.CanPost}}<button type="button" class="num" data-res="{{.Number}}">{{.Number}}</button>{{else}}<span class="num">{{.Number}}</span>{{end}}{{if .IsNew}} <span class="new-chip">新着</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
       <div class="post-body">{{.BodyHTML}}</div>
     </article>
     {{end}}
@@ -210,7 +232,7 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
          なったんや) -->
     <span id="bottom"></span>
   </main>
-  <nav class="floatbar"><a href="/">← 一覧やで</a>{{if .PrevUnread}}<a href="/thread?url={{urlquery .PrevUnread.URL}}" title="{{.PrevUnread.Title}}">← 前の未読や</a>{{end}}{{if .Tree}}<a href="/thread?url={{urlquery .URL}}&view=normal{{.JumpFragment}}">通常表示やで</a>{{else}}<a href="/thread?url={{urlquery .URL}}&view=tree{{.JumpFragment}}">ツリー表示やで</a>{{end}}{{if .NextUnread}}<a href="/thread?url={{urlquery .NextUnread.URL}}" title="{{.NextUnread.Title}}">次の未読や →</a>{{end}}{{if .CanPost}}<a href="/threads/post?url={{urlquery .URL}}">書き込みや</a>{{end}}<a href="#top">↑ 先頭や</a><a href="#bottom">↓ 末尾や</a></nav>
+  <nav class="floatbar"><a href="/">← 一覧やで</a>{{if .PrevUnread}}<a href="/thread?url={{urlquery .PrevUnread.URL}}" title="{{.PrevUnread.Title}}">← 前の未読や</a>{{end}}{{if .Tree}}<a href="/thread?url={{urlquery .URL}}&view=normal{{.JumpFragment}}">通常表示やで</a>{{else}}<a href="/thread?url={{urlquery .URL}}&view=tree{{.JumpFragment}}">ツリー表示やで</a>{{end}}{{if .NextUnread}}<a href="/thread?url={{urlquery .NextUnread.URL}}" title="{{.NextUnread.Title}}">次の未読や →</a>{{end}}{{if .CanPost}}<a href="/threads/post?url={{urlquery .URL}}">書き込みや</a>{{end}}{{if .CanNextThread}}<a href="/threads/new?board={{urlquery .BoardURL}}&next={{urlquery .URL}}">次スレや</a>{{end}}<a href="#top">↑ 先頭や</a><a href="#bottom">↓ 末尾や</a></nav>
   <script>
     // 画像サムネイルのクリックや (WishList 13): モザイク中は
     // 鮮明化、鮮明化後は原寸を新規タブで開くんや。取得に
@@ -292,8 +314,8 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     // 全部を代表する — ChMate がやるのと同じ数値位置の
     // トレードオフや。報告は pagehide と ページが隠れたとき
     // (モバイルブラウザが遷移時に保証するパスや) に、スクロール
-    // 中は間引いて、sendBeacon 経由で出るから、ページを離れる
-    // のがブロックされることはあらへんで
+    // 中は間引いて、sendBeacon と keepalive fetch の両方で出る
+    // から、ページを離れるのがブロックされることはあらへんで
     (() => {
       if (!('IntersectionObserver' in window)) { return; }
       const threadURL = new URLSearchParams(window.location.search).get('url');
@@ -306,8 +328,11 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
         dirty = false;
         const csrfMatch = document.cookie.match(/(?:^|; )nanjsync_csrf=([^;]*)/);
         const params = new URLSearchParams({ url: threadURL, seen: String(maxSeen), csrf: csrfMatch ? decodeURIComponent(csrfMatch[1]) : '' });
-        const sent = navigator.sendBeacon ? navigator.sendBeacon('/threads/viewed', params) : false;
-        if (!sent && window.fetch) {
+        // iOS Chrome (WKWebView) では pagehide 時の sendBeacon が
+        // 届かへんことがあるから、keepalive fetch も一緒に送るで。
+        // /threads/viewed は最大値マージで冪等やから二重送信は無害や。
+        if (navigator.sendBeacon) { navigator.sendBeacon('/threads/viewed', params); }
+        if (window.fetch) {
           window.fetch('/threads/viewed', { method: 'POST', body: params, keepalive: true }).catch(() => {});
         }
       };
@@ -356,16 +381,61 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     })();
   </script>
   {{end}}
+  {{if .CanPost}}
+  <div id="reply-popup" class="reply-popup" hidden>
+    <span>レス <span id="reply-popup-num"></span> に返信するで</span>
+    <a id="reply-popup-reply" href="#">返信</a>
+    <a id="reply-popup-quote" href="#">引用返信</a>
+    <button type="button" id="reply-popup-close" aria-label="閉じる">✕</button>
+  </div>
+  <script>
+    // レス番号クリックの返信ポップアップ (WishList 14): 番号ボタン
+    // が押されたら、書き込みフォームへの2つの行き先 (返信だけ /
+    // 引用返信) を持ったポップアップを出す。行き先は今のスレ URL
+    // と押された番号から作る (フォーム側が reply=N / quote=1 を
+    // 受け取って本文を埋めるんや)。ポップアップ外のクリックと
+    // Esc で閉じる。JS が無かったら番号ボタンは押しても何も
+    // 起きへん (ボタンはリンクやないからな); 書き込み自体は
+    // フロートバーの書き込みリンクから今まで通り行けるで
+    (() => {
+      const popup = document.getElementById('reply-popup');
+      if (!popup) { return; }
+      const numLabel = document.getElementById('reply-popup-num');
+      const replyLink = document.getElementById('reply-popup-reply');
+      const quoteLink = document.getElementById('reply-popup-quote');
+      const threadURL = new URLSearchParams(window.location.search).get('url');
+      if (!threadURL) { return; }
+      const close = () => { popup.hidden = true; };
+      document.getElementById('reply-popup-close').addEventListener('click', close);
+      document.addEventListener('click', (event) => {
+        const btn = event.target.closest('button.num');
+        if (btn) {
+          const n = btn.dataset.res;
+          numLabel.textContent = n;
+          const base = '/threads/post?url=' + encodeURIComponent(threadURL) + '&reply=' + encodeURIComponent(n);
+          replyLink.href = base;
+          quoteLink.href = base + '&quote=1';
+          popup.hidden = false;
+          return;
+        }
+        if (!event.target.closest('#reply-popup')) { close(); }
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') { close(); }
+      });
+    })();
+  </script>
+  {{end}}
 </body>
 </html>`))
 
 var viewerErrorTmpl = template.Must(template.New("thread-view-error").Parse(`<!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>スレ出せんかったわ</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; background: #fbf6ee; color: #1d1a17; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 24px auto; }
@@ -441,7 +511,23 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.dat.Fetch(r.Context(), threadURL)
+	// 開いたときの新着チェック (既定 OFF): OFF やと保存しとる
+	// dat だけ表示して、ネットワークには触らへん。キャッシュに
+	// 無かったら普通の Fetch に落とすで (何も表示できへんからな)。
+	// ON やと今まで通り、開くときに差分だけ取りに行くで。
+	checkFresh, cerr := s.store.CheckFreshOnOpen(r.Context(), username)
+	if cerr != nil {
+		log.Printf("viewer: 開いたときの新着チェック設定取れんかったわ: %v", cerr)
+	}
+	var result *dat.Result
+	if !checkFresh {
+		if cached, found, ferr := s.dat.FetchCached(r.Context(), threadURL); ferr == nil && found {
+			result = cached
+		}
+	}
+	if result == nil {
+		result, err = s.dat.Fetch(r.Context(), threadURL)
+	}
 	if err != nil {
 		message := "DAT 取れんかったわ…"
 		if errors.Is(err, dat.ErrForbidden) {
@@ -574,6 +660,14 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 			// 位置だけや。ログして続けるで
 			log.Printf("viewer: %s への書き戻しできんかったわ: %v", threadURL, err)
 		}
+
+		// 読み込み履歴 (WishList 18): この表示を履歴に残す。
+		// 書き戻しと同じ条件や — 同一オリジンの通常表示だけや。
+		// ツリー表示でも開いたことは開いたことやから残すで。
+		// 失敗してもページは壊さん (ログだけや)
+		if err := s.store.RecordRead(r.Context(), username, threadURL, record.Title); err != nil {
+			log.Printf("viewer: 読み込み履歴残せんかったわ %s: %v", threadURL, err)
+		}
 	}
 
 	title := result.Thread.Title
@@ -652,6 +746,13 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 		CanPost:      s.posterFactory != nil && post.PostableThreadURL(threadURL),
 		Filter:       filterInfo,
 		FontStyle:    s.fontStyle(r.Context()),
+		Theme:        s.themeName(r.Context()),
+	}
+	// 次スレは 5ch の板だけや (したらばはスレ立てに対応しとらん)。
+	// スレキーの長さは関係あらへん (新しく立てるスレやからな)。
+	if loc, ok := dat.ParseThreadURL(threadURL); ok && !dat.IsShitarabaURL(threadURL) {
+		data.BoardURL = loc.BoardURL()
+		data.CanNextThread = s.posterFactory != nil
 	}
 	if prevUnread != nil {
 		data.PrevUnread = &viewerNavLink{URL: prevUnread.URL, Title: prevUnread.Title}
@@ -976,12 +1077,13 @@ type viewerErrorData struct {
 	URL       string
 	Message   string
 	FontStyle template.HTML
+	Theme     string
 }
 
 func (s *Server) renderViewerError(w http.ResponseWriter, r *http.Request, status int, threadURL, message string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := viewerErrorTmpl.Execute(w, viewerErrorData{URL: threadURL, Message: message, FontStyle: s.fontStyle(r.Context())}); err != nil {
+	if err := viewerErrorTmpl.Execute(w, viewerErrorData{URL: threadURL, Message: message, FontStyle: s.fontStyle(r.Context()), Theme: s.themeName(r.Context())}); err != nil {
 		log.Printf("スレのエラー画面描けんかったわ: %v", err)
 	}
 }

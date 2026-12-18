@@ -127,8 +127,8 @@ func barAnchors(t *testing.T, body string) string {
 // セグメントは、ページが実際に持つリンクに合わせて再配分されるんや：
 // 同じ静的セグメント CSS が、4リンクのバー（一覧、
 // トグル、先頭、末尾）にも、未読の隣が1つある5リンクのバーにも、
-// 書き込みやリンクがある5リンクのバーにも使えるで — 件数ごとのルールはあらへんし、
-// 全リンクがバーの中に残るんや。
+// 書き込みや・次スレ立てのリンクがある6リンクのバーにも使えるで —
+// 件数ごとのルールはあらへんし、全リンクがバーの中に残るんや。
 func TestFloatingBarSegmentsRedistribute(t *testing.T) {
 	count := func(t *testing.T, body string, want int, labels ...string) {
 		t.Helper()
@@ -161,11 +161,11 @@ func TestFloatingBarSegmentsRedistribute(t *testing.T) {
 	count(t, openThread(t, srv2, neighborThreadB), 5,
 		"← 一覧やで", "ツリー表示やで", "次の未読や →", "↑ 先頭や", "↓ 末尾や")
 
-	// もう一方のリンク5つや：書き込み可能なスレには、代わりに
-	// 書き込みやセグメントが付くんや。
+	// もう一方のリンク6つや：書き込み可能なスレには、代わりに
+	// 書き込みや・次スレ立てセグメントが付くんや。
 	srv3, _ := newPostingServer(t, &stubPoster{})
-	count(t, getThreadView(t, srv3, "/thread?url="+url.QueryEscape(postableThreadURL)), 5,
-		"← 一覧やで", "ツリー表示やで", "書き込みや", "↑ 先頭や", "↓ 末尾や")
+	count(t, getThreadView(t, srv3, "/thread?url="+url.QueryEscape(postableThreadURL)), 6,
+		"← 一覧やで", "ツリー表示やで", "書き込みや", "次スレや", "↑ 先頭や", "↓ 末尾や")
 }
 
 // スマホでは、バーはページを開いた直後は欠けとって、読んだ人が

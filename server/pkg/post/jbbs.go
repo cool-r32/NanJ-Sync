@@ -187,7 +187,10 @@ func (s *Service) submitJBBS(ctx context.Context, threadURL, target, referer str
 	if len(raw) > maxResponseSize {
 		return nil, fmt.Errorf("write.cgi response exceeds %d bytes", maxResponseSize)
 	}
-	return s.classifyJBBS(threadURL, target, resp, decodeEUCJP(raw), fields), nil
+	result := s.classifyJBBS(threadURL, target, resp, decodeEUCJP(raw), fields)
+	// 書き込み履歴 (WishList 18) の抜粋用や (5ch 側と同じ理由で)
+	result.PostedBody = postedBody(fields)
+	return result, nil
 }
 
 // classifyJBBS は write.cgi レスポンスを Result へ変換するんやで。
@@ -238,7 +241,7 @@ func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, pa
 	}
 
 	if confirmation, ok := extractWriteConfirmation(page, target); ok {
-		token, err := s.storePending(threadURL, confirmation, true, false, false)
+		token, err := s.storePending(threadURL, confirmation, true, false, false, nil)
 		if err == nil {
 			return &Result{
 				Kind:      KindConfirmation,
@@ -268,7 +271,7 @@ func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, pa
 			bodyHTML:    confirmationBody(page),
 			submitLabel: "書き込む",
 		}
-		token, err := s.storePending(threadURL, fallback, true, false, false)
+		token, err := s.storePending(threadURL, fallback, true, false, false, nil)
 		if err == nil {
 			return &Result{
 				Kind:      KindConfirmation,

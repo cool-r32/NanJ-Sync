@@ -44,15 +44,16 @@ type menuPageData struct {
 	Menus     []menuSourceSection
 	TabBar    template.HTML
 	FontStyle template.HTML
+	Theme     string
 }
 
 var menuPageTmpl = template.Must(template.New("menu-page").Funcs(template.FuncMap{"urlquery": url.QueryEscape}).Parse(`<!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — メニューから板を探すで</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
@@ -69,7 +70,7 @@ var menuPageTmpl = template.Must(template.New("menu-page").Funcs(template.FuncMa
     ul.boards li { border-bottom: 1px solid var(--line); }
     ul.boards li:last-child { border-bottom: 0; }
     ul.boards a { display: block; padding: 9px 12px; color: var(--accent-strong); font-weight: 700; text-decoration: none; }
-    ul.boards a:active { background: rgba(15,118,110,0.10); }
+    ul.boards a:active { background: var(--bar-active); }
     .host { color: var(--muted); font-size: 0.85rem; font-weight: 400; }
     .empty { padding: 40px 24px; text-align: center; color: var(--muted); border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,0.8); }
     .menu-failed { padding: 12px 14px; color: var(--muted); font-size: 0.9rem; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,0.8); }
@@ -161,6 +162,7 @@ func (s *Server) handleMenuPage(w http.ResponseWriter, r *http.Request) {
 		Menus:     sections,
 		TabBar:    tabBarHTML(tabBoards, s.unreadTotal(r.Context(), username)),
 		FontStyle: s.fontStyle(r.Context()),
+		Theme:     s.themeName(r.Context()),
 	}); err != nil {
 		log.Printf("メニュー画面描けんかったわ: %v", err)
 	}

@@ -14,21 +14,22 @@ type trashPageData struct {
 	Trashed   []store.DeletedThreadRecord
 	TabBar    template.HTML
 	FontStyle template.HTML
+	Theme     string
 	CSRFToken string
 }
 
 var trashPageTmpl = template.Must(template.New("trash-page").Parse(`<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — ゴミ箱やで</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
-    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.14); --accent: #0f766e; --accent-strong: #115e59; --danger: #b42318; --danger-bg: #fff1ef; }
+    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.14); --accent: #0f766e; --accent-strong: #115e59; --paper: rgba(255, 251, 245, 0.92); --danger: #b42318; --danger-bg: #fff1ef; }
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; padding-bottom: 88px; font-family: "Bahnschrift", "Yu Gothic UI", "Segoe UI Variable Text", sans-serif; color: var(--ink); background: linear-gradient(160deg, #fbf6ee 0%, #f3e6d6 52%, #efe3d7 100%); }
-    .shell { width: min(1120px, calc(100% - 32px)); margin: 32px auto; padding: 28px; border-radius: 24px; background: rgba(255,251,245,0.92); box-shadow: 0 24px 60px rgba(69,44,23,0.12); }
+    .shell { width: min(1120px, calc(100% - 32px)); margin: 32px auto; padding: 28px; border-radius: 24px; background: var(--paper); box-shadow: 0 24px 60px rgba(69,44,23,0.12); }
     h1 { margin: 0 0 6px; font-size: 2rem; letter-spacing: -0.03em; }
     .sub { color: var(--muted); margin: 0 0 18px; }
     .notice { margin: 0 0 20px; padding: 14px 16px; border-left: 4px solid var(--accent); border-radius: 14px; background: rgba(15,118,110,0.08); }
@@ -134,6 +135,7 @@ func (s *Server) handleTrashPage(w http.ResponseWriter, r *http.Request) {
 		Trashed:   trashed,
 		TabBar:    tabBarHTML(tabTrash, s.unreadTotal(r.Context(), username)),
 		FontStyle: s.fontStyle(r.Context()),
+		Theme:     s.themeName(r.Context()),
 		CSRFToken: csrfTokenFromContext(r),
 	}); err != nil {
 		log.Printf("ゴミ箱画面描けんかったわ: %v", err)

@@ -65,15 +65,16 @@ type boardsPageData struct {
 	Boards    []boardIndexEntry
 	TabBar    template.HTML
 	FontStyle template.HTML
+	Theme     string
 }
 
 var boardsPageTmpl = template.Must(template.New("boards-page").Funcs(template.FuncMap{"urlquery": url.QueryEscape}).Parse(`<!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — 板一覧やで</title>
-  {{.FontStyle}}
+  {{.FontStyle}}` + themeStyleHTML + `
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
@@ -149,6 +150,7 @@ func (s *Server) handleBoardsPage(w http.ResponseWriter, r *http.Request) {
 		Boards:    aggregateBoards(threads),
 		TabBar:    tabBarHTML(tabBoards, totalUnread(threads)),
 		FontStyle: s.fontStyle(r.Context()),
+		Theme:     s.themeName(r.Context()),
 	}); err != nil {
 		log.Printf("板一覧画面描けんかったわ: %v", err)
 	}
