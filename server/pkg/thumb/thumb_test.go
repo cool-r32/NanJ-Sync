@@ -370,3 +370,16 @@ func TestFetchDoesNotReviveCacheAfterUserDelete(t *testing.T) {
 		t.Fatal("bob cache missing")
 	}
 }
+
+func TestStripURLFragmentTrailingHash(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"https://example.com/a.jpg#", "https://example.com/a.jpg"},
+		{"https://example.com/a.jpg#frag", "https://example.com/a.jpg"},
+		{"https://example.com/a.jpg?x=1#", "https://example.com/a.jpg?x=1"},
+		{"https://example.com/a.jpg", "https://example.com/a.jpg"},
+	} {
+		if got := stripURLFragment(tc.in); got != tc.want {
+			t.Errorf("stripURLFragment(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

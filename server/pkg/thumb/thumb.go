@@ -48,12 +48,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	_ "modernc.org/sqlite"
 
 	"github.com/romtenma/monasync/pkg/dat"
+	"github.com/romtenma/monasync/pkg/safehttp"
 )
 
 const (
@@ -69,6 +69,10 @@ const (
 	maxRedirects = 3
 	// maxConcurrentFetches は外部取得の同時実行上限や。
 	maxConcurrentFetches = 4
+	// thumbTimeFormat は SQLite の文字列ソート (ORDER BY last_used_at ASC)
+	// が常に時系列順になる固定幅 UTC 形式や。RFC3339Nano は秒ちょうどで
+	// 小数部が消えて '.' (0x2E) < 'Z' (0x5A) で逆転するから使わへんで。
+	thumbTimeFormat = "2006-01-02T15:04:05.000000000Z"
 )
 
 // ErrNotImage は取得先が画像やなかった (Content-Type や
@@ -119,10 +123,20 @@ func Open(path string) (*Service, error) {
 		return nil, fmt.Errorf("create thumb cache dir: %w", err)
 	}
 	dsn := path
-	if !strings.Contains(dsn, "?") {
-		dsn += "?_pragma=busy_timeout(10000)"
-	} else if !strings.Contains(dsn, "busy_timeout") {
-		dsn += "&_pragma=busy_timeout(10000)"
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	if !strings.Contains(dsn, "busy_timeout") {
+		dsn += sep + "_pragma=busy_timeout(10000)"
+		sep = "&"
+	}
+	if !strings.Contains(dsn, "journal_mode") {
+		dsn += sep + "_pragma=journal_mode(WAL)"
+		sep = "&"
+	}
+	if !strings.Contains(dsn, "synchronous") {
+		dsn += sep + "_pragma=synchronous(NORMAL)"
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -174,13 +188,17 @@ type Image struct {
 // 無かったら SSRF 防御付きで取得して、キャッシュへ入れてから
 // 返すで (上限を超えたら古いもんから追い出す)。
 func (s *Service) Fetch(ctx context.Context, username, rawURL string) (Image, error) {
+	// フラグメント違いの重複キャッシュを防ぐため、先に #fragment を落とした
+	// 正規化 URL をキャッシュキーにも使うで。
+	cacheURL := stripURLFragment(rawURL)
+
 	// 開始時の世代を覚えとくんや。取得中にユーザーが削除されたら
 	// 世代が進んで、完了後の cachePut が保存を見送るで。
 	s.mu.Lock()
 	gen := s.gen[username]
 	s.mu.Unlock()
 
-	if img, ok, err := s.cacheGet(ctx, username, rawURL); err != nil {
+	if img, ok, err := s.cacheGet(ctx, username, cacheURL); err != nil {
 		return Image{}, err
 	} else if ok {
 		return img, nil
@@ -198,17 +216,17 @@ func (s *Service) Fetch(ctx context.Context, username, rawURL string) (Image, er
 	// 待ちの間に別リクエストが同じ画像を入れとるかもしれへん
 	// から、取得前にキャッシュをもう1回見るんや (同じ画像の
 	// 同時表示で外部取得が重ならへんようにや)。
-	if img, ok, err := s.cacheGet(ctx, username, rawURL); err != nil {
+	if img, ok, err := s.cacheGet(ctx, username, cacheURL); err != nil {
 		return Image{}, err
 	} else if ok {
 		return img, nil
 	}
 
-	img, err := s.fetchRemote(ctx, rawURL)
+	img, err := s.fetchRemote(ctx, cacheURL)
 	if err != nil {
 		return Image{}, err
 	}
-	if err := s.cachePut(ctx, username, rawURL, img, gen); err != nil {
+	if err := s.cachePut(ctx, username, cacheURL, img, gen); err != nil {
 		if errors.Is(err, errCacheSkipped) {
 			// 取得中にユーザーが消えた形や。画像は返すけど
 			// キャッシュには残さへんのや (復活防止やで)。
@@ -269,7 +287,7 @@ func (s *Service) cacheGet(ctx context.Context, username, rawURL string) (Image,
 	_, _ = s.db.ExecContext(ctx, `
 		UPDATE thumb_cache SET last_used_at = ?
 		WHERE username = ? AND url = ?
-	`, time.Now().UTC().Format(time.RFC3339Nano), username, rawURL)
+	`, time.Now().UTC().Format(thumbTimeFormat), username, rawURL)
 	return img, true, nil
 }
 
@@ -295,7 +313,7 @@ func (s *Service) cachePut(ctx context.Context, username, rawURL string, img Ima
 	}
 	defer tx.Rollback()
 
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	now := time.Now().UTC().Format(thumbTimeFormat)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO thumb_cache (username, url, body, content_type, size, fetched_at, last_used_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -343,67 +361,36 @@ func (s *Service) cachePut(ctx context.Context, username, rawURL string, img Ima
 	return nil
 }
 
-// newClient は SSRF 防御付きの HTTP クライアントを作るんや。
-// 接続先 IP の検証は Dialer の Control フックでやる: DNS 解決
-// 後の実際の接続先 IP を見るから、リバインディングで解決結果が
-// すり替わっても、プライベート IP へは繋げへんのやで。
+// newClient は共通の safehttp を使って SSRF 防御付きの HTTP クライアントを作るんや。
 func (s *Service) newClient() *http.Client {
-	dialer := &net.Dialer{
-		Timeout: 5 * time.Second,
-		Control: func(network, address string, _ syscall.RawConn) error {
-			if s.allowPrivate {
-				return nil
-			}
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return fmt.Errorf("%w: %v", ErrBlocked, err)
-			}
-			ip := net.ParseIP(host)
-			if ip == nil || !isPublicIP(ip) {
-				return fmt.Errorf("%w: %s", ErrBlocked, host)
-			}
-			return nil
-		},
-	}
-	transport := &http.Transport{
-		DialContext:           dialer.DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          8,
-		IdleConnTimeout:       30 * time.Second,
+	return safehttp.NewClient(safehttp.Options{
+		DialTimeout:           5 * time.Second,
 		TLSHandshakeTimeout:   5 * time.Second,
 		ResponseHeaderTimeout: 5 * time.Second,
-		// プロキシ環境変数は使わへんのや: 取得先の検証を
-		// 迂回する経路を作ったらあかんからな。
-		Proxy: nil,
-	}
-	return &http.Client{
-		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) > maxRedirects {
-				return fmt.Errorf("thumb: too many redirects")
-			}
-			// 各ホップも入口と同じ検証を通すんや (スキーム・
-			// ユーザー情報)。IP の検証は接続時の Control が
-			// やるから、ここでは URL の形だけ見るで。
-			return validateFetchURL(req.URL)
-		},
-	}
+		MaxRedirects:          maxRedirects,
+		AllowPrivateFunc:      func() bool { return s.allowPrivate },
+		WrapBlocked:           ErrBlocked,
+	})
 }
 
-// validateFetchURL は取得先 URL の形を検証するんや:
-// http/https のみ、ホスト必須、ユーザー情報は拒否
-// (資格情報の混入と、ホスト偽装の読み違いを防ぐためや)。
 func validateFetchURL(u *url.URL) error {
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("%w: scheme %q", ErrBlocked, u.Scheme)
-	}
-	if u.Host == "" {
-		return fmt.Errorf("%w: empty host", ErrBlocked)
-	}
-	if u.User != nil {
-		return fmt.Errorf("%w: userinfo not allowed", ErrBlocked)
+	if err := safehttp.ValidateURL(u); err != nil {
+		return fmt.Errorf("%w: %w", ErrBlocked, err)
 	}
 	return nil
+}
+
+func stripURLFragment(rawURL string) string {
+	if !strings.Contains(rawURL, "#") {
+		return rawURL
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
 }
 
 // fetchRemote は外部画像を取得して検証するんや。返せるのは
@@ -496,71 +483,6 @@ func imageMagicMatches(contentType string, body []byte) bool {
 	return false
 }
 
-// blockedCIDRs は接続を拒否する IP 範囲や: ループバック・
-// プライベート・リンクローカル・CGNAT・文書用・ベンチマーク・
-// 予約済み等、公開インターネットの通常ホストが持たへん範囲を
-// 全部塞ぐんや。IPv6 の NAT64 (64:ff9b::/96) は埋め込んだ
-// IPv4 でプライベートへ届きうるから塞ぐで。
-var blockedCIDRs = func() []*net.IPNet {
-	cidrs := []string{
-		"0.0.0.0/8",       // "this host" / ソフトウェア範囲
-		"10.0.0.0/8",      // プライベート
-		"100.64.0.0/10",   // CGNAT 共有アドレス空間
-		"127.0.0.0/8",     // ループバック
-		"169.254.0.0/16",  // リンクローカル
-		"172.16.0.0/12",   // プライベート
-		"192.0.0.0/24",    // IETF プロトコル割り当て
-		"192.0.2.0/24",    // TEST-NET-1 (文書用)
-		"192.31.196.0/24", // AS112-v4 (anycast DNS)
-		"192.175.48.0/24", // AS112 直接委任
-		"192.88.99.0/24",  // 6to4 リレー (廃止)
-		"192.168.0.0/16",  // プライベート
-		"198.18.0.0/15",   // ベンチマーク
-		"198.51.100.0/24", // TEST-NET-2 (文書用)
-		"203.0.113.0/24",  // TEST-NET-3 (文書用)
-		"224.0.0.0/4",     // マルチキャスト
-		"240.0.0.0/4",     // 予約済み (255.255.255.255 含む)
-		"::/128",          // 未指定
-		"::1/128",         // ループバック
-		"64:ff9b::/96",    // NAT64 (埋め込み IPv4)
-		"64:ff9b:1::/48",  // ローカル NAT64
-		"100::/64",        // 破棄専用
-		"2001::/32",       // Teredo (埋め込み IPv4)
-		"2001:20::/28",    // ORCHIDv2 (識別子用、到達先やあらへん)
-		"2001:db8::/32",   // 文書用
-		"2002::/16",       // 6to4 (埋め込み IPv4)
-		"3fff::/20",       // 文書用
-		"fc00::/7",        // ユニークローカル
-		"fe80::/10",       // リンクローカル
-		"fec0::/10",       // サイトローカル (廃止済みやけど念のためや)
-		"ff00::/8",        // マルチキャスト
-	}
-	nets := make([]*net.IPNet, 0, len(cidrs))
-	for _, cidr := range cidrs {
-		_, ipnet, err := net.ParseCIDR(cidr)
-		if err != nil {
-			panic("thumb: bad blocked CIDR " + cidr)
-		}
-		nets = append(nets, ipnet)
-	}
-	return nets
-}()
-
-// isPublicIP は接続してええ公開 IP かどうかを返すんや。
-// IPv4-mapped IPv6 は IPv4 に落としてから見るで
-// (::ffff:127.0.0.1 のような形ですり抜けられへんようにや)。
 func isPublicIP(ip net.IP) bool {
-	if ip4 := ip.To4(); ip4 != nil {
-		ip = ip4
-	}
-	if ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
-		return false
-	}
-	for _, blocked := range blockedCIDRs {
-		if blocked.Contains(ip) {
-			return false
-		}
-	}
-	return true
+	return safehttp.IsPublicIP(ip)
 }

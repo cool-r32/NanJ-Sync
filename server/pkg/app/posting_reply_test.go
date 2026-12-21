@@ -110,8 +110,8 @@ func TestResNumbersClickableInBothViews(t *testing.T) {
 		"/thread?url=" + postableThreadURL + "&view=tree",
 	} {
 		body := getThreadView(t, srv, path)
-		if !strings.Contains(body, `<button type="button" class="num" data-res="3">3</button>`) {
-			t.Errorf("%s: res number should be a clickable button: %s", path, body)
+		if !strings.Contains(body, `<button type="button" class="num" data-res="3" data-ng-name="名無しさん" data-ng-id="xxxxxxxx" data-ng-watchoi="">3</button>`) {
+			t.Errorf("%s: res number should be a clickable button with NG data: %s", path, body)
 		}
 		if strings.Contains(body, `<span class="num">3</span>`) {
 			t.Errorf("%s: res number must not be a plain span when posting is on", path)
@@ -128,8 +128,8 @@ func TestResNumbersClickableInBothViews(t *testing.T) {
 	}
 }
 
-// 書き込みが無効なサーバーでは、レス番号は今まで通りただの
-// span で、ポップアップも出えへん。
+// 書き込みが無効なサーバーでは、返信リンクは出えへんけど
+// スレ内 NG 追加ポップアップはそのまま使えるんや。
 func TestResNumbersPlainWhenPostingDisabled(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -139,11 +139,11 @@ func TestResNumbersPlainWhenPostingDisabled(t *testing.T) {
 	seedViewerThread(t, srv)
 
 	body := getThreadView(t, srv, "/thread?url="+viewerThreadURL)
-	if !strings.Contains(body, `<span class="num">3</span>`) {
-		t.Errorf("res number should stay a plain span when posting is off: %s", body)
+	if !strings.Contains(body, `id="reply-popup-ng-form"`) {
+		t.Errorf("NG popup form should remain available when posting is off")
 	}
-	if strings.Contains(body, `id="reply-popup"`) {
-		t.Errorf("reply popup must not appear when posting is off")
+	if strings.Contains(body, `id="reply-popup-reply"`) || strings.Contains(body, `id="reply-popup-quote"`) {
+		t.Errorf("reply/quote links must not appear when posting is off")
 	}
 }
 

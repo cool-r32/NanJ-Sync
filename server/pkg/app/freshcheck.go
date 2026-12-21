@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
-	"net/url"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/romtenma/monasync/pkg/dat"
 	"github.com/romtenma/monasync/pkg/store"
 )
 
@@ -31,11 +32,14 @@ const (
 // のや。チェックは常にボタンから始まる — スケジュールや
 // 自動の巡回はあらへんで
 type freshCheckStatus struct {
-	Running    bool      `json:"running"`
-	Total      int       `json:"total"`
-	Checked    int       `json:"checked"`
-	WithNew    int       `json:"with_new"`
-	Failed     int       `json:"failed"`
+	Running bool `json:"running"`
+	Total   int  `json:"total"`
+	Checked int  `json:"checked"`
+	WithNew int  `json:"with_new"`
+	Failed  int  `json:"failed"`
+	// FailedDB は Failed の内数で、DB ロック失敗だけを数えるんや。
+	// Failed は合計のまま（fetch 失敗＋Stale＋DB エラー）やで。
+	FailedDB   int       `json:"failed_db"`
 	StartedAt  time.Time `json:"-"`
 	FinishedAt time.Time `json:"-"`
 	EverRan    bool      `json:"-"` // 少なくとも1回は実行が終わっとるかどうかや
@@ -113,32 +117,49 @@ func (s *Server) startFreshCheck(username string) bool {
 		s.fresh = make(map[string]freshCheckStatus)
 	}
 	s.fresh[username] = freshCheckStatus{Running: true, StartedAt: time.Now()}
+	epoch := s.freshEpoch[username]
 	s.freshMu.Unlock()
 
-	epoch := s.freshEpochOf(username)
+	baseCtx := s.serverBaseContext()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), freshCheckTimeout)
+		ctx, cancel := context.WithTimeout(baseCtx, freshCheckTimeout)
 		defer cancel()
 		s.runFreshCheck(ctx, username, epoch)
 	}()
 	return true
 }
 
+func (s *Server) serverBaseContext() context.Context {
+	s.baseCtxMu.RLock()
+	ctx := s.baseCtx
+	s.baseCtxMu.RUnlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
 func (s *Server) runFreshCheck(ctx context.Context, username string, epoch int64) {
 	defer func() {
 		s.freshMu.Lock()
 		s.freshRunning = false
-		s.freshMu.Unlock()
-		s.updateFreshStatusEpoch(username, epoch, func(st *freshCheckStatus) {
+		if s.freshEpoch[username] == epoch && s.fresh != nil {
+			st := s.fresh[username]
 			st.Running = false
 			st.FinishedAt = time.Now()
 			st.EverRan = true
-		})
+			s.fresh[username] = st
+		}
+		s.freshMu.Unlock()
 	}()
 
 	threads, err := s.store.ListThreads(ctx, username)
 	if err != nil {
 		log.Printf("新着チェック: スレ一覧取れんかったわ: %v", err)
+		s.updateFreshStatusEpoch(username, epoch, func(st *freshCheckStatus) {
+			st.Failed++
+			st.FailedDB++
+		})
 		return
 	}
 	s.updateFreshStatusEpoch(username, epoch, func(st *freshCheckStatus) { st.Total = len(threads) })
@@ -152,13 +173,7 @@ func (s *Server) runFreshCheck(ctx context.Context, username string, epoch int64
 			for record := range jobs {
 				outcome := s.checkThreadFresh(ctx, username, record)
 				s.updateFreshStatusEpoch(username, epoch, func(st *freshCheckStatus) {
-					st.Checked++
-					switch outcome {
-					case freshOutcomeNew:
-						st.WithNew++
-					case freshOutcomeFailed:
-						st.Failed++
-					}
+					applyFreshOutcome(st, outcome)
 				})
 			}
 		}()
@@ -182,7 +197,37 @@ const (
 	freshOutcomeNone freshOutcome = iota
 	freshOutcomeNew
 	freshOutcomeFailed
+	// freshOutcomeDBError は DB ロック失敗だけの分類や。
+	// Stale は freshOutcomeFailed のまま（Failed の意味は変えへん）。
+	freshOutcomeDBError
 )
+
+// applyFreshOutcome は outcome 1 件をステータスに畳み込むんや。
+// Failed は合計のまま残して、DB エラーだけ FailedDB にも数えるで。
+func applyFreshOutcome(st *freshCheckStatus, outcome freshOutcome) {
+	st.Checked++
+	switch outcome {
+	case freshOutcomeNew:
+		st.WithNew++
+	case freshOutcomeFailed:
+		st.Failed++
+	case freshOutcomeDBError:
+		st.Failed++
+		st.FailedDB++
+	}
+}
+
+// isFreshDBLockedError は DB ロック失敗かどうかや。store 層の
+// isDatabaseLockedError と同じ判定文字列や（store の非公開関数を
+// app からは呼べへんから、直書きしとるで。変えるときは両方いっしょに
+// 変えるんや）。
+func isFreshDBLockedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "SQLITE_BUSY")
+}
 
 // checkThreadFresh は1スレの DAT を取って、ライブなレス数を
 // UpdateThreadProgress 経由で store に畳み込むやつや。上がって
@@ -209,12 +254,31 @@ func (s *Server) checkThreadFresh(ctx context.Context, username string, record s
 	// 生の形が削除レスの行を落とす板 (したらば) では両者は
 	// 食い違うんや
 	total := int64(result.Thread.LastPostNumber())
+
+	// DAT落ちの印を記録するで (スレ一覧の表示フィルタ用): 現行 DAT
+	// が無くて過去ログ倉庫 (oyster) から取れたら立つ、現行 DAT が
+	// 取れたら外れる。総数が 1000 に届いとったらそれも立つ —
+	// 1000件いったスレはもう書き込めへんから DAT落ち扱いや
+	// (したらばには過去ログ倉庫があらへんから、こっちの条件だけが
+	// したらばの DAT落ち判定になるで)。Stale (取得失敗でキャッシュ)
+	// のときは上で弾いとるから、ここでは触らへん — 不明なまま
+	// 残すで。
+	// ここの失敗はログだけで Failed には数えへん：DAT落ち印の
+	// 付け外しだけで、カウンタの新着判定には影響せえへんからな。
+	if err := s.store.SetThreadArchived(ctx, username, record.URL, result.Source == dat.SourceOyster || total >= 1000); err != nil {
+		log.Printf("新着チェック: %s DAT落ちの印付けられんかったわ: %v", record.URL, err)
+	}
 	outcome := freshOutcomeNone
 	if total > record.Count {
 		outcome = freshOutcomeNew
 	}
 	if _, err := s.store.UpdateThreadProgress(ctx, username, record.URL, record.Read, record.Now, total); err != nil {
 		log.Printf("新着チェック: %s 更新できんかったわ: %v", record.URL, err)
+		// DB ロック失敗だけ別分類にするんや。ctx キャンセルや
+		// その他の DB エラーは今まで通り Failed やで。
+		if isFreshDBLockedError(err) {
+			return freshOutcomeDBError
+		}
 		return freshOutcomeFailed
 	}
 	return outcome
@@ -238,7 +302,7 @@ func (s *Server) handleFreshCheckStart(w http.ResponseWriter, r *http.Request) {
 	case !s.startFreshCheck(username):
 		message = "新着チェックはもう走っとるで"
 	}
-	http.Redirect(w, r, "/?message="+url.QueryEscape(message), http.StatusSeeOther)
+	http.Redirect(w, r, redirectTarget(r, message), http.StatusSeeOther)
 }
 
 func (s *Server) handleFreshCheckStatus(w http.ResponseWriter, r *http.Request) {
@@ -252,6 +316,7 @@ func (s *Server) handleFreshCheckStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(s.freshStatusSnapshot(username))
 }

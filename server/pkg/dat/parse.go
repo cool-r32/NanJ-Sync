@@ -128,9 +128,12 @@ func CountPosts(raw []byte) int {
 	if len(raw) == 0 {
 		return 0
 	}
-	count := bytes.Count(raw, []byte("\n"))
-	if raw[len(raw)-1] != '\n' {
-		count++
+	count := 0
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if len(line) > 0 {
+			count++
+		}
 	}
 	return count
 }

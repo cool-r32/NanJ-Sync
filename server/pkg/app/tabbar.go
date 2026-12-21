@@ -28,18 +28,19 @@ import (
 // バーに倣っとる: 合成レイヤーが確実に描けるよう
 // position:fixed に translateZ(0)、ホームインジケータを
 // 避ける safe-area-inset-bottom のパディング、ほんで
-// backdrop-filter なしのほぼ不透明な背景や。タブのラベルは
+// backdrop-filter なしのパネル背景や。タブのラベルは
 // わざと折り返し可にしとる: 6 タブになって狭い画面では
 // 「ゴミ箱やん」が1行に収まらへんから、nowrap やと隣の
 // タブへはみ出して重なるんや。折り返したらバーが少し
 // 高くなるだけやで (WishList 18 のセルフレビューで発覚)
+// 形は 2005 年の .menu 扱い (パネル色・padding 5px・影なし・
+// 角なし) で、選択中のタブだけアクセント塗りや。
 const tabBarCSS = `
-    nav.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; background: var(--bar-bg); -webkit-transform: translateZ(0); transform: translateZ(0); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -2px 10px rgba(77, 57, 36, 0.08); }
-    nav.tabbar a { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 8px 2px 7px; color: var(--muted); font-weight: 700; font-size: 0.92rem; line-height: 1.25; text-decoration: none; }
-    nav.tabbar a.active { color: var(--accent-strong); background: var(--bar-active); box-shadow: inset 0 2px 0 var(--accent); }
+    nav.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; background: var(--bar-bg); -webkit-transform: translateZ(0); transform: translateZ(0); padding: 5px; padding-bottom: env(safe-area-inset-bottom); }
+    nav.tabbar a { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 8px 2px 7px; color: var(--accent-strong); font-weight: 700; font-size: 0.92rem; line-height: 1.25; text-decoration: none; }
+    nav.tabbar a.active { color: var(--on-accent); background: var(--accent); }
     nav.tabbar a:active { background: var(--bar-pressed); }
-    nav.tabbar .tab-count { font-size: 0.78rem; line-height: 1.1; color: var(--accent); font-feature-settings: "tnum" 1; }
-    nav.tabbar a.active .tab-count { color: var(--accent-strong); }
+    nav.tabbar .tab-count { font-size: 0.78rem; line-height: 1.1; font-feature-settings: "tnum" 1; }
 `
 
 // forkCreditHTML はメイン画面の足元に出す帰属表示の行や:
@@ -49,7 +50,7 @@ const tabBarCSS = `
 // 断片で、それを出すテンプレートへ、tabBarCSS が各々の
 // スタイルへ連結されるのと同じ方法で連結される。色は
 // ページ自身の CSS 変数 (--muted, --accent-strong) に乗る。
-// 両ページともそれを定義しとるで。末尾にバージョン (v1.1.0
+// 両ページともそれを定義しとるで。末尾にバージョン (v1.2.0
 // みたいな) を出す — UI のバージョン表示や。
 func forkCreditHTML() string {
 	return `<footer style="margin-top: 22px; color: var(--muted); font-size: 0.85rem;">なんJ Sync やで — <a href="https://github.com/romtenma/monasync" target="_blank" rel="noopener" style="color: var(--accent-strong); font-weight: 700;">MonaSync</a> のフォークや · ソースは <a href="https://github.com/cool-r32/NanJ-Sync" target="_blank" rel="noopener" style="color: var(--accent-strong); font-weight: 700;">github.com/cool-r32/NanJ-Sync</a> やで · v` + Version + `</footer>`
@@ -70,7 +71,7 @@ type tabBarData struct {
 	UnreadTotal int64
 }
 
-var tabBarTmpl = template.Must(template.New("tabbar").Parse(`<nav class="tabbar"><a href="/"{{if eq .Active "threads"}} class="active" aria-current="page"{{end}}>スレやん</a><a href="/unread"{{if eq .Active "unread"}} class="active" aria-current="page"{{end}}>未読やん<span class="tab-count">{{.UnreadTotal}}</span></a><a href="/boards"{{if eq .Active "boards"}} class="active" aria-current="page"{{end}}>板やん</a><a href="/trash"{{if eq .Active "trash"}} class="active" aria-current="page"{{end}}>ゴミ箱やん</a><a href="/history"{{if eq .Active "history"}} class="active" aria-current="page"{{end}}>履歴やん</a><a href="/settings"{{if eq .Active "settings"}} class="active" aria-current="page"{{end}}>設定やん</a></nav>`))
+var tabBarTmpl = template.Must(template.New("tabbar").Parse(`<nav class="tabbar"><a href="/"{{if eq .Active "threads"}} class="active" aria-current="page"{{end}}>スレやん</a><a href="/?unread=1"{{if eq .Active "unread"}} class="active" aria-current="page"{{end}}>未読やん<span class="tab-count" data-total-unread="{{.UnreadTotal}}">{{.UnreadTotal}}</span></a><a href="/boards"{{if eq .Active "boards"}} class="active" aria-current="page"{{end}}>板やん</a><a href="/trash"{{if eq .Active "trash"}} class="active" aria-current="page"{{end}}>ゴミ箱やん</a><a href="/history"{{if eq .Active "history"}} class="active" aria-current="page"{{end}}>履歴やん</a><a href="/settings"{{if eq .Active "settings"}} class="active" aria-current="page"{{end}}>設定やん</a></nav>`))
 
 // tabBarHTML は下部タブバーを描くやつや。指定タブをアクティブ
 // にして、未読合計は未読やんタブの下に出すで

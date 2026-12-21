@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // storedCookie は永続化する cookie 1個分やで。jar ファイルそのものが
@@ -146,12 +149,13 @@ func (j *Jar) RemoveCookie(u *url.URL, name string) bool {
 	if j.dead {
 		return false
 	}
-	host := u.Hostname()
+	host := strings.ToLower(u.Hostname())
 	kept := j.cookies[:0]
 	removed := false
 	for _, stored := range j.cookies {
-		match := stored.Name == name &&
-			(stored.Domain == host || (!stored.HostOnly && strings.HasSuffix(host, "."+stored.Domain)))
+		storedDomain := strings.ToLower(stored.Domain)
+		match := strings.EqualFold(stored.Name, name) &&
+			(storedDomain == host || (!stored.HostOnly && strings.HasSuffix(host, "."+storedDomain)))
 		if match {
 			removed = true
 			continue
@@ -160,6 +164,33 @@ func (j *Jar) RemoveCookie(u *url.URL, name string) bool {
 	}
 	// 末尾はゼロで埋めるんや。スライスの新しい長さより後ろの
 	// バッキング配列に、消した値が残ったらあかんからやで。
+	for i := len(kept); i < len(j.cookies); i++ {
+		j.cookies[i] = storedCookie{}
+	}
+	j.cookies = kept
+	if removed {
+		j.saveLocked()
+	}
+	return removed
+}
+
+// RemoveCookieAllHosts は全ホストから指定名（大文字小文字無視）の cookie を消すんや。
+// 旧実装が jar へ永続化した UPLIFT sid を掃除するために使うで。
+func (j *Jar) RemoveCookieAllHosts(name string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.dead {
+		return false
+	}
+	kept := j.cookies[:0]
+	removed := false
+	for _, stored := range j.cookies {
+		if strings.EqualFold(stored.Name, name) {
+			removed = true
+			continue
+		}
+		kept = append(kept, stored)
+	}
 	for i := len(kept); i < len(j.cookies); i++ {
 		j.cookies[i] = storedCookie{}
 	}
@@ -181,7 +212,7 @@ func (j *Jar) Cookies(u *url.URL) []*http.Cookie {
 	if j.dead {
 		return nil
 	}
-	host := u.Hostname()
+	host := strings.ToLower(u.Hostname())
 	path := u.Path
 	if path == "" {
 		path = "/"
@@ -192,14 +223,15 @@ func (j *Jar) Cookies(u *url.URL) []*http.Cookie {
 		if !stored.Expires.IsZero() && !stored.Expires.After(now) {
 			continue
 		}
+		storedDomain := strings.ToLower(stored.Domain)
 		if stored.HostOnly {
-			if host != stored.Domain {
+			if host != storedDomain {
 				continue
 			}
-		} else if host != stored.Domain && !strings.HasSuffix(host, "."+stored.Domain) {
+		} else if host != storedDomain && !strings.HasSuffix(host, "."+storedDomain) {
 			continue
 		}
-		if !strings.HasPrefix(path, stored.Path) {
+		if !cookiePathMatches(path, stored.Path) {
 			continue
 		}
 		if stored.Secure && u.Scheme != "https" {
@@ -210,16 +242,42 @@ func (j *Jar) Cookies(u *url.URL) []*http.Cookie {
 	return out
 }
 
+// cookiePathMatches は RFC 6265 §5.1.4 に準拠したパス境界マッチや。
+// Path=/test が /testing に誤マッチせんように境界 '/' を確認するで。
+func cookiePathMatches(reqPath, cookiePath string) bool {
+	if reqPath == cookiePath {
+		return true
+	}
+	if !strings.HasPrefix(reqPath, cookiePath) {
+		return false
+	}
+	if strings.HasSuffix(cookiePath, "/") {
+		return true
+	}
+	return len(reqPath) > len(cookiePath) && reqPath[len(cookiePath)] == '/'
+}
+
 // matchDomain は Set-Cookie が適用されるドメインを決めるんやで。
-// Domain 属性があったら cookie はその親ドメインまで広がるんや
-// （レスポンスのホストがその外やったら拒否や）。無かったら
-// cookie は host-only になるんやで。
+// 大文字小文字を小文字へ正規化し、IP リテラルへの Domain 属性や
+// Public Suffix (.io / .net / .co.jp 等) への cookie 注入を拒否するで。
 func matchDomain(u *url.URL, cookie *http.Cookie) (domain string, hostOnly bool, ok bool) {
-	host := u.Hostname()
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return "", false, false
+	}
 	if cookie.Domain == "" {
 		return host, true, true
 	}
-	domain = strings.TrimPrefix(cookie.Domain, ".")
+	domain = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(cookie.Domain), "."))
+	if domain == "" {
+		return "", false, false
+	}
+	if net.ParseIP(host) != nil || net.ParseIP(domain) != nil {
+		return "", false, false
+	}
+	if suffix, _ := publicsuffix.PublicSuffix(domain); domain == suffix {
+		return "", false, false
+	}
 	if host != domain && !strings.HasSuffix(host, "."+domain) {
 		return "", false, false
 	}

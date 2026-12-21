@@ -66,11 +66,14 @@ type boardPageData struct {
 	// したらばや書き込み無効やと "" で、リンクは出えへんで
 	NewThreadURL string
 	Message      string
-	Threads      []boardThreadRow
-	TabBar       template.HTML
-	FontStyle    template.HTML
-	Theme        string
-	CSRFToken    string
+	// Error は失敗文言（D）や。?error= で受けて .notice-state で
+	// 描く（§2.3）。成功文言の Message（E、?message=）とは分ける。
+	Error     string
+	Threads   []boardThreadRow
+	TabBar    template.HTML
+	FontStyle template.HTML
+	Theme     string
+	CSRFToken string
 }
 
 var boardPageTmpl = template.Must(template.New("board-page").Funcs(template.FuncMap{"urlquery": url.QueryEscape}).Parse(`<!DOCTYPE html>
@@ -83,22 +86,26 @@ var boardPageTmpl = template.Must(template.New("board-page").Funcs(template.Func
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
-    body { margin: 0; padding-bottom: 88px; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; color: var(--ink); background: #fbf6ee; }
+    body { margin: 0; padding-bottom: 88px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    h1 { font-size: 1.25rem; line-height: 1.4; margin: 8px 0 4px; }
+    /* h1・.notice・nav.links・.badge のページ規則は削除した
+       （§2.6.2）：ベース（theme.go）が同じ項目を決めており、
+       ページ側は負けていた／重なっていたためや。table は
+       角・背景を削除し、罫だけ残す。button.add は角・padding・
+       サイズ・背景・文字色を削除し、ベースの B 規則に移した
+       （hover の背景もベースの B hover が決める）。
+       .notice の font-size（0.92rem）は統一性レビュー F16 で
+       削除した：メッセージの文字サイズは全ページ本文サイズに
+       統一する（viewer.go・newthread.go・posting.go・users.go の
+       同規則も同時に外した）。 */
     .meta { color: var(--muted); font-size: 0.85rem; }
-    .notice { padding: 10px 14px; border-left: 4px solid var(--accent); background: rgba(15,118,110,0.08); border-radius: 10px; margin: 10px 0; font-size: 0.92rem; }
-    nav.links { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0; font-size: 0.95rem; }
-    nav.links a { color: var(--accent); font-weight: 700; }
-    table { width: 100%; border-collapse: collapse; background: rgba(255,255,255,0.8); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; border: 1px solid var(--line); overflow: hidden; }
     th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 0.92rem; }
     th { color: var(--muted); font-size: 0.8rem; background: rgba(255,250,244,0.9); }
     tr:last-child td { border-bottom: 0; }
     td.num, th.num { text-align: right; font-feature-settings: "tnum" 1; white-space: nowrap; }
-    .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: rgba(15,118,110,0.12); color: var(--accent-strong); font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
     form.add { margin: 0; }
-    button.add { border: 0; border-radius: 999px; padding: 6px 14px; background: var(--accent); color: #fff; font: inherit; font-size: 0.85rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
-    button.add:hover { background: var(--accent-strong); }
+    button.add { border: 0; font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
     .thread-title a { color: var(--accent-strong); font-weight: 700; }
 ` + tabBarCSS + `  </style>
 </head>
@@ -107,7 +114,8 @@ var boardPageTmpl = template.Must(template.New("board-page").Funcs(template.Func
     <nav class="links"><a href="/">← お気に入り一覧やで</a>{{if .NewThreadURL}}<a href="/threads/new?board={{urlquery .NewThreadURL}}">新規スレを立てるで</a>{{end}}</nav>
     <h1>{{.Board}} 板のスレ一覧やで</h1>
     <div class="meta">{{.Host}} ／ {{len .Threads}} スレやで（subject.txt の順や）</div>
-    {{if .Message}}<p class="notice">{{.Message}}</p>{{end}}
+    {{if .Message}}<p class="notice" id="board-message">{{.Message}}</p>{{end}}
+    {{if .Error}}<p class="notice notice-state">{{.Error}}</p>{{end}}
     <table>
       <thead>
         <tr><th>スレ</th><th class="num">レス数</th><th class="num">勢い</th><th>スレ立て</th><th></th></tr>
@@ -132,9 +140,27 @@ var boardPageTmpl = template.Must(template.New("board-page").Funcs(template.Func
         {{end}}
       </tbody>
     </table>
-    <nav class="links"><a href="/">← お気に入り一覧やで</a></nav>
+` + forkCreditHTML() + `
   </main>
   {{.TabBar}}
+  <script>
+    // 一時的なお知らせ（板ページの成功メッセージ）は 8秒たったら
+    // フェードして消えるで。一覧のメッセージとおんなじ扱いや。
+    // 失敗文言（.notice-state、?error=）は対象にせえへん（§2.3）。
+    (() => {
+      const dismiss = (el) => {
+        if (!el) { return; }
+        if (el._dismissTimer) { clearTimeout(el._dismissTimer); }
+        if (el._removeTimer) { clearTimeout(el._removeTimer); }
+        el._dismissTimer = setTimeout(() => {
+          el.style.transition = 'opacity 0.5s';
+          el.style.opacity = '0';
+          el._removeTimer = setTimeout(() => el.remove(), 500);
+        }, 8000);
+      };
+      dismiss(document.getElementById('board-message'));
+    })();
+  </script>
 </body>
 </html>`))
 
@@ -146,15 +172,26 @@ var boardErrorTmpl = template.Must(template.New("board-error").Parse(`<!DOCTYPE 
   <title>板出せんかったわ</title>
   {{.FontStyle}}` + themeStyleHTML + `
   <style>
-    body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; background: #fbf6ee; color: #1d1a17; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; background: #fbf6ee; color: #1d1a17; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 24px auto; }
-    .warn { padding: 12px 16px; border-left: 4px solid #b42318; background: #fff1ef; border-radius: 10px; }
-    a { color: #0f766e; font-weight: 700; }
+    /* .warn の直書き色は削除した（§2.6.2 の注記）：この
+       テンプレートは themeStyleHTML を含むため、ベースの
+       .warn 規則が効く。ベースは padding を決めないため、
+       padding だけ残す。戻るリンクは nav.links に統一（§2.4.4）。
+       a の色は統一性レビュー F4 で直書きティールをやめて
+       --accent-strong にした（実際に勝つのは nav.links a の
+       ベース規則で、計算スタイルは変わらへん）。
+       ホームリンクの文言は統一性レビュー F15 の定義
+       （← は来た画面への帰還にだけ付ける）で ← なしにした：
+       エラー画面は来た画面が特定できず、帰還やないためや。 */
+    .warn { padding: 12px 16px; }
+    a { color: var(--accent-strong); font-weight: 700; }
   </style>
 </head>
 <body>
   <main class="shell">
-    <p><a href="/">← お気に入り一覧やで</a></p>
+    <nav class="links"><a href="/">お気に入り一覧やで</a></nav>
     <div class="warn"><p><strong>{{.Message}}</strong></p></div>
   </main>
 </body>
@@ -178,6 +215,10 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !sameOriginRequest(r) {
+		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+		return
+	}
 
 	from := strings.TrimSpace(r.URL.Query().Get("from"))
 	boardURL := strings.TrimSpace(r.URL.Query().Get("boardurl"))
@@ -186,8 +227,10 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 	var boardLoc dat.Location // メニューモードでの板の位置や
 	if sloc, ok := dat.ParseShitarabaURL(from); ok {
 		boardName, boardHost, shitaraba = sloc.Category+"/"+sloc.Board, sloc.Host, true
+		boardURL = ""
 	} else if loc, ok := dat.ParseThreadURL(from); ok {
 		boardName, boardHost = loc.Board, loc.Host
+		boardURL = ""
 	} else if loc, ok := dat.ParseBoardURL(boardURL); ok {
 		// メニューモード: 元スレがあらへんから、追加フォームの
 		// 戻り先は from= やなくこの板 URL になるで
@@ -218,7 +261,11 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 		} else if errors.Is(err, dat.ErrNotFound) {
 			message = "板のスレ一覧（subject.txt）があらへんかったわ"
 		}
-		log.Printf("板の subject 取れんかったわ (%s): %v", from, err)
+		logTarget := from
+		if logTarget == "" {
+			logTarget = boardLoc.BoardURL()
+		}
+		log.Printf("板の subject 取れんかったわ (%s): %v", logTarget, err)
 		s.renderBoardError(w, r, http.StatusBadGateway, message)
 		return
 	}
@@ -293,6 +340,7 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 		BoardURL:     boardURL,
 		NewThreadURL: newThreadURL,
 		Message:      r.URL.Query().Get("message"),
+		Error:        r.URL.Query().Get("error"),
 		Threads:      rows,
 		TabBar:       tabBarHTML(tabBoards, totalUnread(stored)),
 		FontStyle:    s.fontStyle(r.Context()),
@@ -327,26 +375,30 @@ func (s *Server) handleAddThread(w http.ResponseWriter, r *http.Request) {
 	from := strings.TrimSpace(r.FormValue("from"))
 	boardURL := strings.TrimSpace(r.FormValue("boardurl"))
 
-	redirectWith := func(message string) {
+	// 成功文言は E として message=、失敗文言は D として
+	// error= で返す（§2.3）。戻り先の決め方は共通や。
+	redirectWithKey := func(key, message string) {
 		if from != "" && knownThreadForm(from) {
-			http.Redirect(w, r, "/board?from="+url.QueryEscape(from)+"&message="+url.QueryEscape(message), http.StatusSeeOther)
+			http.Redirect(w, r, "/board?from="+url.QueryEscape(from)+"&"+key+"="+url.QueryEscape(message), http.StatusSeeOther)
 			return
 		}
 		if _, ok := dat.ParseBoardURL(boardURL); ok {
 			// 板ページへはメニューブラウザから来た: 板トップ
 			// URL でそこへ戻るで
-			http.Redirect(w, r, "/board?boardurl="+url.QueryEscape(boardURL)+"&message="+url.QueryEscape(message), http.StatusSeeOther)
+			http.Redirect(w, r, "/board?boardurl="+url.QueryEscape(boardURL)+"&"+key+"="+url.QueryEscape(message), http.StatusSeeOther)
 			return
 		}
-		http.Redirect(w, r, "/?message="+url.QueryEscape(message), http.StatusSeeOther)
+		http.Redirect(w, r, "/?"+key+"="+url.QueryEscape(message), http.StatusSeeOther)
 	}
+	redirectWith := func(message string) { redirectWithKey("message", message) }
+	redirectWithError := func(message string) { redirectWithKey("error", message) }
 
 	if threadURL == "" || title == "" {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
 	if !knownThreadForm(threadURL) {
-		redirectWith("その URL は追加できんわ")
+		redirectWithError("その URL は追加できんわ")
 		return
 	}
 

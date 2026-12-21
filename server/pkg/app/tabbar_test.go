@@ -81,7 +81,7 @@ func TestTabBarHTMLMarksActiveAndCounts(t *testing.T) {
 	html := string(tabBarHTML(tabUnread, 646))
 	for _, want := range []string{
 		`<a href="/">スレやん</a>`,
-		`<a href="/unread" class="active" aria-current="page">未読やん<span class="tab-count">646</span></a>`,
+		`<a href="/?unread=1" class="active" aria-current="page">未読やん<span class="tab-count" data-total-unread="646">646</span></a>`,
 		`<a href="/boards">板やん</a>`,
 		`<a href="/trash">ゴミ箱やん</a>`,
 		`<a href="/history">履歴やん</a>`,
@@ -105,7 +105,7 @@ func TestTabBarOnTopLevelPages(t *testing.T) {
 		active  string
 	}{
 		{"threads", "/", srv.handleAdminPage, `<a href="/" class="active" aria-current="page">スレやん</a>`},
-		{"unread", "/unread", srv.handleUnreadPage, `<a href="/unread" class="active" aria-current="page">未読`},
+		{"unread", "/?unread=1", srv.handleAdminPage, `<a href="/?unread=1" class="active" aria-current="page">未読`},
 		{"boards", "/boards", srv.handleBoardsPage, `<a href="/boards" class="active" aria-current="page">板やん</a>`},
 		{"trash", "/trash", srv.handleTrashPage, `<a href="/trash" class="active" aria-current="page">ゴミ箱やん</a>`},
 		{"history", "/history", srv.handleHistoryPage, `<a href="/history" class="active" aria-current="page">履歴やん</a>`},
@@ -122,7 +122,7 @@ func TestTabBarOnTopLevelPages(t *testing.T) {
 		if !strings.Contains(body, page.active) {
 			t.Fatalf("%s: its own tab should be active (%q)", page.name, page.active)
 		}
-		if !strings.Contains(body, `<span class="tab-count">12</span>`) {
+		if !strings.Contains(body, `<span class="tab-count" data-total-unread="12">12</span>`) {
 			t.Fatalf("%s: tab bar should show the total unread count 12", page.name)
 		}
 	}
@@ -165,7 +165,7 @@ func TestThreadPageHasNoTabBar(t *testing.T) {
 func TestHandleUnreadPage(t *testing.T) {
 	srv := newTabBarTestServer(t)
 
-	code, header, body := doGet(t, srv, "/unread", srv.handleUnreadPage)
+	code, header, body := doGet(t, srv, "/?unread=1", srv.handleAdminPage)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", code)
 	}
@@ -180,11 +180,13 @@ func TestHandleUnreadPage(t *testing.T) {
 	}
 
 	// ★ グループが先（タイトルで Beta が Epsilon より前）で、そのあと ★★ や。
+	// 全部未分類やからフォルダ見出しは1つだけや。
 	markers := []string{
-		`<tr class="dir-group-header"><td colspan="6">★</td></tr>`,
+		`<div class="folder-group-header"><span class="folder-name">📁 未分類 (3件)</span></div>`,
+		`<div class="dir-group-header">★</div>`,
 		"Beta thread",
 		"Epsilon thread",
-		`<tr class="dir-group-header"><td colspan="6">★★</td></tr>`,
+		`<div class="dir-group-header">★★</div>`,
 		"Gamma thread",
 	}
 	pos := -1
@@ -370,7 +372,7 @@ func TestHandleBoardPageTabBar(t *testing.T) {
 	if !strings.Contains(body, `<a href="/boards" class="active" aria-current="page">板やん</a>`) {
 		t.Fatal("board page should render the tab bar with 板 active")
 	}
-	if !strings.Contains(body, `<span class="tab-count">3</span>`) {
+	if !strings.Contains(body, `<span class="tab-count" data-total-unread="3">3</span>`) {
 		t.Fatal("board page tab bar should show the total unread count 3")
 	}
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
@@ -382,7 +384,7 @@ func TestHandleBoardPageTabBar(t *testing.T) {
 func TestHandleUnreadPageHidesRawThreadURL(t *testing.T) {
 	srv := newTabBarTestServer(t)
 
-	code, _, body := doGet(t, srv, "/unread", srv.handleUnreadPage)
+	code, _, body := doGet(t, srv, "/?unread=1", srv.handleAdminPage)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", code)
 	}

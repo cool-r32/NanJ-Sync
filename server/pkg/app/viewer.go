@@ -33,9 +33,15 @@ type viewerPost struct {
 	// (WishList 03)。renderDateHeader が作るもんで、生のレス
 	// データから直接は絶対作らへんで
 	DateHTML template.HTML
-	BodyHTML template.HTML
-	IsNew    bool // この表示の前の既読位置より後に投稿されたレスや
-	Depth    int  // ツリー表示のインデント深さや; ツリー表示以外では 0 や
+	// NGName / NGID / NGWatchoi は返信ポップアップからの NG 設定
+	// (WishList 25) 用の値や：判定と同じ正規化 (NameKey、
+	// SplitHeader の ID / ワッチョイ) で、無いときは "" や
+	NGName    string
+	NGID      string
+	NGWatchoi string
+	BodyHTML  template.HTML
+	IsNew     bool // この表示の前の既読位置より後に投稿されたレスや
+	Depth     int  // ツリー表示のインデント深さや; ツリー表示以外では 0 や
 	// Context はツリー表示で新しいレスの隣に出る、グレー表示の
 	// アンカー先コピーを示すやつや (ChMate の配置や)。コピーは
 	// ページ上の本物のレスやない: id="resN" を持たへん (本物が
@@ -44,6 +50,11 @@ type viewerPost struct {
 	// article を選ぶから、コピーを表示済みに数えることは
 	// 絶対あらへんで
 	Context bool
+	// Aboon は NG で内容を隠したレスや (WishList 22)。番号と
+	// 「あぼーんやで」だけを見せて、内容は hidden の div に入れて
+	// タップで表示できるで。id="resN" は保つから、ジャンプと
+	// 表示済み追跡はそのまま動くで
+	Aboon bool
 }
 
 type viewerNavLink struct {
@@ -70,6 +81,10 @@ type viewerPageData struct {
 	JumpFragment template.URL
 	Stale        bool
 	Archived     bool
+	// Full は 1000件いったスレや: もう書き込めへんから DAT落ち
+	// 扱いやけど、現行 DAT から取れたもんやから過去ログ倉庫の
+	// お知らせとは別に出すで
+	Full bool
 	// PrevUnread / NextUnread は管理リスト順で未読レスのある
 	// 一番近いお気に入りへのリンクや; その側に無いときは nil や
 	PrevUnread *viewerNavLink
@@ -88,6 +103,15 @@ type viewerPageData struct {
 	// Filter は有効な投稿者抽出や (WishList 03)。ページがスレ
 	// 全体を出しとるときは nil や
 	Filter *viewerFilterInfo
+	// NG はあぼーんした件数や (WishList 22)。あぼーんが無いときは nil や
+	NG *viewerNGInfo
+	// Message はスレ画面の上の注意バナーや。返信ポップアップからの
+	// NG 追加が失敗したとき (WishList 25)、リダイレクト先の URL に
+	// message として付けて戻ってきて、ここで見せるで。無いときは空や
+	Message string
+	// CSRFToken は返信ポップアップからの NG 追加フォーム
+	// (WishList 25) 用のトークンや
+	CSRFToken string
 	// FontStyle は全体のフォントサイズの断片や (WishList 02)
 	FontStyle template.HTML
 	Theme     string
@@ -101,6 +125,12 @@ type viewerFilterInfo struct {
 	ClearURL string
 }
 
+// viewerNGInfo はバナー用に NG であぼーんした件数や (WishList 22)。
+// あぼーんが1件も無いときは nil や。
+type viewerNGInfo struct {
+	Count int
+}
+
 var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE html>
 <html lang="ja" data-theme="{{.Theme}}">
 <head>
@@ -111,39 +141,61 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; color: var(--ink); background: #fbf6ee; padding-bottom: 84px; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; padding-bottom: 84px; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    h1 { font-size: 1.25rem; line-height: 1.4; margin: 8px 0 4px; }
+    /* h1・.notice・.warn のページ規則は削除した（§2.6.2）：
+       ベース（theme.go）が同じ項目を決めており、ページ側は
+       負けていたためや。.notice の font-size（0.92rem）は
+       統一性レビュー F16 で削除した：メッセージの文字サイズは
+       全ページ本文サイズに統一する（board.go・newthread.go・
+       posting.go・users.go の同規則も同時に外した）。 */
     /* タイトル見出し自体が「5chで開く」リンクや; リンク色やなく
-       見出し自身の見た目を保つで */
-    h1 a { color: inherit; text-decoration: none; }
-    .notice { padding: 10px 14px; border-left: 4px solid var(--accent); background: rgba(15,118,110,0.08); border-radius: 10px; margin: 10px 0; font-size: 0.92rem; }
-    .warn { border-left-color: #b42318; background: #fff1ef; }
+       見出し自身の見た目を保つで。統一性レビュー F10：素の
+       h1 a やとベースの a:link（詳細度で勝つ）に負けて題字まで
+       リンク色になっとったため、:link／:visited 付きで本文色
+       （--ink と同じ inherit）に固定する。リンクらしさは
+       hover の下線で示す（ベースの a:hover の地色も効く）。 */
+    h1 a, h1 a:link, h1 a:visited { color: inherit; text-decoration: none; }
+    h1 a:hover { text-decoration: underline; }
     /* バーのレイアウトはトップレベル画面のタブバーと同じや:
        全リンクが等幅セグメント (flex: 1 1 0) で、存在する
        セグメントが全幅を分け合って、細線で区切られて、横
-       スクロールはあらへん。フォントサイズはビューポートに
-       合わせて伸縮するから、一番詰まったバー (7セグメント)
-       でも 360px のスマホに収まる: 一番広いラベル (← 前の未読や /
-       次の未読や →) は 6.23em (Noto Sans CJK、太字; CJK グリフと
-       矢印は全部 1em、空白は約 0.23em) で、360px ビューポート
-       では 2.2vw = 7.92px より下限の 0.5rem (8px) が勝つから、
-       一番広いラベルは約 49.8px で 51.4px セグメントに収まるんや
-       (リンクの横パディングは 0 や) */
-    nav.floatbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: nowrap; background: var(--bar-bg); -webkit-transform: translateZ(0); transform: translateZ(0); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); font-size: clamp(0.5rem, 2.2vw, 0.9rem); box-shadow: 0 -2px 10px rgba(77, 57, 36, 0.08); }
-    nav.floatbar a { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; text-align: center; overflow: hidden; color: var(--accent); font-weight: 700; text-decoration: none; white-space: nowrap; padding: 10px 0; }
+       スクロールはあらへん。フォントサイズはタブバーと同じ
+       0.92rem 固定や（§2.4.7） */
+    nav.floatbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: nowrap; background: var(--bar-bg); -webkit-transform: translateZ(0); transform: translateZ(0); padding: 5px; padding-bottom: env(safe-area-inset-bottom); font-size: 0.92rem; }
+    nav.floatbar a { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; text-align: center; overflow: hidden; color: var(--accent-strong); font-weight: 700; text-decoration: none; white-space: nowrap; padding: 10px 0; }
     nav.floatbar a + a { border-left: 1px solid var(--line); }
     nav.floatbar a:active { background: var(--bar-pressed); }
-    article.post { background: rgba(255,255,255,0.8); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; }
+    article.post { border: 1px solid var(--line); padding: 10px 14px; margin-bottom: 8px; }
     article.post.new { background: #fff6d8; border-color: rgba(180, 120, 20, 0.45); }
     /* ツリー表示で新しいレスに付くグレー表示のアンカー先コピー
        や (ChMate の配置): 見て分かる文脈であって、この位置の
        レスやない — フラットなグレー地に muted なテキストと
        破線の縁で、ヘッダの番号/名前もアクセントを失うで */
     article.post.context { background: rgba(107, 98, 88, 0.10); color: var(--muted); border-style: dashed; }
+    /* あぼーん表示や (WishList 22): 内容を隠したレスは番号だけ
+       残して「あぼーんやで」と出す。文脈コピーと同じく muted な
+       見た目やけど、実在のレスやから破線にはせえへん */
+    article.post.aboon { background: rgba(107, 98, 88, 0.08); }
+    article.post.aboon .post-body { color: var(--muted); }
+    /* あぼーんの表示/非表示トグルや: ボタン地を消して点線下線だけ
+       の見た目にして、タップできる印にする (返信ポップアップの
+       番号ボタンと同じ形や) */
+    .aboon-toggle { background: none; border: 0; padding: 0; font: inherit; color: var(--muted); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+    .aboon-content[hidden] { display: none; }
+    .aboon-content { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+    /* スレ内検索や (WishList 23): タイトル下の検索バーと
+       ヒット箇所のハイライトや。mark はライト/ダーク両方で
+       読めるよう色を直書きするで */
+    .search-bar { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
+    .search-bar input[type="search"] { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper, #fff); color: inherit; }
+    .search-bar button { border: 1px solid var(--line); padding: 8px 10px; font: inherit; background: var(--paper, #fff); color: var(--accent); font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .search-count { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
+    mark { background: #fde047; color: #1d1a17; }
+    mark.current { background: #f97316; color: #fff; }
     article.post.context .post-head, article.post.context .post-head .num, article.post.context .post-head .name { color: var(--muted); }
     article.post:target { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(15,118,110,0.35); }
-    .new-chip { display: inline-block; padding: 0 6px; border-radius: 999px; background: #b45309; color: #fff; font-size: 0.72rem; font-weight: 700; vertical-align: 1px; }
+    .new-chip { display: inline-block; padding: 0 6px; font-size: 0.72rem; font-weight: 700; vertical-align: 1px; }
     .post-head { font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; word-break: break-all; }
     .post-head .num { font-weight: 700; color: var(--ink); }
     /* レス番号は書き込み有効時は返信ポップアップを開くボタンや
@@ -157,11 +209,16 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     /* 返信ポップアップ (WishList 14): フロートバーのすぐ上に
        固定で出る。背景は --paper (ライトでは白) で、ダーク
        でもそのまま読めるで */
-    .reply-popup { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 20; display: flex; gap: 8px; align-items: center; background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; box-shadow: 0 4px 16px rgba(77, 57, 36, 0.2); font-size: 0.92rem; max-width: calc(100vw - 16px); flex-wrap: wrap; justify-content: center; }
+    .reply-popup { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 20; display: flex; gap: 8px; align-items: center; background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 0; padding: 10px 12px; font-size: 0.92rem; max-width: calc(100vw - 16px); flex-wrap: wrap; justify-content: center; }
     .reply-popup[hidden] { display: none; }
-    .reply-popup a { color: var(--accent); font-weight: 700; text-decoration: none; padding: 6px 10px; border-radius: 8px; background: rgba(15, 118, 110, 0.08); }
+    .reply-popup a { color: var(--accent); font-weight: 700; text-decoration: none; padding: 6px 10px; border-radius: 0; background: rgba(15, 118, 110, 0.08); }
     .reply-popup a:active { background: rgba(15, 118, 110, 0.16); }
     .reply-popup button { background: none; border: 0; padding: 6px; font: inherit; color: var(--muted); cursor: pointer; }
+    .reply-popup .ng-form { flex-basis: 100%; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: center; border-top: 1px dashed var(--line); padding-top: 8px; }
+    .reply-popup .ng-form .ng-label { color: var(--muted); font-size: 0.88rem; }
+    .reply-popup .ng-btn { color: var(--accent); font-weight: 700; text-decoration: none; padding: 6px 10px; border-radius: 0; background: rgba(15, 118, 110, 0.08); }
+    .reply-popup .ng-btn:active { background: rgba(15, 118, 110, 0.16); }
+    .reply-popup .ng-btn[hidden] { display: none; }
     .post-head .name { color: var(--accent); font-weight: 700; }
     /* 名前・トリップ・ID・ワッちょいは個別の抽出リンクや
        (WishList 03 / 11): 項目ごとに点線下線と余白を持たせて、
@@ -181,7 +238,7 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
        既読追跡やジャンプ位置が狂うことはあらへんで。
        モザイクは blur + scale (端の透け防止) で、クリックで
        鮮明化、もう1回で原寸を開くんや */
-    .thumb-wrap { display: block; width: 160px; height: 120px; margin: 6px 0; border-radius: 8px; overflow: hidden; background: rgba(107, 98, 88, 0.12); }
+    .thumb-wrap { display: block; width: 160px; height: 120px; margin: 6px 0; overflow: hidden; background: rgba(107, 98, 88, 0.12); }
     .thumb-wrap img.thumb { width: 100%; height: 100%; object-fit: cover; display: block; cursor: pointer; }
     .thumb-wrap img.thumb.blurred { filter: blur(14px); transform: scale(1.15); }
     .tree article.post[data-depth="1"] { margin-left: 14px; }
@@ -217,13 +274,32 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
          h1 は id="top" を持つ — フロートバーの ↑ 先頭や の
          ターゲットで、ページにちょうど1つやで -->
     <h1 id="top"><a href="{{.URL}}" target="_blank" rel="noopener">{{.Title}}</a></h1>
+    {{if not .Filter}}<p class="sub">{{if .Tree}}ツリー表示やで{{else}}通常表示やで{{end}}</p>{{end}}
     {{if .Stale}}<p class="notice warn">新しいの取れんかったから、キャッシュ出しとるで</p>{{end}}
-    {{if .Archived}}<p class="notice">このスレは DAT落ちしとるから、過去ログ倉庫から持ってきたで</p>{{end}}
-    {{if .Filter}}<p class="notice">{{.Filter.Label}} のレスだけ出してるで（{{.Filter.Count}}件） <a href="{{.Filter.ClearURL}}">抽出やめる</a></p>{{end}}
+    {{if .Archived}}<p class="notice notice-state">このスレは DAT落ちしとるから、過去ログ倉庫から持ってきたで</p>{{end}}
+    {{if .Full}}<p class="notice notice-state">このスレは1000件いったで。もう書き込めへんわ</p>{{end}}
+    {{if .Message}}<p class="notice" id="thread-message">{{.Message}}</p>{{end}}
+    {{if .Filter}}<p class="notice notice-state">{{.Filter.Label}} のレスだけ出してるで（{{.Filter.Count}}件） <a href="{{.Filter.ClearURL}}">抽出やめる</a></p>{{end}}
+    {{if .NG}}<p class="notice notice-state">{{.NG.Count}}件あぼーんしたで</p>{{end}}
+    <div class="search-bar">
+      <input type="search" id="thread-search" placeholder="スレ内検索やで" aria-label="スレ内検索">
+      <span class="search-count" id="thread-search-count"></span>
+      <button type="button" id="thread-search-prev">前へ</button>
+      <button type="button" id="thread-search-next">次へ</button>
+    </div>
     {{range .Posts}}
-    <article class="post{{if .IsNew}} new{{end}}{{if .Context}} context{{end}}"{{if not .Context}} id="res{{.Number}}"{{end}} data-depth="{{.Depth}}">
-      <div class="post-head">{{if $.CanPost}}<button type="button" class="num" data-res="{{.Number}}">{{.Number}}</button>{{else}}<span class="num">{{.Number}}</span>{{end}}{{if .IsNew}} <span class="new-chip">新着</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
+    <article class="post{{if .IsNew}} new{{end}}{{if .Context}} context{{end}}{{if .Aboon}} aboon{{end}}"{{if not .Context}} id="res{{.Number}}"{{end}} data-depth="{{.Depth}}">
+      {{if .Aboon}}
+      <div class="post-head"><span class="num">{{.Number}}</span></div>
+      <div class="post-body"><button type="button" class="aboon-toggle">あぼーんやで</button></div>
+      <div class="aboon-content" hidden>
+        <div class="post-head"><button type="button" class="num" data-res="{{.Number}}" data-ng-name="{{.NGName}}" data-ng-id="{{.NGID}}" data-ng-watchoi="{{.NGWatchoi}}">{{.Number}}</button>{{if .IsNew}} <span class="new-chip">新着</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
+        <div class="post-body">{{.BodyHTML}}</div>
+      </div>
+      {{else}}
+      <div class="post-head"><button type="button" class="num" data-res="{{.Number}}" data-ng-name="{{.NGName}}" data-ng-id="{{.NGID}}" data-ng-watchoi="{{.NGWatchoi}}">{{.Number}}</button>{{if .IsNew}} <span class="new-chip">新着</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
       <div class="post-body">{{.BodyHTML}}</div>
+      {{end}}
     </article>
     {{end}}
     <!-- フロートバーの ↓ 末尾や リンクは #bottom を狙う; マーカーは
@@ -257,6 +333,133 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
           if (wrap) { wrap.style.display = 'none'; }
         }
       }, true);
+    })();
+  </script>
+  <script>
+    (() => {
+      document.addEventListener('click', (event) => {
+        const btn = event.target.closest('.aboon-toggle');
+        if (!btn) { return; }
+        const article = btn.closest('article.post.aboon');
+        if (!article) { return; }
+        const content = article.querySelector('.aboon-content');
+        if (!content) { return; }
+        const wasHidden = content.hidden;
+        content.hidden = !wasHidden;
+        btn.textContent = wasHidden ? '隠すで' : 'あぼーんやで';
+      });
+    })();
+  </script>
+  <script>
+    (() => {
+      const input = document.getElementById('thread-search');
+      const countEl = document.getElementById('thread-search-count');
+      const prevBtn = document.getElementById('thread-search-prev');
+      const nextBtn = document.getElementById('thread-search-next');
+      if (!input || !countEl || !prevBtn || !nextBtn) { return; }
+      let marks = [];
+      let current = -1;
+      const clearMarks = () => {
+        for (const mark of marks) {
+          const parent = mark.parentNode;
+          if (!parent) { continue; }
+          parent.replaceChild(document.createTextNode(mark.textContent), mark);
+          parent.normalize();
+        }
+        marks = [];
+        current = -1;
+      };
+      const updateCount = () => {
+        if (!input.value) {
+          countEl.textContent = '';
+        } else if (marks.length === 0) {
+          countEl.textContent = '0件や';
+        } else {
+          countEl.textContent = marks.length + '件ヒット (' + (current + 1) + '/' + marks.length + '件目)';
+        }
+      };
+      const showCurrent = (scroll) => {
+        for (const mark of marks) { mark.classList.remove('current'); }
+        if (current < 0 || current >= marks.length) { return; }
+        const mark = marks[current];
+        mark.classList.add('current');
+        if (scroll) { mark.scrollIntoView({ block: 'center' }); }
+        updateCount();
+      };
+      const step = (delta) => {
+        if (marks.length === 0) { return; }
+        current = (current + delta + marks.length) % marks.length;
+        showCurrent(true);
+      };
+      const runSearch = () => {
+        clearMarks();
+        const query = input.value;
+        if (!query) { updateCount(); return; }
+        const found = [];
+        const articles = document.querySelectorAll('main.shell article.post');
+        for (const article of articles) {
+          if (article.classList.contains('context')) { continue; }
+          const resMatch = article.id.match(/^res(\d+)$/);
+          if (!resMatch) { continue; }
+          const resNum = parseInt(resMatch[1], 10);
+          const bodies = article.querySelectorAll(':scope > .post-body');
+          for (const body of bodies) {
+            const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+            const nodes = [];
+            let node = walker.nextNode();
+            while (node) {
+              if (!node.parentNode.closest('button')) { nodes.push(node); }
+              node = walker.nextNode();
+            }
+            for (const textNode of nodes) {
+              const text = textNode.nodeValue;
+              const starts = [];
+              let from = 0;
+              let idx = text.indexOf(query, from);
+              while (idx !== -1) {
+                starts.push(idx);
+                from = idx + query.length;
+                idx = text.indexOf(query, from);
+              }
+              for (let i = starts.length - 1; i >= 0; i--) {
+                const range = document.createRange();
+                range.setStart(textNode, starts[i]);
+                range.setEnd(textNode, starts[i] + query.length);
+                const mark = document.createElement('mark');
+                range.surroundContents(mark);
+                found.push({ res: resNum, mark: mark });
+              }
+            }
+          }
+        }
+        found.sort((a, b) => {
+          if (a.res !== b.res) { return a.res - b.res; }
+          const pos = a.mark.compareDocumentPosition(b.mark);
+          if (pos & Node.DOCUMENT_POSITION_FOLLOWING) { return -1; }
+          if (pos & Node.DOCUMENT_POSITION_PRECEDING) { return 1; }
+          return 0;
+        });
+        marks = found.map((item) => item.mark);
+        if (marks.length > 0) {
+          current = 0;
+          showCurrent(true);
+        } else {
+          updateCount();
+        }
+      };
+      input.addEventListener('input', (event) => {
+        if (event.isComposing) { return; }
+        runSearch();
+      });
+      input.addEventListener('compositionend', runSearch);
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          step(1);
+        }
+      });
+      prevBtn.addEventListener('click', () => step(-1));
+      nextBtn.addEventListener('click', () => step(1));
     })();
   </script>
   <script>
@@ -381,22 +584,23 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     })();
   </script>
   {{end}}
-  {{if .CanPost}}
   <div id="reply-popup" class="reply-popup" hidden>
-    <span>レス <span id="reply-popup-num"></span> に返信するで</span>
+    {{if .CanPost}}<span>レス <span id="reply-popup-num"></span> に返信するで</span>
     <a id="reply-popup-reply" href="#">返信</a>
-    <a id="reply-popup-quote" href="#">引用返信</a>
+    <a id="reply-popup-quote" href="#">引用返信</a>{{else}}<span>レス <span id="reply-popup-num"></span></span>{{end}}
     <button type="button" id="reply-popup-close" aria-label="閉じる">✕</button>
+    <form id="reply-popup-ng-form" method="post" action="/settings/ng/add" class="ng-form">
+      <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+      <input type="hidden" name="kind" id="reply-popup-ng-kind" value="">
+      <input type="hidden" name="value" id="reply-popup-ng-value" value="">
+      <input type="hidden" name="return_to" id="reply-popup-ng-return" value="">
+      <span class="ng-label">このレスを NG にするで</span>
+      <button type="submit" class="ng-btn" id="reply-popup-ng-name" data-kind="name">ネームを NG</button>
+      <button type="submit" class="ng-btn" id="reply-popup-ng-id" data-kind="id">ID を NG</button>
+      <button type="submit" class="ng-btn" id="reply-popup-ng-watchoi" data-kind="watchoi">ワッチョイを NG</button>
+    </form>
   </div>
   <script>
-    // レス番号クリックの返信ポップアップ (WishList 14): 番号ボタン
-    // が押されたら、書き込みフォームへの2つの行き先 (返信だけ /
-    // 引用返信) を持ったポップアップを出す。行き先は今のスレ URL
-    // と押された番号から作る (フォーム側が reply=N / quote=1 を
-    // 受け取って本文を埋めるんや)。ポップアップ外のクリックと
-    // Esc で閉じる。JS が無かったら番号ボタンは押しても何も
-    // 起きへん (ボタンはリンクやないからな); 書き込み自体は
-    // フロートバーの書き込みリンクから今まで通り行けるで
     (() => {
       const popup = document.getElementById('reply-popup');
       if (!popup) { return; }
@@ -407,14 +611,50 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       if (!threadURL) { return; }
       const close = () => { popup.hidden = true; };
       document.getElementById('reply-popup-close').addEventListener('click', close);
+      const ngForm = document.getElementById('reply-popup-ng-form');
+      const ngKind = document.getElementById('reply-popup-ng-kind');
+      const ngValue = document.getElementById('reply-popup-ng-value');
+      const ngReturn = document.getElementById('reply-popup-ng-return');
+      const ngBtns = {
+        name: document.getElementById('reply-popup-ng-name'),
+        id: document.getElementById('reply-popup-ng-id'),
+        watchoi: document.getElementById('reply-popup-ng-watchoi'),
+      };
+      const setNGButton = (btn, label, value) => {
+        if (!btn) { return; }
+        if (!value) { btn.hidden = true; return; }
+        btn.hidden = false;
+        const short = value.length > 18 ? value.slice(0, 18) + '…' : value;
+        btn.textContent = label + '「' + short + '」を NG';
+        btn.dataset.value = value;
+      };
+      if (ngForm) {
+        ngForm.addEventListener('click', (event) => {
+          const b = event.target.closest('.ng-btn');
+          if (!b || b.hidden) { return; }
+          ngKind.value = b.dataset.kind;
+          ngValue.value = b.dataset.value || '';
+        });
+      }
       document.addEventListener('click', (event) => {
         const btn = event.target.closest('button.num');
         if (btn) {
           const n = btn.dataset.res;
-          numLabel.textContent = n;
-          const base = '/threads/post?url=' + encodeURIComponent(threadURL) + '&reply=' + encodeURIComponent(n);
-          replyLink.href = base;
-          quoteLink.href = base + '&quote=1';
+          if (numLabel) { numLabel.textContent = n; }
+          {{if .CanPost}}if (replyLink && quoteLink) {
+            const base = '/threads/post?url=' + encodeURIComponent(threadURL) + '&reply=' + encodeURIComponent(n);
+            replyLink.href = base;
+            quoteLink.href = base + '&quote=1';
+          }{{end}}
+          setNGButton(ngBtns.name, 'ネーム', btn.dataset.ngName);
+          setNGButton(ngBtns.id, 'ID', btn.dataset.ngId);
+          setNGButton(ngBtns.watchoi, 'ワッチョイ', btn.dataset.ngWatchoi);
+          if (ngReturn) {
+            const params = new URLSearchParams(window.location.search);
+            params.delete('message');
+            const qs = params.toString();
+            ngReturn.value = window.location.pathname + (qs ? '?' + qs : '') + '#res' + n;
+          }
           popup.hidden = false;
           return;
         }
@@ -425,7 +665,45 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       });
     })();
   </script>
-  {{end}}
+  <script>
+    // スレ画面の上のお知らせメッセージ（NG追加の失敗など）は一時的な
+    // もんやから、8秒たったらフェードして消えるで。DAT落ち・1000件・
+    // 抽出中・あぼーん件数などの状態バナーは消えへん。
+    (() => {
+      const el = document.getElementById('thread-message');
+      if (!el) { return; }
+      setTimeout(() => {
+        el.style.transition = 'opacity 0.5s';
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 500);
+      }, 8000);
+    })();
+  </script>
+  <script>
+    // 戻るボタンで bfcache から復元されたとき、設定で変えたテーマと
+    // フォントサイズを描き直すで (M1 案 B-1)。スレ画面はわざと
+    // no-store にしてへんから、復元された HTML は古いテーマのまま
+    // なんや。ツリー表示の条件の中やなく無条件に置くで：通常表示でも
+    // 効かせなあかんからな。fetch が失敗したら古いまま（エラー表示なし）。
+    // テーマは保存値 (auto 含む) をそのまま data-theme に入れるんや：
+    // 実効値に解決したら auto の端末追従が死ぬからな。
+    (() => {
+      window.addEventListener('pageshow', (event) => {
+        if (!event.persisted) { return; }
+        fetch('/settings/theme', { cache: 'no-store' }).then((res) => {
+          if (!res.ok) { return null; }
+          return res.json();
+        }).then((data) => {
+          if (!data) { return; }
+          if (data.theme) { document.documentElement.setAttribute('data-theme', data.theme); }
+          const style = document.getElementById('font-scale-style');
+          if (style && data.font_size_percent) {
+            style.textContent = 'html { font-size: ' + data.font_size_percent + '%; }';
+          }
+        }).catch(() => {});
+      });
+    })();
+  </script>
 </body>
 </html>`))
 
@@ -437,15 +715,21 @@ var viewerErrorTmpl = template.Must(template.New("thread-view-error").Parse(`<!D
   <title>スレ出せんかったわ</title>
   {{.FontStyle}}` + themeStyleHTML + `
   <style>
-    body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; background: #fbf6ee; color: #1d1a17; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; background: #fbf6ee; color: #1d1a17; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 24px auto; }
-    .warn { padding: 12px 16px; border-left: 4px solid #b42318; background: #fff1ef; border-radius: 10px; }
-    a { color: #0f766e; font-weight: 700; }
+    .warn { padding: 12px 16px; }
+    /* a の色は統一性レビュー F4 で直書きティールをやめて
+       --accent-strong にした（実際に勝つのはベースの a:link／
+       nav.links a で、計算スタイルは変わらへん）。
+       ホームリンクの文言は統一性レビュー F15 の定義
+       （← は来た画面への帰還にだけ付ける）で ← なしにした。 */
+    a { color: var(--accent-strong); font-weight: 700; }
   </style>
 </head>
 <body>
   <main class="shell">
-    <p><a href="/">← お気に入り一覧やで</a></p>
+    <nav class="links"><a href="/">お気に入り一覧やで</a></nav>
     <div class="warn">
       <p><strong>{{.Message}}</strong></p>
       <p>このスレはスマホで開いてや: <a href="{{.URL}}" target="_blank" rel="noopener">{{.URL}}</a></p>
@@ -501,7 +785,11 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	// 歩くで
 	var prevUnread, nextUnread *store.ThreadRecord
 	if threads, lerr := s.store.ListThreads(r.Context(), username); lerr == nil {
-		prevUnread, nextUnread = findUnreadNeighbors(threads, threadURL)
+		showArchived, serr := s.store.ShowArchivedThreads(r.Context(), username)
+		if serr != nil {
+			showArchived = true
+		}
+		prevUnread, nextUnread = findUnreadNeighborsFiltered(threads, threadURL, showArchived)
 	} else {
 		log.Printf("viewer: 隣接スレ用の一覧取れんかったわ: %v", lerr)
 	}
@@ -515,6 +803,24 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	// dat だけ表示して、ネットワークには触らへん。キャッシュに
 	// 無かったら普通の Fetch に落とすで (何も表示できへんからな)。
 	// ON やと今まで通り、開くときに差分だけ取りに行くで。
+	// 例外が1つある (ズレ検出時の取得、§10.12): 同期は Count
+	// だけを進めて DAT キャッシュには触らへんから、「サーバーは
+	// Count まで知っとるのに、キャッシュはそこまで無い」状態が
+	// 生まれる。そのままキャッシュだけ出すと、新着は表示されず・
+	// 強調されず・既読もキャッシュの末尾までしか進まん (調査
+	// 報告書 nanjsync-viewer-stale-investigation.md 参照)。せやから
+	// Count がキャッシュの最終レス番号を追い越したときだけ、
+	// キャッシュミスのときと同じ普通の Fetch に落とす。取得に
+	// 失敗したら Fetch 自身がキャッシュ + Stale で代用するから、
+	// 表示は今より悪くならへん。ただし、取得しても揃わんと
+	// 分かっとるスレは対象外や — 開くたびに無駄な取得を繰り返
+	// さへんためや:
+	//   - IsDead なスレ (DAT落ちの記録があるか、Count が 1000
+	//     に届いとる。store の死んだスレの定義そのまま)
+	//   - キャッシュ自体が過去ログ倉庫 (oyster) 由来のスレ:
+	//     現行 DAT はもう無いと取得時に分かっとる。プリフィル
+	//     経由でキャッシュだけ入って記録がまだ無い場合も、
+	//     こっちで拾えるで
 	checkFresh, cerr := s.store.CheckFreshOnOpen(r.Context(), username)
 	if cerr != nil {
 		log.Printf("viewer: 開いたときの新着チェック設定取れんかったわ: %v", cerr)
@@ -523,6 +829,11 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	if !checkFresh {
 		if cached, found, ferr := s.dat.FetchCached(r.Context(), threadURL); ferr == nil && found {
 			result = cached
+			if record.Count > int64(cached.Thread.LastPostNumber()) &&
+				!record.IsDead() &&
+				cached.Source != dat.SourceOyster {
+				result = nil
+			}
 		}
 	}
 	if result == nil {
@@ -620,6 +931,19 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	// やリンクで既読を潰されへんようにやで。表示自体は
 	// cross-site でもそのまま出す (読むだけは無害や)。
 	sideEffects := sameOriginRequest(r)
+	// DAT落ちの印を記録するで (スレ一覧の表示フィルタ用): 現行 DAT
+	// が無くて過去ログ倉庫 (oyster) から取れたら立つ、現行 DAT が
+	// 取れたら外れる。総数が 1000 に届いとったらそれも立つ —
+	// 1000件いったスレはもう書き込めへんから DAT落ち扱いや
+	// (したらばには過去ログ倉庫があらへんから、こっちの条件だけが
+	// したらばの DAT落ち判定になるで)。取得に失敗したときは上で
+	// 返っとるから、ここに来とるのは取れたときだけや。書き戻しと
+	// 同じく同一オリジンからの遷移のときだけやるで。
+	if sideEffects {
+		if err := s.store.SetThreadArchived(r.Context(), username, threadURL, result.Source == dat.SourceOyster || total >= 1000); err != nil {
+			log.Printf("viewer: %s DAT落ちの印付けられんかったわ: %v", threadURL, err)
+		}
+	}
 	treeMode := false
 	switch viewParam := r.URL.Query().Get("view"); viewParam {
 	case "tree", "normal":
@@ -700,12 +1024,9 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	// 分離、ジャンプ先、#resN の id は通常表示と共有やから、
 	// アンカーは両方で効き続ける; 違うのは順序と書き戻しの
 	// 範囲 (上記) だけやで
-	posts := make([]viewerPost, 0, total)
+	var posts []viewerPost
 	switch {
 	case filterActive:
-		// 抽出はマッチしたレスのフラットな時系列リストや —
-		// ツリーモードでもな: フィルタしたツリーはマッチを
-		// 親の下に埋めてしまう。それは抽出の目的と正反対や
 		for _, post := range result.Thread.Posts {
 			if postMatchesFilter(post, filterKind, filterValue) {
 				posts = append(posts, makeViewerPost(post, oldRead, threadURL, renderOpts))
@@ -714,8 +1035,28 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	case treeMode:
 		posts = buildTreeViewPosts(result.Thread.Posts, oldRead, threadURL, renderOpts)
 	default:
+		posts = make([]viewerPost, 0, len(result.Thread.Posts))
 		for _, post := range result.Thread.Posts {
 			posts = append(posts, makeViewerPost(post, oldRead, threadURL, renderOpts))
+		}
+	}
+
+	// NG (WishList 22): ルールを読み込んで、あぼーん集合を作る。
+	// ルールが取れんかったら NG なしで進む (ページは壊さん)。
+	// 抽出フィルタのあとに NG を適用するで。
+	var ngInfo *viewerNGInfo
+	if rules, err := s.store.ListNGRules(r.Context(), username); err != nil {
+		log.Printf("viewer: NGルール取れんかったわ: %v", err)
+	} else if len(rules) > 0 {
+		chain, cerr := s.store.NGChainAboon(r.Context(), username)
+		if cerr != nil {
+			log.Printf("viewer: 連鎖あぼーん設定取れんかったわ: %v", cerr)
+		}
+		hidden := computeAboonSet(result.Thread.Posts, rules, chain)
+		var ngCount int
+		posts, ngCount = applyAboon(posts, hidden)
+		if ngCount > 0 {
+			ngInfo = &viewerNGInfo{Count: ngCount}
 		}
 	}
 
@@ -742,9 +1083,13 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 		JumpFragment: jumpFragment,
 		Stale:        result.Stale,
 		Archived:     result.Source == dat.SourceOyster,
+		Full:         total >= 1000,
 		Tree:         treeMode && !filterActive,
 		CanPost:      s.posterFactory != nil && post.PostableThreadURL(threadURL),
 		Filter:       filterInfo,
+		NG:           ngInfo,
+		Message:      r.URL.Query().Get("message"),
+		CSRFToken:    csrfTokenFromContext(r),
 		FontStyle:    s.fontStyle(r.Context()),
 		Theme:        s.themeName(r.Context()),
 	}
@@ -944,6 +1289,7 @@ func makeViewerPost(post dat.Post, oldRead int64, threadURL string, renderOpts d
 	// 行い、各断片は RenderName のホワイトリストを通るから、
 	// 安全設計は緩まへんで
 	nameRaw, tripRaw := dat.SplitNameField(post.Name)
+	header := dat.SplitHeader(post.Date)
 	vp := viewerPost{
 		Number:   post.Number,
 		NameHTML: template.HTML(dat.RenderName(strings.TrimRight(nameRaw, " "))),
@@ -952,6 +1298,12 @@ func makeViewerPost(post dat.Post, oldRead int64, threadURL string, renderOpts d
 		DateHTML: renderDateHeader(post.Date, threadURL),
 		BodyHTML: template.HTML(dat.RenderBodyWithOptions(post.Body, renderOpts)),
 		IsNew:    int64(post.Number) > oldRead,
+		// 返信ポップアップからの NG 設定 (WishList 25) 用の値や。
+		// 名前は判定と同じ NameKey (トリップ除き) で、ID と
+		// ワッチョイは日付欄からや。
+		NGName:    dat.NameKey(post.Name),
+		NGID:      header.ID,
+		NGWatchoi: header.Watchoi,
 	}
 	if tripRaw != "" {
 		vp.TripHTML = template.HTML(dat.RenderName(tripRaw))
@@ -1044,6 +1396,10 @@ func filterLabel(kind, value string) string {
 // 未読スレが存在せえへん場合 (か currentURL がリストに
 // まったく無い場合) はどっちの結果も nil やで
 func findUnreadNeighbors(threads []store.ThreadRecord, currentURL string) (prev, next *store.ThreadRecord) {
+	return findUnreadNeighborsFiltered(threads, currentURL, true)
+}
+
+func findUnreadNeighborsFiltered(threads []store.ThreadRecord, currentURL string, showArchived bool) (prev, next *store.ThreadRecord) {
 	ordered := make([]store.ThreadRecord, len(threads))
 	copy(ordered, threads)
 	sortThreadsForDisplay(ordered)
@@ -1059,12 +1415,18 @@ func findUnreadNeighbors(threads []store.ThreadRecord, currentURL string) (prev,
 		return nil, nil
 	}
 	for i := index - 1; i >= 0; i-- {
+		if !showArchived && ordered[i].IsDead() {
+			continue
+		}
 		if ordered[i].Unread() > 0 {
 			prev = &ordered[i]
 			break
 		}
 	}
 	for i := index + 1; i < len(ordered); i++ {
+		if !showArchived && ordered[i].IsDead() {
+			continue
+		}
 		if ordered[i].Unread() > 0 {
 			next = &ordered[i]
 			break

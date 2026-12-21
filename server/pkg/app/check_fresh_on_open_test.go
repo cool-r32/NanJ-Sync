@@ -63,10 +63,18 @@ func TestSettingsCheckFreshOnOpenSavedPerUser(t *testing.T) {
 	}
 }
 
+// cachedDatResult は seedViewerThread の Count=5 と揃った
+// キャッシュや (最終レス番号 5)。seed の Count がキャッシュの
+// 最終番号を追い越すと、ズレ検出時の取得 (§10.12) で OFF でも
+// Fetch に落ちるから、「OFF はキャッシュだけ出す」の検証には
+// 揃った状態が要るんや。
 func cachedDatResult() *dat.Result {
 	posts := []dat.Post{
 		{Number: 1, Name: "名無しさん", Mail: "sage", Date: "2026/12/03(木) 20:15:30 ID:xxxxxxxx", Body: "キャッシュの本文"},
 		{Number: 2, Name: "名無しさん", Mail: "sage", Date: "2026/12/03(木) 20:15:31 ID:xxxxxxxx", Body: "キャッシュの2レス目"},
+		{Number: 3, Name: "名無しさん", Mail: "sage", Date: "2026/12/03(木) 20:15:32 ID:xxxxxxxx", Body: "キャッシュの3レス目"},
+		{Number: 4, Name: "名無しさん", Mail: "sage", Date: "2026/12/03(木) 20:15:33 ID:xxxxxxxx", Body: "キャッシュの4レス目"},
+		{Number: 5, Name: "名無しさん", Mail: "sage", Date: "2026/12/03(木) 20:15:34 ID:xxxxxxxx", Body: "キャッシュの5レス目"},
 	}
 	return &dat.Result{Thread: &dat.Thread{Title: "viewer thread", Posts: posts}, Source: dat.SourceDat}
 }

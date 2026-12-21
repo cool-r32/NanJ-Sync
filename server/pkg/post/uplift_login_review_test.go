@@ -145,8 +145,11 @@ func TestProbeBScrubScopeLimited(t *testing.T) {
 	if _, ok := cookies["BAN"]; ok {
 		t.Error("BAN survived the scrub")
 	}
-	if cookies["sid"] != "probe-static-sid" {
-		t.Errorf("sid = %q, want the planted static SID to survive the scrub", cookies["sid"])
+	if _, ok := cookies["sid"]; ok {
+		t.Errorf("sid = %q, want sid kept out of persistent jar", cookies["sid"])
+	}
+	if sid, ok := service.uplift.session(context.Background()); !ok || sid != "probe-static-sid" {
+		t.Errorf("uplift session after scrub = (%q, %v), want probe-static-sid", sid, ok)
 	}
 	if cookies["acorn"] != "acorn-value" {
 		t.Errorf("acorn = %q, want it untouched by the scrub", cookies["acorn"])

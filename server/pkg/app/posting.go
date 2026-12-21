@@ -61,24 +61,29 @@ var postFormTmpl = template.Must(template.New("post-form").Parse(`<!DOCTYPE html
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; color: var(--ink); background: #fbf6ee; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    h1 { font-size: 1.2rem; line-height: 1.4; margin: 8px 0 4px; }
+    /* h1・.warn の直書き色・nav.links のページ規則は削除した
+       （§2.6.2）：ベース（theme.go）が同じ項目を決めており、
+       ページ側は負けていた／重なっていたためや。.notice の
+       font-size（0.92rem）は統一性レビュー F16 で削除した：
+       メッセージの文字サイズは全ページ本文サイズに統一する
+       （viewer.go・board.go・newthread.go・users.go の同規則と
+       確認画面側の同規則も同時に外した）。form.post は角・背景を
+       削除し、罫・padding だけ残す（背景・角はベースの
+       form.post 規則が決める）。form.post button は背景・
+       文字色・角・padding を削除し、ベースの B 規則に移した
+       （hover もベースの B hover が決める）。 */
     .meta { color: var(--muted); font-size: 0.85rem; word-break: break-all; }
-    .notice { padding: 10px 14px; border-left: 4px solid var(--accent); background: rgba(15,118,110,0.08); border-radius: 10px; margin: 10px 0; font-size: 0.92rem; }
-    .warn { border-left-color: #b42318; background: #fff1ef; }
     .detail { white-space: pre-wrap; word-break: break-word; font-size: 0.85rem; color: var(--muted); }
-    nav.links { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0; font-size: 0.95rem; }
-    nav.links a { color: var(--accent); font-weight: 700; }
-    form.post { background: rgba(255,255,255,0.8); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+    form.post { border: 1px solid var(--line); padding: 14px; }
     form.post label { display: block; font-size: 0.85rem; font-weight: 700; color: var(--muted); margin: 10px 0 4px; }
     form.post label:first-child { margin-top: 0; }
-    form.post input[type="text"], form.post textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+    form.post input[type="text"], form.post textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: #fff; color: var(--ink); }
     form.post textarea { line-height: 1.6; }
     form.post label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; color: var(--ink); margin-top: 14px; }
     form.post label.check input { width: 1.1rem; height: 1.1rem; margin: 0; }
-    form.post button { margin-top: 14px; border: 0; border-radius: 999px; padding: 10px 22px; background: var(--accent); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
-    form.post button:hover { background: var(--accent-strong); }
+    form.post button { margin-top: 14px; border: 0; font: inherit; font-weight: 700; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -127,22 +132,24 @@ var postConfirmTmpl = template.Must(template.New("post-confirm").Parse(`<!DOCTYP
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; color: var(--ink); background: #fbf6ee; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    h1 { font-size: 1.2rem; line-height: 1.4; margin: 8px 0 4px; }
-    .notice { padding: 10px 14px; border-left: 4px solid var(--accent); background: rgba(15,118,110,0.08); border-radius: 10px; margin: 10px 0; font-size: 0.92rem; }
-    .relay { background: rgba(255,255,255,0.85); border: 1px solid var(--line); border-radius: 12px; padding: 14px; line-height: 1.65; word-break: break-word; overflow-wrap: anywhere; }
-    nav.links { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0; font-size: 0.95rem; }
-    nav.links a { color: var(--accent); font-weight: 700; }
-    form.confirm button { margin-top: 14px; border: 0; border-radius: 999px; padding: 10px 22px; background: var(--accent); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
-    form.confirm button:hover { background: var(--accent-strong); }
+    /* h1・nav.links のページ規則は削除した（§2.6.2）：
+       フォーム画面と同じ扱いや。.notice の font-size
+       （0.92rem）は統一性レビュー F16 で削除した（フォーム
+       画面側と同じ）。relay は角・背景を削除し
+       （ベースの .relay 規則が決める）、罫・padding 等だけ
+       残す。form.confirm button は背景・文字色・角・padding
+       を削除し、ベースの B 規則に移した（hover も同じ）。 */
+    .relay { border: 1px solid var(--line); padding: 14px; line-height: 1.65; word-break: break-word; overflow-wrap: anywhere; }
+    form.confirm button { margin-top: 14px; border: 0; font: inherit; font-weight: 700; cursor: pointer; }
   </style>
 </head>
 <body>
   <main class="shell">
     <nav class="links"><a href="/thread?url={{urlquery .URL}}">← スレに戻るで（まだ書き込まれてへんで）</a></nav>
     <h1>書き込み確認やで</h1>
-    <p class="notice">{{.Message}}下の枠ん中は掲示板の確認画面の内容をそのまま出しとるで</p>
+    <p class="notice notice-state">{{.Message}}下の枠ん中は掲示板の確認画面の内容をそのまま出しとるで</p>
     <div class="relay">{{.BodyHTML}}</div>
     <form class="confirm" method="post" action="/threads/post/confirm">
       <input type="hidden" name="csrf" value="{{.CSRFToken}}">
@@ -171,12 +178,16 @@ var postResultTmpl = template.Must(template.New("post-result").Parse(`<!DOCTYPE 
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; color: var(--ink); background: #fbf6ee; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    .warn { padding: 12px 16px; border-left: 4px solid #b42318; background: #fff1ef; border-radius: 10px; }
+    /* .warn の直書き色と nav.links は削除した（§3.11）：
+       このテンプレートは themeStyleHTML を含むため、ベースの
+       .warn・nav.links 規則が効く。ベースの .warn は padding を
+       決めないため、padding だけ残す。:root への
+       --accent-strong 追加はしない（themeStyleHTML の :root が
+       供給するため。§2.4.7）。 */
+    .warn { padding: 12px 16px; }
     .detail { white-space: pre-wrap; word-break: break-word; font-size: 0.85rem; color: var(--muted); }
-    nav.links { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0; font-size: 0.95rem; }
-    nav.links a { color: var(--accent); font-weight: 700; }
   </style>
 </head>
 <body>
@@ -209,7 +220,7 @@ func (s *Server) handlePostForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	threadURL := strings.TrimSpace(r.URL.Query().Get("url"))
-	title, ok := s.postTarget(w, r, username, threadURL)
+	title, _, ok := s.postTarget(w, r, username, threadURL)
 	if !ok {
 		return
 	}
@@ -282,25 +293,28 @@ func (s *Server) replyPrefill(w http.ResponseWriter, r *http.Request, threadURL,
 // 振る舞いはその選択肢が存在する前とまったく同じやで
 func (s *Server) upliftCheckboxOffered(username string, threadURL string) bool {
 	poster := s.posterFor(username)
-	if poster == nil || dat.IsShitarabaURL(threadURL) {
+	if poster == nil || dat.IsShitarabaURL(threadURL) || dat.IsShitarabaHost(threadURL) {
 		return false
 	}
 	return poster.UpliftEnabled()
 }
 
-// donguriCheckboxOffered は、threadURL 用の書き込みフォームが
-// レスごとの「どんぐりで書き込むで」チェックボックスを出すか
-// どうかを返すやつや (WishList 12): 警備員●が設定済みで、対象が
-// 5ch スレやないとあかん — どんぐりは 5ch のシステムで、
-// したらばの書き込みには絶対適用されへん。チェックボックスが
-// 出んときは、フォームにその痕跡は一切あらへんし、書き込みの
-// 振る舞いはその選択肢が存在する前とまったく同じやで
 func (s *Server) donguriCheckboxOffered(username string, threadURL string) bool {
 	poster := s.posterFor(username)
-	if poster == nil || dat.IsShitarabaURL(threadURL) {
+	if poster == nil || dat.IsShitarabaURL(threadURL) || dat.IsShitarabaHost(threadURL) {
 		return false
 	}
 	return poster.DonguriEnabled()
+}
+
+const confirmPageCSP = "default-src 'self'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self'; object-src 'none'; base-uri 'none'"
+
+type postConfirmer interface {
+	ConfirmPost(ctx context.Context, token string) (*post.Result, error)
+}
+
+type newThreadConfirmer interface {
+	ConfirmNewThread(ctx context.Context, token string) (*post.Result, error)
 }
 
 func (s *Server) handlePostSubmit(w http.ResponseWriter, r *http.Request) {
@@ -313,7 +327,7 @@ func (s *Server) handlePostSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	threadURL := strings.TrimSpace(r.FormValue("url"))
-	title, ok := s.postTarget(w, r, username, threadURL)
+	title, poster, ok := s.postTarget(w, r, username, threadURL)
 	if !ok {
 		return
 	}
@@ -348,7 +362,7 @@ func (s *Server) handlePostSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.posterFor(username).PostWithOptions(r.Context(), threadURL, form.Name, form.Mail, form.Message,
+	result, err := poster.PostWithOptions(r.Context(), threadURL, form.Name, form.Mail, form.Message,
 		post.PostOptions{NoUplift: !useUplift, NoDonguri: !useDonguri})
 	if err != nil {
 		log.Printf("書き込み送信あかんかったわ %s: %v", threadURL, err)
@@ -386,7 +400,13 @@ func (s *Server) handlePostConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := poster.Confirm(r.Context(), token)
+	var result *post.Result
+	var err error
+	if pc, ok := poster.(postConfirmer); ok {
+		result, err = pc.ConfirmPost(r.Context(), token)
+	} else {
+		result, err = poster.Confirm(r.Context(), token)
+	}
 	if err != nil {
 		log.Printf("書き込み確認の送信あかんかったわ: %v", err)
 		s.renderPostResult(w, r, postResultData{Message: "確認の送信に失敗したわ（通信エラー等や）"})
@@ -411,6 +431,7 @@ func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, usern
 		if form != nil {
 			title = form.Title
 		}
+		w.Header().Set("Content-Security-Policy", confirmPageCSP)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		data := postConfirmData{
 			Title:     title,
@@ -468,37 +489,34 @@ func (s *Server) recordPostHistory(ctx context.Context, username string, result 
 // やないとあかん — viewer と同じガードやから、このエンド
 // ポイントが任意スレへの書き込みプロキシにはならへん。
 // 失敗は自分で描いて、進めてええかどうかを返すで
-func (s *Server) postTarget(w http.ResponseWriter, r *http.Request, username, threadURL string) (title string, ok bool) {
-	if s.posterFor(username) == nil {
+func (s *Server) postTarget(w http.ResponseWriter, r *http.Request, username, threadURL string) (title string, poster threadPoster, ok bool) {
+	poster = s.posterFor(username)
+	if poster == nil {
 		s.renderPostUnavailable(w, r)
-		return "", false
+		return "", nil, false
 	}
 	if threadURL == "" {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
-		return "", false
+		return "", nil, false
 	}
 	record, found, err := s.store.GetThread(r.Context(), username, threadURL)
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		log.Printf("書き込み: スレ取れんかったわ: %v", err)
-		return "", false
+		return "", nil, false
 	}
 	if !found {
 		http.NotFound(w, r)
-		return "", false
+		return "", nil, false
 	}
 	if !post.PostableThreadURL(threadURL) {
-		// URL の形が 5ch の書き込み形式でも したらばの形式でも
-		// ない板のお気に入り: 導かれる bbs.cgi/write.cgi の
-		// 対象と欄が黙って間違うことになるから、不正な書き込み
-		// を送る代わりに、ここで理由付きで止めるで
 		s.renderPostUnsupported(w, r)
-		return "", false
+		return "", nil, false
 	}
 	if record.Title != "" {
-		return record.Title, true
+		return record.Title, poster, true
 	}
-	return threadURL, true
+	return threadURL, poster, true
 }
 
 func (s *Server) renderPostForm(w http.ResponseWriter, r *http.Request, data postFormData) {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -48,11 +49,11 @@ func TestThemeSettingAppliesToEveryPage(t *testing.T) {
 	}
 
 	pages := map[string]http.HandlerFunc{
-		"/":         srv.handleAdminPage,
-		"/settings": srv.handleSettingsPage,
-		"/boards":   srv.handleBoardsPage,
-		"/trash":    srv.handleTrashPage,
-		"/unread":   srv.handleUnreadPage,
+		"/":          srv.handleAdminPage,
+		"/settings":  srv.handleSettingsPage,
+		"/boards":    srv.handleBoardsPage,
+		"/trash":     srv.handleTrashPage,
+		"/?unread=1": srv.handleAdminPage,
 	}
 
 	// デフォルトや：今の見た目 (light) やで。フッターにバージョンも出る。
@@ -62,7 +63,7 @@ func TestThemeSettingAppliesToEveryPage(t *testing.T) {
 			t.Errorf("GET %s does not carry data-theme=\"light\" by default", path)
 		}
 	}
-	if body := get("/", srv.handleAdminPage); !strings.Contains(body, "· v1.1.0</footer>") {
+	if body := get("/", srv.handleAdminPage); !strings.Contains(body, "· v1.2.0</footer>") {
 		t.Errorf("admin page footer does not show the app version")
 	}
 
@@ -111,11 +112,36 @@ func TestThemeSettingAppliesToEveryPage(t *testing.T) {
 	if !strings.Contains(themeStyleHTML, `html[data-theme="auto"]`) {
 		t.Errorf("theme fragment does not carry the auto selector")
 	}
+
+	// 灰は 4 つ目の選択肢や：2005 年の見た目で、色もフォントも
+	// 一緒に変わる。自動には入らへん (手動で選ぶテーマや)。
+	form.Set("theme", "hai")
+	post(form)
+	for path, handler := range pages {
+		body := get(path, handler)
+		if !strings.Contains(body, `data-theme="hai"`) {
+			t.Errorf("GET %s does not carry data-theme=\"hai\" after saving", path)
+		}
+		if !strings.Contains(body, "--accent: #FF9900") {
+			t.Errorf("GET %s does not carry the hai palette fragment", path)
+		}
+	}
+
+	// 設定フォームには灰が選択済みで出るんや。
+	settings = get("/settings", srv.handleSettingsPage)
+	if !strings.Contains(settings, `<option value="hai" selected>灰</option>`) {
+		t.Errorf("settings form does not mark hai as selected")
+	}
+	if !strings.Contains(settings, `<option value="light">ライト</option>`) ||
+		!strings.Contains(settings, `<option value="dark">ダーク</option>`) ||
+		!strings.Contains(settings, `<option value="auto">自動（端末に合わせる）</option>`) {
+		t.Errorf("settings form does not carry all four theme choices")
+	}
 }
 
 // themeStyleHTML は決まったダーク配色を持つとるはずや：
 // 背景 #1c1815、文字 #ede6da、ボタン #14b8a6、リンク #2dd4bf、
-// 警告赤 #fca5a5、未読ハイライト rgba(45, 212, 191, 0.08) やで。
+// 警告赤 #fca5a5、未読カード #322c27 やで。
 func TestThemeFragmentPalette(t *testing.T) {
 	for _, want := range []string{
 		"--ink: #ede6da",
@@ -124,7 +150,7 @@ func TestThemeFragmentPalette(t *testing.T) {
 		"--accent-strong: #2dd4bf",
 		"#1c1815",
 		"#fca5a5",
-		"rgba(45, 212, 191, 0.08)",
+		"#322c27",
 		"color-scheme: dark",
 		"--input-bg: #fff",
 	} {
@@ -133,11 +159,116 @@ func TestThemeFragmentPalette(t *testing.T) {
 		}
 	}
 	// ライトの既定 (入力欄の白と下部バーの色) も断片が決めとるんや。
+	// 下部バーは今やパネル色そのまま (#fffbf5) や。
 	if !strings.Contains(themeStyleHTML, "--input-bg: #fff") {
 		t.Errorf("theme fragment does not define the light input background")
 	}
-	if !strings.Contains(themeStyleHTML, "--bar-bg: rgba(251, 246, 238, 0.97)") {
+	if !strings.Contains(themeStyleHTML, "--bar-bg: #fffbf5") {
 		t.Errorf("theme fragment does not define the light bar background")
+	}
+}
+
+// themeStyleHTML は灰の配色も持っとるはずや：2005 年の
+// 灰テーマの 8 色 (試作で検証済みの値そのまま) やで。
+// ページ #808080、パネル #999999、明るいパネル #C0C0C0、
+// アクセント #FF9900、リンク白 #FFFFFF、済み #995522、
+// 全既読 #666666、未読 #a3a3a3、入力欄 #888888、Tahoma や。
+// 構造は全テーマ共通のベースで、色はここで決めるパレット変数
+// (--page-bg / --panel / --card-bg 等) で決まる：
+// 灰では --accent が #FF9900 やから、見た目は今までと同じや。
+// サイズはここでは決めへん (サイズ設定の断片が決めるんや)。
+func TestThemeFragmentHaiPalette(t *testing.T) {
+	for _, want := range []string{
+		`html[data-theme="hai"]`,
+		"--accent: #FF9900",
+		"--ink: #000000",
+		"--paper: #999999",
+		"--input-bg: #888888",
+		"--page-bg: #808080",
+		"--panel: #999999",
+		"--panel-light: #C0C0C0",
+		"--on-accent: #000000",
+		"--visited: #995522",
+		"--card-bg: #666666",
+		"--card-unread-bg: #a3a3a3",
+		"--h1-size: 2em",
+		`"Tahoma", "MS UI Gothic"`,
+		// 構造はベースの規則で、色は変数や (直書きはせえへん)。
+		".thread-card.has-unread { background: var(--card-unread-bg); }",
+		".thread-card { background: var(--card-bg);",
+		".unread-badge { background: transparent; color: var(--accent);",
+		"border-left: 10px solid var(--accent)",
+		// 板・メニューの見出しは 2005 年の形や：本文色＋オレンジ左罫
+		// (h2.menu-src は --ink の黒で正しいから外すで)。
+		"h2:not(.menu-src)",
+	} {
+		if !strings.Contains(themeStyleHTML, want) {
+			t.Errorf("theme fragment does not contain %q", want)
+		}
+	}
+	// 灰のルート規則に font-size はあらへん：ルートのサイズは
+	// サイズ設定の断片だけが決めるんや。灰が 75% を付けとったら
+	// 詳細度で断片に勝って、サイズ設定が死んでまうからな。
+	// h1 の 2em や見出しの 1rem は em/rem やから、
+	// ルートに従って連動するのが正しい。
+	if strings.Contains(themeStyleHTML, "font-size: 75%") {
+		t.Errorf("theme fragment still forces font-size: 75%%; the size setting must win under hai")
+	}
+	if idx := strings.Index(themeStyleHTML, `html[data-theme="hai"] {`); idx >= 0 {
+		rest := themeStyleHTML[idx:]
+		if end := strings.Index(rest, "}\n"); end >= 0 && strings.Contains(rest[:end], "font-size") {
+			t.Errorf("hai root rule must not set font-size")
+		}
+	} else {
+		t.Errorf("theme fragment does not contain the hai root rule")
+	}
+	// 灰は自動には入らへん：auto のメディアクエリの中に
+	// hai のセレクタがあったら、端末がダークのときに灰が
+	// 勝手に付いてまうからな。
+	if idx := strings.Index(themeStyleHTML, "@media (prefers-color-scheme: dark)"); idx >= 0 {
+		if strings.Contains(themeStyleHTML[idx:], `html[data-theme="hai"]`) {
+			t.Errorf("hai selector must not be inside the prefers-color-scheme block for auto")
+		}
+	}
+}
+
+// フォントファミリーはテーマごとの --font-family 変数で
+// 決めとるはずや：ライト既定 (:root) とダーク/自動は本番の
+// スタック、灰は Tahoma や。ベースの body 規則と入力欄規則は
+// var(--font-family) を使うで。サイズはどのテーマのルート規則も
+// 決めへん — ルートの font-size はサイズ設定の断片だけが決めるんや。
+func TestThemeFragmentFontFamily(t *testing.T) {
+	const stack = `-apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif`
+	for _, want := range []string{
+		// ライト既定とダークの --font-family は本番のスタックや。
+		"--font-family: " + stack,
+		// 灰は Tahoma や。
+		`--font-family: "Tahoma", "MS UI Gothic"`,
+		// ベースの body 規則はテーマのフォントを使うで。
+		"body { margin: 0; min-height: 100vh; padding-bottom: 88px; line-height: 150%; font-family: var(--font-family);",
+		// ベースの入力欄規則もテーマのフォントを使うで。
+		"textarea { font-family: var(--font-family); }",
+	} {
+		if !strings.Contains(themeStyleHTML, want) {
+			t.Errorf("theme fragment does not contain %q", want)
+		}
+	}
+	// どのテーマのルート規則も font-size を書かんことや。
+	// 書いとったら詳細度でサイズ設定の断片に勝ってまうからな。
+	for _, sel := range []string{
+		`html[data-theme="light"]`,
+		`html[data-theme="dark"]`,
+		`html[data-theme="auto"]`,
+		`html[data-theme="hai"]`,
+	} {
+		idx := strings.Index(themeStyleHTML, sel+` {`)
+		if idx < 0 {
+			continue // ルート規則そのものが無い (ライト) のはええんや
+		}
+		rest := themeStyleHTML[idx:]
+		if end := strings.Index(rest, "}\n"); end >= 0 && strings.Contains(rest[:end], "font-size") {
+			t.Errorf("%s root rule must not set font-size", sel)
+		}
 	}
 }
 
@@ -147,22 +278,67 @@ func TestThemeFragmentPalette(t *testing.T) {
 // .delete-button (消すで) を濃色 #1c1815 にして、濃い背景の
 // 上で 1.10:1 / 1.27:1 になって読めへんかった (スクショで確認)。
 // 直したら編集やでは #ede6da で 12.97:1、消すでは #fca5a5 で
-// 7.34:1 や。ユーザー管理ページのボタンはページ CSS が
-// button 全体をティール塗りにしとるから、table.users /
-// form.stack で絞って残すで。
+// 7.34:1 や。
+//
+// 上部ボタン統一での更新（§4.2）: ダークの列挙規則
+// (theme.go 旧 :115) と .save-button の背景・hover (旧 :120-121)
+// は削除し、主操作の色はベースの B 規則が --on-accent で
+// 全テーマ共通に決めるようになった。そのため壊れる期待値は
+// 削除した：
+//   - "form.stack button { color: #1c1815"（列挙規則の削除で消える。
+//     B 規則は color: var(--on-accent) で #1c1815 のリテラルは残らない）
+//   - ".save-button { background: var(--accent); }"（単独規則の削除で
+//     消える。B 規則は複数セレクタの規則でこの形にはならない）
+//   - ".save-button:hover { background: var(--accent-strong); }"（同上。
+//     B の hover は複数セレクタで .save-button:hover 単独ではない）
+//
+// 壊れない期待値は残す："table.users button:not(.danger):not(.sub)"
+// は B 規則のセレクタ一覧に含まれるため残る。冒頭の catch-all
+// ガードも残す：B 規則では "table.users button:not(.danger):not(.sub)
+// { background: ..." となるため、"{ color" の形にはならず引き続き通る。
 func TestThemeDarkButtonContrast(t *testing.T) {
 	if strings.Contains(themeStyleHTML, "button:not(.danger):not(.sub) { color") {
 		t.Errorf("theme fragment still carries the unscoped button catch-all that made ghost buttons unreadable in dark mode")
 	}
 	for _, want := range []string{
+		// B 規則のセレクタに含まれるため残る期待値。
 		"table.users button:not(.danger):not(.sub)",
-		"form.stack button { color: #1c1815",
-		".save-button { background: var(--accent); }",
-		".save-button:hover { background: var(--accent-strong); }",
+		// 代わりにベースの B 規則（§4.1 TestTopbarRoleStyles と同じ
+		// 決め方）を確かめる：主操作はアクセント塗り＋ --on-accent。
+		"background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); border-radius: 0; padding: 10px 18px;",
 	} {
 		if !strings.Contains(themeStyleHTML, want) {
 			t.Errorf("theme fragment does not contain %q", want)
 		}
+	}
+}
+
+// カード式の一覧で増えた白ベタの面も、ダークでは濃色にせなあかん。
+// .thread-card と .sort-bar button はそのままやとダークで
+// 白っぽい面に薄色文字が乗って読めへん (カード約 2.5:1、
+// ソートボタン約 1.5:1)。色は試作のダーク配色で決めるで：
+// 全既読カードはページの端色 #1c1815 に沈ませ、未読カードは
+// パネルよりほんの少し明るい #322c27 や。構造は全テーマ共通の
+// ベースが決めるで。ティール塗りの .sort-bar button.active は
+// ベースの規則が詳細度で勝つ (button.active は button より
+// 詳細度が高い) から、昔の :not(.active) の回避策は要らへん
+// くなったんや。
+func TestThemeDarkThreadCards(t *testing.T) {
+	for _, want := range []string{
+		"--card-bg: #1c1815",
+		"--card-unread-bg: #322c27",
+		".thread-card { background: var(--card-bg);",
+		".thread-card.has-unread { background: var(--card-unread-bg); }",
+		"padding: 6px 14px; background: var(--input-bg); color: var(--ink);",
+		`.sort-bar button.active { background: var(--accent);`,
+		`.sort-bar button.active, `,
+	} {
+		if !strings.Contains(themeStyleHTML, want) {
+			t.Errorf("theme fragment does not contain %q", want)
+		}
+	}
+	if strings.Contains(themeStyleHTML, ".sort-bar button:not(.active)") {
+		t.Errorf("the :not(.active) workaround is gone; the shared base rule and the active rule's higher specificity handle it")
 	}
 }
 
@@ -294,7 +470,7 @@ func TestThemeOnRemainingPages(t *testing.T) {
 
 	// 設定画面フッターのバージョン表示や。
 	_, sbody := probeGet(t, bsrv.handleSettingsPage, "/settings")
-	if !strings.Contains(sbody, "· v1.1.0</footer>") {
+	if !strings.Contains(sbody, "· v1.2.0</footer>") {
 		t.Errorf("settings page footer does not show the app version")
 	}
 
@@ -317,5 +493,116 @@ func TestThemeOnRemainingPages(t *testing.T) {
 	loc, _ := url.QueryUnescape(prec.Header().Get("Location"))
 	if !strings.Contains(loc, "テーマは ダーク") {
 		t.Errorf("save redirect does not mention the theme label: %q", loc)
+	}
+}
+
+// 設定画面は「自動」のときに実効テーマを出すんや (M1 案 A)。
+// select の現在値と matchMedia の change の両方に追従するで。
+func TestSettingsPageShowsEffectiveTheme(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 30}, st)
+
+	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	rec := httptest.NewRecorder()
+	srv.handleSettingsPage(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /settings: status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`id="theme-select"`,
+		`id="effective-theme"`,
+		`matchMedia('(prefers-color-scheme: dark)')`,
+		"いまはダークで表示しとるで",
+		"いまはライトで表示しとるで",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("settings page should contain %q", want)
+		}
+	}
+}
+
+// GET /settings/theme は保存値 (auto 含む) をそのまま返すんや (M1 案 B-1)。
+// 認証必須で、フォントサイズも一緒に返すで。
+func TestSettingsThemeEndpoint(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 30}, st)
+	ctx := context.Background()
+	if err := st.SetTheme(ctx, "user", "auto"); err != nil {
+		t.Fatalf("SetTheme: %v", err)
+	}
+	if err := st.SetFontSizePercent(ctx, "user", 75); err != nil {
+		t.Fatalf("SetFontSizePercent: %v", err)
+	}
+
+	// 認証なしは 401 や。
+	unauth := httptest.NewRequest(http.MethodGet, "/settings/theme", nil)
+	unauthRec := httptest.NewRecorder()
+	srv.handleSettingsTheme(unauthRec, unauth)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /settings/theme without auth: status = %d, want 401", unauthRec.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/settings/theme", nil)
+	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	rec := httptest.NewRecorder()
+	srv.handleSettingsTheme(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /settings/theme: status = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	var decoded map[string]any
+	if err := json.NewDecoder(rec.Body).Decode(&decoded); err != nil {
+		t.Fatalf("decode theme JSON: %v", err)
+	}
+	if decoded["theme"] != "auto" {
+		t.Fatalf("theme = %v, want auto (saved value, not resolved)", decoded["theme"])
+	}
+	if decoded["font_size_percent"] != float64(75) {
+		t.Fatalf("font_size_percent = %v, want 75", decoded["font_size_percent"])
+	}
+
+	// POST は 405 や。
+	post := httptest.NewRequest(http.MethodPost, "/settings/theme", nil)
+	post.Header.Set("Authorization", basicAuth("user", "pass"))
+	postRec := httptest.NewRecorder()
+	srv.handleSettingsTheme(postRec, post)
+	if postRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /settings/theme: status = %d, want 405", postRec.Code)
+	}
+}
+
+// スレ画面は bfcache 復元時にテーマを描き直すスクリプトを持つんや
+// (M1 案 B-1)。{{if .Tree}} の外・無条件やから、通常表示でも効くで。
+func TestThreadViewHasThemeRepaintOnPageshow(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 30}, st)
+	srv.dat = stubDatFetcher{result: sampleDatResult()}
+	seedNeighborThreads(t, srv)
+
+	// 通常表示のスレ画面や。
+	req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape("https://example.com/test/read.cgi/board/200/"), nil)
+	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	rec := httptest.NewRecorder()
+	srv.handleThreadView(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /thread: status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`fetch('/settings/theme'`,
+		`event.persisted`,
+		`font-scale-style`,
+		`setAttribute('data-theme'`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("thread view (normal) should contain %q", want)
+		}
 	}
 }

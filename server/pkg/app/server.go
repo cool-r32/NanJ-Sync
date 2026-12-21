@@ -10,7 +10,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -127,6 +130,16 @@ type Server struct {
 	// ジョブが、削除後に状態を書き戻して復活させへんようにする
 	// んやで (同名再作成で前任者の結果が見えたらあかん)。
 	freshEpoch map[string]int64
+
+	// baseCtx はサーバー全体のライフサイクル context や。
+	// ListenAndServe がセットして、新着チェック等のバックグラウンド
+	// ゴルーチンがシャットダウン時に確実に止まるようにするで。
+	baseCtxMu sync.RWMutex
+	baseCtx   context.Context
+
+	// authFailMu / authFails は Basic 認証失敗の IP 別レート制限や。
+	authFailMu sync.Mutex
+	authFails  map[string][]time.Time
 }
 
 func New(cfg config.Config, store *store.Store) *Server {
@@ -198,7 +211,17 @@ func (s *Server) posterFor(username string) threadPoster {
 	return poster
 }
 
-// handler はルーティング + CSRF ミドルウェアや (テストが
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// handler はルーティング + セキュリティヘッダ + CSRF ミドルウェアや (テストが
 // ミドルウェア込みで叩けるよう切り出しとるで)。
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
@@ -206,14 +229,17 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/thread", s.handleThreadView)
 	mux.HandleFunc("/thumb", s.handleThumb)
-	mux.HandleFunc("/unread", s.handleUnreadPage)
+	mux.HandleFunc("/unread", s.handleUnreadRedirect)
 	mux.HandleFunc("/boards", s.handleBoardsPage)
 	mux.HandleFunc("/boards/menu", s.handleMenuPage)
 	mux.HandleFunc("/board", s.handleBoardPage)
 	mux.HandleFunc("/trash", s.handleTrashPage)
 	mux.HandleFunc("/history", s.handleHistoryPage)
 	mux.HandleFunc("/settings", s.handleSettings)
+	mux.HandleFunc("/settings/theme", s.handleSettingsTheme)
 	mux.HandleFunc("/settings/users", s.handleUsers)
+	mux.HandleFunc("/settings/ng/add", s.handleNGAdd)
+	mux.HandleFunc("/settings/ng/delete", s.handleNGDelete)
 	mux.HandleFunc("/threads/check-fresh", s.handleFreshCheckStart)
 	mux.HandleFunc("/threads/check-fresh/status", s.handleFreshCheckStatus)
 	mux.HandleFunc("/threads/viewed", s.handleThreadViewed)
@@ -223,16 +249,23 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/threads/new/confirm", s.handleNewThreadConfirm)
 	mux.HandleFunc("/threads/add", s.handleAddThread)
 	mux.HandleFunc("/threads/delete", s.handleDeleteThread)
+	mux.HandleFunc("/threads/folder/move", s.handleFolderMove)
+	mux.HandleFunc("/threads/folder/delete", s.handleFolderDelete)
+	mux.HandleFunc("/threads/show-archived", s.handleShowArchived)
 	mux.HandleFunc("/threads/update", s.handleUpdateThread)
 	mux.HandleFunc("/threads/restore", s.handleRestoreThread)
 	mux.HandleFunc("/threads/purge", s.handlePurgeThread)
 	mux.HandleFunc("/api/sync", s.handleSync)
 	mux.HandleFunc("/api/sync1", s.handleSync)
 	mux.HandleFunc("/api/sync3", s.handleSync)
-	return s.csrfProtect(mux)
+	return securityHeadersMiddleware(s.csrfProtect(mux))
 }
 
 func (s *Server) ListenAndServe(ctx context.Context) error {
+	s.baseCtxMu.Lock()
+	s.baseCtx = ctx
+	s.baseCtxMu.Unlock()
+
 	httpServer := &http.Server{
 		Addr:              s.cfg.Addr,
 		Handler:           loggingMiddleware(s.handler()),
@@ -259,6 +292,12 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	return nil
 }
 
+// handleUnreadRedirect は古い /unread を /?unread=1 へ送るやつや
+// (一時的なリダイレクト 302 や。恒久化はあとで決める)。
+func (s *Server) handleUnreadRedirect(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/?unread=1", http.StatusFound)
+}
+
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -272,9 +311,38 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ok\n"))
 }
 
+const (
+	maxSyncCompressedBytes = 16 << 20 // 同期リクエスト圧縮ボディ上限 (16 MiB)
+	maxSyncXMLBytes        = 32 << 20 // 同期リクエスト展開後 XML 上限 (32 MiB)
+	authFailWindow         = time.Minute
+	authFailMaxPerWindow   = 30
+)
+
+func isCrossSiteSyncRequest(r *http.Request) bool {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		return true
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		if strings.EqualFold(origin, "null") {
+			return true
+		}
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.Host == "" || !strings.EqualFold(parsed.Host, r.Host) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	if isCrossSiteSyncRequest(r) {
+		log.Printf("同期のクロスサイトリクエストを拒否したで: sec-fetch-site=%q origin=%q host=%q remote=%s",
+			r.Header.Get("Sec-Fetch-Site"), r.Header.Get("Origin"), r.Host, r.RemoteAddr)
+		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 		return
 	}
 
@@ -283,22 +351,40 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxSyncCompressedBytes)
 	bodyReader, closeBody, err := decodeRequestBody(r)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("invalid request body: %v", err), http.StatusBadRequest)
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+			return
+		}
+		log.Printf("同期リクエストの展開あかんかったわ (ユーザー %s): %v", username, err)
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
 	defer closeBody()
-	bodyBytes, err := io.ReadAll(bodyReader)
+	bodyBytes, err := io.ReadAll(io.LimitReader(bodyReader, maxSyncXMLBytes+1))
 	if err != nil {
-		http.Error(w, fmt.Sprintf("read request body: %v", err), http.StatusBadRequest)
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+			return
+		}
+		log.Printf("同期リクエストの読み取りあかんかったわ (ユーザー %s): %v", username, err)
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+	if len(bodyBytes) > maxSyncXMLBytes {
+		http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
 		return
 	}
 	s.logXML("request", bodyBytes)
 
 	var req syncxml.Request
 	if err := xml.NewDecoder(bytes.NewReader(bodyBytes)).Decode(&req); err != nil {
-		http.Error(w, fmt.Sprintf("invalid xml: %v", err), http.StatusBadRequest)
+		log.Printf("同期 XML パースあかんかったわ (ユーザー %s): %v", username, err)
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
 
@@ -308,36 +394,34 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 			return
 		}
-		http.Error(w, fmt.Sprintf("store error: %v", err), http.StatusInternalServerError)
+		if errors.Is(err, store.ErrInvalidSyncNumber) {
+			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+			return
+		}
+		log.Printf("同期ストア保存エラーや (ユーザー %s): %v", username, err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
 
-	// クライアントが送ってきた favorite 以外の thread_groups
-	// (例: ChMate の category="label" グループ。お気に入り
-	// ラベルの定義を持っとる) は store に保存するで。わざと
-	// 送り返しはせえへん: sync3 レスポンスは素の MonaSync が
-	// 組み立てる通りに組み立てるんや。フォークの sync3 追加分
-	// (label echo、account_type、<bd> entities、rt/pt 出力) は
-	// 2026-12-04 に巻き戻した。Phase 0-C の実験で ChMate は
-	// entities 形式をまったく取り込めんことが分かったからや;
-	// 本番クライアントは legacy レスポンスを使う。保存した
-	// グループは、将来のクライアントが要るかもしれんから
-	// store に残しとくで
 	if extra := extractExtraGroups(bodyBytes); extra != "" {
-		_ = s.store.SaveExtraGroups(r.Context(), username, extra)
+		if err := s.store.SaveExtraGroups(r.Context(), username, extra); err != nil {
+			log.Printf("extra groups 保存エラーや (ユーザー %s): %v", username, err)
+		}
 	}
 
 	response := buildResponse(records, clientState)
 	responseBytes, err := marshalResponse(r.URL.Path, response, records, clientState)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("marshal xml: %v", err), http.StatusInternalServerError)
+		log.Printf("同期応答 XML 生成エラーや (ユーザー %s): %v", username, err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
 	s.logXML("response", responseBytes)
 
 	writer, closeWriter, err := encodeResponseWriter(w, r)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("prepare response: %v", err), http.StatusInternalServerError)
+		log.Printf("同期応答の圧縮準備エラーや (ユーザー %s): %v", username, err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
 	defer closeWriter()
@@ -542,27 +626,126 @@ func isAdminFromContext(ctx context.Context) bool {
 //
 // 比較は定数時間や。成功したら認証情報をリクエスト
 // コンテキストにも載せるで。
+const authFailMaxBuckets = 1024
+
+func clientIPKey(remoteAddr string) string {
+	trimmed := strings.TrimSpace(remoteAddr)
+	host, _, err := net.SplitHostPort(trimmed)
+	if err != nil || host == "" {
+		host = trimmed
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if addr.Is6() {
+			return netip.PrefixFrom(addr, 64).Masked().String()
+		}
+		return addr.String()
+	}
+	return host
+}
+
+func (s *Server) authRateLimited(ip string) bool {
+	if ip == "" {
+		return false
+	}
+	now := time.Now()
+	cutoff := now.Add(-authFailWindow)
+	s.authFailMu.Lock()
+	defer s.authFailMu.Unlock()
+	hits := s.authFails[ip]
+	if len(hits) == 0 {
+		return false
+	}
+	kept := hits[:0]
+	for _, ts := range hits {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) == 0 {
+		delete(s.authFails, ip)
+		return false
+	}
+	s.authFails[ip] = kept
+	return len(kept) >= authFailMaxPerWindow
+}
+
+func (s *Server) recordAuthFailure(ip string) {
+	if ip == "" {
+		return
+	}
+	now := time.Now()
+	cutoff := now.Add(-authFailWindow)
+	s.authFailMu.Lock()
+	defer s.authFailMu.Unlock()
+	if s.authFails == nil {
+		s.authFails = make(map[string][]time.Time)
+	}
+	if _, exists := s.authFails[ip]; !exists && len(s.authFails) >= authFailMaxBuckets {
+		for k, v := range s.authFails {
+			if len(v) == 0 || !v[len(v)-1].After(cutoff) {
+				delete(s.authFails, k)
+			}
+		}
+		// それでも上限に達しとったら最古のエントリを追い出してメモリ上限を守るで。
+		for len(s.authFails) >= authFailMaxBuckets {
+			var oldestKey string
+			var oldestTime time.Time
+			first := true
+			for k, v := range s.authFails {
+				var ts time.Time
+				if len(v) > 0 {
+					ts = v[len(v)-1]
+				}
+				if first || ts.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = ts
+					first = false
+				}
+			}
+			delete(s.authFails, oldestKey)
+		}
+	}
+	hits := s.authFails[ip]
+	kept := hits[:0]
+	for _, ts := range hits {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	s.authFails[ip] = append(kept, now)
+}
+
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (string, bool) {
 	username, password, ok := r.BasicAuth()
-	if ok && s.cfg.User != "" &&
-		subtle.ConstantTimeCompare([]byte(username), []byte(s.cfg.User)) == 1 &&
-		subtle.ConstantTimeCompare([]byte(password), []byte(s.cfg.Password)) == 1 {
-		*r = *r.WithContext(context.WithValue(r.Context(), authContextKey{},
-			authInfo{username: username, isAdmin: true}))
-		return username, true
-	}
-	if ok && username != "" {
-		user, verified, err := s.store.VerifyUserPassword(r.Context(), username, password)
-		if err != nil {
-			log.Printf("認証の照合でエラーや: %v", err)
-			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+	ip := clientIPKey(r.RemoteAddr)
+	if ok {
+		if s.authRateLimited(ip) {
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 			return "", false
 		}
-		if verified {
+		if s.cfg.User != "" &&
+			subtle.ConstantTimeCompare([]byte(username), []byte(s.cfg.User)) == 1 &&
+			subtle.ConstantTimeCompare([]byte(password), []byte(s.cfg.Password)) == 1 {
 			*r = *r.WithContext(context.WithValue(r.Context(), authContextKey{},
-				authInfo{username: user.Username, isAdmin: user.IsAdmin}))
-			return user.Username, true
+				authInfo{username: username, isAdmin: true}))
+			return username, true
 		}
+		if username != "" {
+			user, verified, err := s.store.VerifyUserPassword(r.Context(), username, password)
+			if err != nil {
+				log.Printf("認証の照合でエラーや: %v", err)
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+				return "", false
+			}
+			if verified {
+				*r = *r.WithContext(context.WithValue(r.Context(), authContextKey{},
+					authInfo{username: user.Username, isAdmin: user.IsAdmin}))
+				return user.Username, true
+			}
+		}
+		s.recordAuthFailure(ip)
 	}
 	log.Printf("認証失敗や: ユーザー %q（接続元 %s）", username, r.RemoteAddr)
 	w.Header().Set("WWW-Authenticate", `Basic realm="MonaSync"`)
@@ -625,22 +808,46 @@ func encodeResponseWriter(w http.ResponseWriter, r *http.Request) (io.Writer, fu
 	}, nil
 }
 
-var threadGroupBlockPattern = regexp.MustCompile(`(?s)<thread_group\b.*?</thread_group>`)
-var threadGroupCategoryPattern = regexp.MustCompile(`(?s)\A<thread_group\b[^>]*\bcategory="([^"]*)"`)
-
 // extractExtraGroups は、リクエスト内の category が "favorite"
 // やない全 thread_group の生 XML を改行で連結して返すやつや。
-// グループは verbatim で保存されて (送り返しはせえへん)、
-// その中身はマージロジックには不透明やで
+// 自己閉じタグ (<thread_group ... />) や単一引用符属性も正確に扱うため
+// encoding/xml.Decoder のトークン走査で切り出すで。
 func extractExtraGroups(body []byte) string {
-	blocks := threadGroupBlockPattern.FindAll(body, -1)
-	kept := make([]string, 0, len(blocks))
-	for _, block := range blocks {
-		m := threadGroupCategoryPattern.FindSubmatch(block)
-		if m != nil && strings.EqualFold(strings.TrimSpace(string(m[1])), "favorite") {
+	dec := xml.NewDecoder(bytes.NewReader(body))
+	var kept []string
+	for {
+		before := dec.InputOffset()
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		start, ok := tok.(xml.StartElement)
+		if !ok || !strings.EqualFold(start.Name.Local, "thread_group") {
 			continue
 		}
-		kept = append(kept, string(block))
+		isFavorite := false
+		for _, attr := range start.Attr {
+			if strings.EqualFold(attr.Name.Local, "category") &&
+				strings.EqualFold(strings.TrimSpace(attr.Value), "favorite") {
+				isFavorite = true
+				break
+			}
+		}
+		if err := dec.Skip(); err != nil {
+			break
+		}
+		after := dec.InputOffset()
+		if isFavorite || before < 0 || after > int64(len(body)) || after <= before {
+			continue
+		}
+		raw := body[before:after]
+		if idx := bytes.IndexByte(raw, '<'); idx >= 0 {
+			raw = raw[idx:]
+		}
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed != "" {
+			kept = append(kept, trimmed)
+		}
 	}
 	return strings.Join(kept, "\n")
 }

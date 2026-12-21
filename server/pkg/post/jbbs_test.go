@@ -487,8 +487,8 @@ func TestEncodeEUCJP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeEUCJP emoji: %v", err)
 	}
-	if got := string(encoded); got != "a?b" {
-		t.Fatalf("EncodeEUCJP(a😀b) = %q, want a?b", got)
+	if got := string(encoded); got != "a&#128512;b" {
+		t.Fatalf("EncodeEUCJP(a😀b) = %q, want a&#128512;b", got)
 	}
 }
 

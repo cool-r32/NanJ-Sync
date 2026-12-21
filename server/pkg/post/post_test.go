@@ -415,8 +415,8 @@ func TestEncodeSJIS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeSJIS emoji: %v", err)
 	}
-	if got := string(encoded); got != "a?b" {
-		t.Fatalf("EncodeSJIS(a😀b) = %q, want a?b", got)
+	if got := string(encoded); got != "a&#128512;b" {
+		t.Fatalf("EncodeSJIS(a😀b) = %q, want a&#128512;b", got)
 	}
 }
 

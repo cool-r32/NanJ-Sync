@@ -6,6 +6,34 @@ import (
 	"strings"
 )
 
+func isValidHTTPURL(u *neturl.URL) bool {
+	if u == nil || u.Hostname() == "" || u.User != nil {
+		return false
+	}
+	return u.Scheme == "http" || u.Scheme == "https"
+}
+
+func isValidSegment(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func hasUnsafePathSegment(segments []string) bool {
+	for _, seg := range segments {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, "?#\\ \t\r\n") {
+			return true
+		}
+	}
+	return false
+}
+
 // Location は 5ch スレを特定するやつや：そのスレがおる板と、
 // スレキー（read.cgi URL の中にある数値 id）やで。
 type Location struct {
@@ -22,7 +50,7 @@ type Location struct {
 // DAT URL を導き出せへん。
 func ParseThreadURL(threadURL string) (Location, bool) {
 	parsed, err := neturl.Parse(strings.TrimSpace(threadURL))
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	if err != nil || !isValidHTTPURL(parsed) {
 		return Location{}, false
 	}
 	segments, idx, ok := readcgiSegments(parsed.Path)
@@ -31,7 +59,7 @@ func ParseThreadURL(threadURL string) (Location, bool) {
 	}
 	board := segments[idx+1]
 	key := segments[idx+2]
-	if board == "" || key == "" {
+	if !isValidSegment(board) || !isValidSegment(key) {
 		return Location{}, false
 	}
 	return Location{Scheme: parsed.Scheme, Host: parsed.Host, Board: board, Key: key}, true
@@ -66,21 +94,22 @@ func readcgiSegments(path string) (segments []string, idx int, ok bool) {
 // クライアント自身が使う URL 形式や、末尾のスラッシュ込みや。
 // sourceThreadURL が read.cgi の形をしとらんかったら ok は false やで。
 func ThreadURL(sourceThreadURL, key string) (string, bool) {
-	if strings.TrimSpace(key) == "" {
+	key = strings.TrimSpace(key)
+	if !isValidSegment(key) {
 		return "", false
 	}
 	parsed, err := neturl.Parse(strings.TrimSpace(sourceThreadURL))
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	if err != nil || !isValidHTTPURL(parsed) {
 		return "", false
 	}
 	segments, idx, ok := readcgiSegments(parsed.Path)
-	if !ok {
+	if !ok || !isValidSegment(segments[idx+1]) || hasUnsafePathSegment(segments[:idx]) {
 		return "", false
 	}
 	// 板までを全部保持して、その後に新しいキーを付けるで — ソース URL が
 	// 自分のキーの後に付けてたもん（"/l50" 表示サフィックスとかレス範囲）は
 	// 正規形式の一部やあらへん。
-	segments = append(segments[:idx+2], key)
+	segments = append(append([]string{}, segments[:idx+2]...), key)
 	return fmt.Sprintf("%s://%s/%s/", parsed.Scheme, parsed.Host, strings.Join(segments, "/")), true
 }
 
@@ -91,11 +120,11 @@ func ThreadURL(sourceThreadURL, key string) (string, bool) {
 // read.cgi の形をしとらん URL では ok は false やで。
 func BBSCGIURL(threadURL string) (string, bool) {
 	parsed, err := neturl.Parse(strings.TrimSpace(threadURL))
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	if err != nil || !isValidHTTPURL(parsed) {
 		return "", false
 	}
 	segments, idx, ok := readcgiSegments(parsed.Path)
-	if !ok {
+	if !ok || !isValidSegment(segments[idx+1]) || !isValidSegment(segments[idx+2]) || hasUnsafePathSegment(segments[:idx]) {
 		return "", false
 	}
 	parts := append(append([]string{}, segments[:idx]...), "bbs.cgi")

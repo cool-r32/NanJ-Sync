@@ -8,11 +8,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -22,9 +24,28 @@ import (
 
 type Store struct {
 	db *sql.DB
+	// writeMu は DB への書き込みを直列化する mutex や (C1)。
+	// 書き込みメソッドは choke point の 1 箇所だけでこれを取るで。
+	// ラッパー側・内部ヘルパーでは絶対に取らへん（二重ロックは
+	// デッドロックになるからな）。読み取りは対象外や。
+	// retryOnLocked は残しとる — 直列化の保険や。
+	writeMu sync.Mutex
+
+	// authCache は検証済み DB ユーザー資格の短命キャッシュや。
+	// 同一ユーザーが /thumb 等を並列読み込みしたときに毎回 19MiB の
+	// Argon2id を走らせんようにするで。パスワード変更・権限変更・
+	// ユーザー削除/作成時に即時無効化するんや。
+	authCacheMu  sync.Mutex
+	authCache    map[string]authCacheEntry
+	authCacheGen uint64
 }
 
-var ErrSyncLimitExceeded = errors.New("sync exhausted")
+var (
+	ErrSyncLimitExceeded = errors.New("sync exhausted")
+	ErrInvalidSyncNumber = errors.New("invalid sync_number")
+)
+
+const maxSyncLogsPerUser = 200
 
 var nowFunc = time.Now
 
@@ -45,9 +66,23 @@ type ThreadRecord struct {
 	URL   string
 	Title string
 	Dir   string
-	Read  int64
-	Now   int64
-	Count int64
+	// Folder は WebUI だけの仕分けフォルダや (WishList 24)。
+	// ChMate のグループとは連動せえへん。空文字は「未分類」や。
+	// 同期は threads を全消しして入れ直す方式やから、同期で
+	// 消えへんよう ReplaceSnapshot が既存の値を引き継ぐで。
+	Folder string
+	// Archived は DAT落ちしとるスレに付く印や (スレ一覧の表示
+	// フィルタ用)。スレを開いたときか新着チェックのときに、
+	// 現行 DAT が無くて過去ログ倉庫 (oyster) から取れたら立つか、
+	// 総数が 1000 に届いたら立つで。1000件いったスレはもう
+	// 書き込めへんから、DAT落ちと同じ死んだスレ扱いや。
+	// 一度も開いてもチェックしてもないスレは false (不明) やから、
+	// 一覧では表示される。同期はこの値を送ってこへんから、
+	// Folder と同じく ReplaceSnapshot が既存の値を引き継ぐで。
+	Archived bool
+	Read     int64
+	Now      int64
+	Count    int64
 	// RT/PT はクライアントのリクエストからの素通し値や: nil は
 	// クライアントが一度も送ってへんっちゅう意味で、応答も
 	// そいつらをでっち上げたらあかんのや。
@@ -84,19 +119,33 @@ func (r ThreadRecord) Unread() int64 {
 	return r.Count - r.Read
 }
 
+// IsDead はスレが DAT落ち扱いかどうかや: 過去ログ倉庫 (oyster)
+// から取れた印 (Archived) が立っとるか、件数 (Count) が 1000
+// に届いとるか。1000件いったスレはもう書き込めへんから、
+// DAT落ちと同じ死んだスレ扱いや — したらばには過去ログ倉庫が
+// あらへんから、こっちの条件だけがしたらばの DAT落ち判定に
+// なるで。Archived の印がまだ付いとらんスレでも、Count が
+// 1000 なら一覧ではすぐ DAT落ち扱いになるで。
+func (r ThreadRecord) IsDead() bool {
+	return r.Archived || r.Count >= 1000
+}
+
 type DeleteThreadResult struct {
 	Deleted bool
 	Sync    int64
 }
 
 type DeletedThreadRecord struct {
-	URL   string
-	Sync  int64
-	Title string
-	Dir   string
-	Read  int64
-	Now   int64
-	Count int64
+	URL       string
+	Sync      int64
+	Title     string
+	Dir       string
+	Folder    string
+	Archived  bool
+	Read      int64
+	Now       int64
+	Count     int64
+	UpdatedAt string
 }
 
 type ClientInfo struct {
@@ -121,16 +170,28 @@ func Open(dbPath string) (*Store, error) {
 	}
 
 	dsn := dbPath
-	if !strings.Contains(dsn, "?") {
-		dsn += "?_pragma=busy_timeout(10000)"
-	} else if !strings.Contains(dsn, "busy_timeout") {
-		dsn += "&_pragma=busy_timeout(10000)"
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	if !strings.Contains(dsn, "busy_timeout") {
+		dsn += sep + "_pragma=busy_timeout(10000)"
+		sep = "&"
+	}
+	if !strings.Contains(dsn, "journal_mode") {
+		dsn += sep + "_pragma=journal_mode(WAL)"
+		sep = "&"
+	}
+	if !strings.Contains(dsn, "synchronous") {
+		dsn += sep + "_pragma=synchronous(NORMAL)"
 	}
 
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
+	// 単一接続＋WAL でプロセス内の同時書き込み SQLITE_BUSY を根絶するで。
+	db.SetMaxOpenConns(1)
 
 	store := &Store{db: db}
 	if err := store.migrate(context.Background()); err != nil {
@@ -186,9 +247,62 @@ func (s *Store) Close() error {
 // 初めて現れたときに消えて、それ以降は他のどのスレとも同じように
 // 解釈されるんやで。
 func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxml.Request, dailyLimit int64) ([]ThreadRecord, ClientState, error) {
-	tx, err := retryOnLocked(ctx, func() (*sql.Tx, error) {
-		return s.db.BeginTx(ctx, nil)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	// dirByID はリクエストだけから作る純粋な計算やから、tx の外で
+	// 作っとくで。tx 内の読み取り結果には依存せえへん。
+	// 入れ子 <dir> や <th id="..."/> 子要素も再帰的に回収するで。
+	dirByID := make(map[string]string, len(req.Entities.Threads))
+	collectDirIDs(req.ThreadGroup.Dirs, "", dirByID)
+
+	type snapshotOut struct {
+		records []ThreadRecord
+		state   ClientState
+	}
+	out, err := retryOnLocked(ctx, func() (snapshotOut, error) {
+		records, state, txErr := s.replaceSnapshotTx(ctx, username, req, dailyLimit, dirByID)
+		return snapshotOut{records: records, state: state}, txErr
 	})
+	if err != nil {
+		return nil, ClientState{}, err
+	}
+	return out.records, out.state, nil
+}
+
+func collectDirIDs(dirs []syncxml.RequestDir, parent string, dirByID map[string]string) {
+	for _, dir := range dirs {
+		effective := parent
+		if strings.TrimSpace(dir.Name) != "" {
+			effective = normalizeDirName(dir.Name)
+		} else if effective == "" {
+			effective = normalizeDirName("")
+		}
+		for _, id := range splitIDs(dir.IDList) {
+			dirByID[id] = effective
+		}
+		for _, th := range dir.THs {
+			if id := strings.TrimSpace(th.ID); id != "" {
+				dirByID[id] = effective
+			}
+		}
+		for _, th := range dir.Threads {
+			if id := strings.TrimSpace(th.ID); id != "" {
+				dirByID[id] = effective
+			}
+		}
+		if len(dir.Dirs) > 0 {
+			collectDirIDs(dir.Dirs, effective, dirByID)
+		}
+	}
+}
+
+func (s *Store) replaceSnapshotTx(ctx context.Context, username string, req syncxml.Request, dailyLimit int64, dirByID map[string]string) ([]ThreadRecord, ClientState, error) {
+	if req.SyncNumber < 0 || req.SyncNumber == math.MaxInt64 {
+		return nil, ClientState{}, ErrInvalidSyncNumber
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, ClientState{}, fmt.Errorf("begin tx: %w", err)
 	}
@@ -205,13 +319,17 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxm
 	`, username, req.ClientName, req.ClientVer, req.OS, clientState.SyncNumber, nowFunc().UTC().Format(time.RFC3339Nano)); err != nil {
 		return nil, ClientState{}, fmt.Errorf("insert sync log: %w", err)
 	}
-
-	dirByID := make(map[string]string, len(req.Entities.Threads))
-	for _, dir := range req.ThreadGroup.Dirs {
-		name := normalizeDirName(dir.Name)
-		for _, id := range splitIDs(dir.IDList) {
-			dirByID[id] = name
-		}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM sync_logs
+		WHERE username = ?
+		  AND id NOT IN (
+			SELECT id FROM sync_logs
+			WHERE username = ?
+			ORDER BY created_at DESC, id DESC
+			LIMIT ?
+		  )
+	`, username, username, maxSyncLogsPerUser); err != nil {
+		return nil, ClientState{}, fmt.Errorf("prune sync logs: %w", err)
 	}
 
 	existing, err := loadExistingThreads(ctx, tx, username)
@@ -252,11 +370,38 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxm
 			Sync:  currentSyncNumber,
 		}
 
-		if prev, ok := existing[record.URL]; ok {
+		if prevInReq, dupInReq := recordsByURL[record.URL]; dupInReq {
+			// 同一リクエスト内に同じ URL が重複しとる場合は、先のエントリの進捗と
+			// サーバー由来の属性を落とさんようマージするで。
+			record = mergeThreadRecord(prevInReq, record)
+			record.Dir = normalizeDirName(record.Dir)
+			record.Folder = prevInReq.Folder
+			record.Archived = prevInReq.Archived
+			record.UpdatedAt = prevInReq.UpdatedAt
+			record.Sync = prevInReq.Sync
+			record.State = prevInReq.State
+			if prevExisting, ok := existing[record.URL]; ok {
+				if threadPayloadChanged(prevExisting, record) {
+					record.Sync = currentSyncNumber
+				}
+				if threadProgressChanged(prevExisting, record) {
+					record.UpdatedAt = now
+				}
+			}
+		} else if prev, ok := existing[record.URL]; ok {
 			clientRecord := normalizeComparableRecord(record)
 			record = mergeThreadRecord(prev, record)
 			record.Dir = normalizeDirName(record.Dir)
 			record.UpdatedAt = prev.UpdatedAt
+			// folder はクライアントが送ってこへん WebUI だけの値や。
+			// merge は current (folder は空) を土台にするから、
+			// ここで既存の値を引き継がへんと、同期の全消し＋
+			// 入れ直しでフォルダが消えてしまうで。
+			record.Folder = prev.Folder
+			// archived も同じく WebUI だけの値や: クライアントは
+			// 送ってこへんから、ここで引き継がへんと同期のたびに
+			// 消えてしまうで。
+			record.Archived = prev.Archived
 			serverChanged := prev.Sync > requestSyncNumber
 			recordChanged := threadPayloadChanged(prev, record)
 			progressChanged := threadProgressChanged(prev, record)
@@ -271,18 +416,18 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxm
 			if serverChanged && threadPayloadChanged(record, clientRecord) {
 				record.State = "u"
 			}
-			delete(deletedByURL, record.URL)
 		} else {
 			// 新しいスレか、墓石がまだファイルに残っとるスレや。
-			// どっちにしてもリクエストの勝ちや: 墓石を消してアップサートやで。
 			record.Dir = normalizeDirName(record.Dir)
 			record.UpdatedAt = now
-			delete(deletedByURL, record.URL)
 		}
 
 		if record.Title == "" {
 			continue
 		}
+		// 受理したスレについてのみ墓石を消すで (空タイトルで弾かれた
+		// エントリが墓石を消してまわんようにや)。
+		delete(deletedByURL, record.URL)
 
 		// クライアントがこのスレをタイトル付きで送ってきたんやから、そいつは
 		// これを保持しとるんや: サーバー追加の保護は役目を終えて
@@ -293,6 +438,8 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxm
 		// フラグは一度も立っとらんかったんやから、これは no-op やで。)
 		if strings.TrimSpace(thread.Title) != "" {
 			record.ServerAdded = false
+		} else if prevInReq, dupInReq := recordsByURL[record.URL]; dupInReq {
+			record.ServerAdded = prevInReq.ServerAdded
 		} else if prev, ok := existing[record.URL]; ok {
 			record.ServerAdded = prev.ServerAdded
 		}
@@ -304,42 +451,32 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxm
 	// 削除解釈はオプトインや (設定 deletion_sync_enabled、
 	// デフォルトは OFF や) ガード付きやねん、ChMate は差分を送るからや:
 	// おらんことが "deleted on this device" を意味するのはリクエストが
-	// 本物のスナップショットのときだけや — sync_number != 0 (0 は設定
-	// 切り替えや復元の後のマージラウンドや) で、お気に入りグループが
-	// スレを最低一つ運んできとることや (空のグループは ChMate の "no change" やし
-	// 何も消したらあかんのや)。ガードが成立せえへんときの振る舞いは、
-	// フォーク本来のマージだけの意味論とまったく一緒やで。
+	// 本物のスナップショットのときだけや — sync_number > 0 かつ
+	// 実際に受理されたお気に入りスレが最低1件あることや。さらに複数端末運用で
+	// 古い sync_number の端末が他端末で後から追加・更新されたスレを誤削除
+	// せんよう、record.Sync <= requestSyncNumber のスレだけを削除解釈するで。
 	deletionEnabled, err := loadDeletionSyncEnabled(ctx, tx, username)
 	if err != nil {
 		return nil, ClientState{}, err
 	}
-	sentThreads := 0
-	for _, thread := range req.Entities.Threads {
-		if strings.TrimSpace(thread.URL) != "" {
-			sentThreads++
-		}
-	}
-	interpretDeletions := deletionEnabled && requestSyncNumber != 0 && sentThreads >= 1
+	interpretDeletions := deletionEnabled && requestSyncNumber > 0 && len(seen) >= 1
 
-	// リクエストが触れへんかったスレは保持されるんや、決して消されへん —
-	// 上のガード付き削除解釈が有効な場合を除いてや、その場合は
-	// いきなり落とされる代わりにゴミ箱へ移るんや (スレのデータを
-	// 運ぶ墓石や)。保護された (ServerAdded) スレは解釈から免除やねん:
-	// まだどのクライアントも採用しとらんのやから、そいつがおらんことが
-	// 削除を意味するわけあらへんのやで。
 	for url, record := range existing {
 		if _, ok := seen[url]; ok {
 			continue
 		}
-		if interpretDeletions && !record.ServerAdded {
+		if interpretDeletions && !record.ServerAdded && record.Sync <= requestSyncNumber {
 			deletedByURL[url] = DeletedThreadRecord{
-				URL:   record.URL,
-				Sync:  currentSyncNumber,
-				Title: record.Title,
-				Dir:   record.Dir,
-				Read:  record.Read,
-				Now:   record.Now,
-				Count: record.Count,
+				URL:       record.URL,
+				Sync:      currentSyncNumber,
+				Title:     record.Title,
+				Dir:       record.Dir,
+				Folder:    record.Folder,
+				Archived:  record.Archived,
+				Read:      record.Read,
+				Now:       record.Now,
+				Count:     record.Count,
+				UpdatedAt: now,
 			}
 			continue
 		}
@@ -377,8 +514,8 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxm
 	}
 
 	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO threads (username, url, title, dir_name, read_value, now_value, count_value, rt_value, pt_value, modified_sync, updated_at, server_added)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO threads (username, url, title, dir_name, folder, archived, read_value, now_value, count_value, rt_value, pt_value, modified_sync, updated_at, server_added)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		return nil, ClientState{}, fmt.Errorf("prepare insert thread: %w", err)
@@ -394,7 +531,11 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxm
 		if record.ServerAdded {
 			serverAdded = 1
 		}
-		if _, err := stmt.ExecContext(ctx, username, record.URL, record.Title, record.Dir, record.Read, record.Now, record.Count, record.RT, record.PT, record.Sync, recordUpdatedAt, serverAdded); err != nil {
+		archived := int64(0)
+		if record.Archived {
+			archived = 1
+		}
+		if _, err := stmt.ExecContext(ctx, username, record.URL, record.Title, record.Dir, record.Folder, archived, record.Read, record.Now, record.Count, record.RT, record.PT, record.Sync, recordUpdatedAt, serverAdded); err != nil {
 			return nil, ClientState{}, fmt.Errorf("insert thread: %w", err)
 		}
 	}
@@ -404,8 +545,8 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxm
 	}
 
 	deletedStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO deleted_threads (username, url, deleted_sync, updated_at, title, dir_name, read_value, now_value, count_value)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO deleted_threads (username, url, deleted_sync, updated_at, title, dir_name, folder, archived, read_value, now_value, count_value)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		return nil, ClientState{}, fmt.Errorf("prepare insert deleted thread: %w", err)
@@ -413,7 +554,15 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxm
 	defer deletedStmt.Close()
 
 	for _, record := range deletedByURL {
-		if _, err := deletedStmt.ExecContext(ctx, username, record.URL, record.Sync, now, record.Title, record.Dir, record.Read, record.Now, record.Count); err != nil {
+		recUpdatedAt := record.UpdatedAt
+		if recUpdatedAt == "" {
+			recUpdatedAt = now
+		}
+		archived := int64(0)
+		if record.Archived {
+			archived = 1
+		}
+		if _, err := deletedStmt.ExecContext(ctx, username, record.URL, record.Sync, recUpdatedAt, record.Title, record.Dir, record.Folder, archived, record.Read, record.Now, record.Count); err != nil {
 			return nil, ClientState{}, fmt.Errorf("insert deleted thread: %w", err)
 		}
 	}
@@ -442,7 +591,7 @@ func (s *Store) HealthCheck(ctx context.Context) error {
 func (s *Store) ListThreads(ctx context.Context, username string) ([]ThreadRecord, error) {
 	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
 		return s.db.QueryContext(ctx, `
-			SELECT url, title, dir_name, read_value, now_value, count_value, modified_sync, updated_at, server_added
+			SELECT url, title, dir_name, folder, archived, read_value, now_value, count_value, modified_sync, updated_at, server_added
 			FROM threads
 			WHERE username = ?
 			ORDER BY updated_at DESC, url
@@ -457,9 +606,11 @@ func (s *Store) ListThreads(ctx context.Context, username string) ([]ThreadRecor
 	for rows.Next() {
 		var record ThreadRecord
 		var serverAdded int64
-		if err := rows.Scan(&record.URL, &record.Title, &record.Dir, &record.Read, &record.Now, &record.Count, &record.Sync, &record.UpdatedAt, &serverAdded); err != nil {
+		var archived int64
+		if err := rows.Scan(&record.URL, &record.Title, &record.Dir, &record.Folder, &archived, &record.Read, &record.Now, &record.Count, &record.Sync, &record.UpdatedAt, &serverAdded); err != nil {
 			return nil, fmt.Errorf("scan thread: %w", err)
 		}
+		record.Archived = archived != 0
 		record.ServerAdded = serverAdded != 0
 		threads = append(threads, record)
 	}
@@ -535,6 +686,8 @@ type HistoryEntry struct {
 // スレごとに1行だけ持って、見直したら最終閲覧時刻で上書きする
 // (スレごとの重複排除や)。そのあと保持件数を超えた古い行は捨てるで
 func (s *Store) RecordRead(ctx context.Context, username, threadURL, title string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	nowStr := nowFunc().UTC().Format(time.RFC3339Nano)
 	if _, err := retryOnLocked(ctx, func() (sql.Result, error) {
 		return s.db.ExecContext(ctx, `
@@ -554,6 +707,8 @@ func (s *Store) RecordRead(ctx context.Context, username, threadURL, title strin
 // 投稿ごとに1行で、抜粋は本文の先頭だけや。そのあと保持件数を
 // 超えた古い行は捨てるで
 func (s *Store) RecordPost(ctx context.Context, username, threadURL, title, excerpt string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	nowStr := nowFunc().UTC().Format(time.RFC3339Nano)
 	if _, err := retryOnLocked(ctx, func() (sql.Result, error) {
 		return s.db.ExecContext(ctx, `
@@ -670,15 +825,89 @@ func (s *Store) UpdateThreadProgress(ctx context.Context, username string, threa
 	return s.updateThread(ctx, username, threadURL, read, now, count, true)
 }
 
+// SetThreadArchived はスレの DAT落ち印を付ける・外すんや (スレ一覧の
+// 表示フィルタ用)。スレを開いたときか新着チェックのときに、現行 DAT
+// が無くて過去ログ倉庫から取れたら true、現行 DAT が取れたら false
+// を呼ぶで。取得に失敗したとき (Stale) は呼ばへん — 不明なまま残す。
+// 値が変わったときは modified_sync も進めて、直後に古い端末が同期しても
+// 削除解釈ガードが効くようにするで。
+func (s *Store) SetThreadArchived(ctx context.Context, username string, threadURL string, archived bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	threadURL = strings.TrimSpace(threadURL)
+	if threadURL == "" {
+		return nil
+	}
+	value := int64(0)
+	if archived {
+		value = 1
+	}
+	_, err := retryOnLocked(ctx, func() (struct{}, error) {
+		return struct{}{}, s.setThreadArchivedTx(ctx, username, threadURL, value)
+	})
+	if err != nil {
+		return fmt.Errorf("set thread archived: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) setThreadArchivedTx(ctx context.Context, username, threadURL string, value int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var currentArchived int64
+	err = tx.QueryRowContext(ctx, `SELECT archived FROM threads WHERE username = ? AND url = ?`, username, threadURL).Scan(&currentArchived)
+	if err == sql.ErrNoRows {
+		return tx.Commit()
+	}
+	if err != nil {
+		return err
+	}
+	if currentArchived == value {
+		return tx.Commit()
+	}
+
+	var currentSync sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT sync_number FROM clients WHERE username = ?`, username).Scan(&currentSync); err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("load client sync: %w", err)
+	}
+	nextSync := currentSync.Int64 + 1
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE threads
+		SET archived = ?, modified_sync = ?
+		WHERE username = ? AND url = ?
+	`, value, nextSync, username, threadURL); err != nil {
+		return err
+	}
+	if currentSync.Valid {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE clients
+			SET sync_number = ?
+			WHERE username = ?
+		`, nextSync, username); err != nil {
+			return fmt.Errorf("update client sync: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) updateThread(ctx context.Context, username string, threadURL string, read, now, count int64, maxOnly bool) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	threadURL = strings.TrimSpace(threadURL)
 	if threadURL == "" {
 		return false, nil
 	}
-
-	tx, err := retryOnLocked(ctx, func() (*sql.Tx, error) {
-		return s.db.BeginTx(ctx, nil)
+	return retryOnLocked(ctx, func() (bool, error) {
+		return s.updateThreadTx(ctx, username, threadURL, read, now, count, maxOnly)
 	})
+}
+
+func (s *Store) updateThreadTx(ctx context.Context, username string, threadURL string, read, now, count int64, maxOnly bool) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin tx: %w", err)
 	}
@@ -753,14 +982,19 @@ func (s *Store) updateThread(ctx context.Context, username string, threadURL str
 }
 
 func (s *Store) DeleteThread(ctx context.Context, username string, url string) (DeleteThreadResult, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	url = strings.TrimSpace(url)
 	if url == "" {
 		return DeleteThreadResult{}, nil
 	}
-
-	tx, err := retryOnLocked(ctx, func() (*sql.Tx, error) {
-		return s.db.BeginTx(ctx, nil)
+	return retryOnLocked(ctx, func() (DeleteThreadResult, error) {
+		return s.deleteThreadTx(ctx, username, url)
 	})
+}
+
+func (s *Store) deleteThreadTx(ctx context.Context, username string, url string) (DeleteThreadResult, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return DeleteThreadResult{}, fmt.Errorf("begin tx: %w", err)
 	}
@@ -775,15 +1009,17 @@ func (s *Store) DeleteThread(ctx context.Context, username string, url string) (
 	// スレのデータのコピーを墓石に残しとくんや、ほしたらゴミ箱
 	// UI がそいつを表示できるし RestoreThread が元に戻せるんやで。
 	var trashed DeletedThreadRecord
+	var archivedInt int64
 	trashed.URL = url
 	threadRow := tx.QueryRowContext(ctx, `
-		SELECT title, dir_name, read_value, now_value, count_value
+		SELECT title, dir_name, folder, archived, read_value, now_value, count_value
 		FROM threads
 		WHERE username = ? AND url = ?
 	`, username, url)
-	if err := threadRow.Scan(&trashed.Title, &trashed.Dir, &trashed.Read, &trashed.Now, &trashed.Count); err != nil && err != sql.ErrNoRows {
+	if err := threadRow.Scan(&trashed.Title, &trashed.Dir, &trashed.Folder, &archivedInt, &trashed.Read, &trashed.Now, &trashed.Count); err != nil && err != sql.ErrNoRows {
 		return DeleteThreadResult{}, fmt.Errorf("load thread for tombstone: %w", err)
 	}
+	trashed.Archived = archivedInt != 0
 
 	deleteResult, err := tx.ExecContext(ctx, `DELETE FROM threads WHERE username = ? AND url = ?`, username, url)
 	if err != nil {
@@ -802,17 +1038,19 @@ func (s *Store) DeleteThread(ctx context.Context, username string, url string) (
 	now := nowFunc().UTC().Format(time.RFC3339Nano)
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO deleted_threads (username, url, deleted_sync, updated_at, title, dir_name, read_value, now_value, count_value)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO deleted_threads (username, url, deleted_sync, updated_at, title, dir_name, folder, archived, read_value, now_value, count_value)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(username, url) DO UPDATE SET
 			deleted_sync = excluded.deleted_sync,
 			updated_at = excluded.updated_at,
 			title = excluded.title,
 			dir_name = excluded.dir_name,
+			folder = excluded.folder,
+			archived = excluded.archived,
 			read_value = excluded.read_value,
 			now_value = excluded.now_value,
 			count_value = excluded.count_value
-	`, username, url, nextSync, now, trashed.Title, trashed.Dir, trashed.Read, trashed.Now, trashed.Count); err != nil {
+	`, username, url, nextSync, now, trashed.Title, trashed.Dir, trashed.Folder, archivedInt, trashed.Read, trashed.Now, trashed.Count); err != nil {
 		return DeleteThreadResult{}, fmt.Errorf("upsert deleted thread: %w", err)
 	}
 
@@ -879,6 +1117,8 @@ func (s *Store) migrate(ctx context.Context) error {
 			sync_number INTEGER NOT NULL,
 			created_at TEXT NOT NULL
 		);
+		CREATE INDEX IF NOT EXISTS sync_logs_user_created
+			ON sync_logs (username, created_at DESC);
 
 		CREATE TABLE IF NOT EXISTS settings (
 			username TEXT NOT NULL,
@@ -915,6 +1155,17 @@ func (s *Store) migrate(ctx context.Context) error {
 			excerpt TEXT NOT NULL,
 			posted_at TEXT NOT NULL
 		);
+
+		-- NGルール (WishList 22): ユーザー別の NG ワード / ID / ネームや。
+		-- kind は 'word' | 'id' | 'name'、value は判定する値や。
+		-- 同じ (username, kind, value) は1行だけ (重複登録は無視するで)。
+		CREATE TABLE IF NOT EXISTS ng_rules (
+			username TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			value TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			PRIMARY KEY (username, kind, value)
+		);
 	`)
 	if err != nil {
 		return fmt.Errorf("migrate sqlite: %w", err)
@@ -948,6 +1199,17 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := ensureColumn(ctx, s.db, "threads", "server_added", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
+	// folder は WebUI だけの仕分けフォルダや (WishList 24)。
+	// 既存の行はデフォルト '' (未分類) になるから移行は要らへん。
+	if err := ensureColumn(ctx, s.db, "threads", "folder", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	// archived は DAT落ちの印や (スレ一覧の表示フィルタ用)。
+	// 既存の行はデフォルト 0 (DAT落ちやない・不明) になるから
+	// 移行は要らへん。
+	if err := ensureColumn(ctx, s.db, "threads", "archived", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	// ゴミ箱 (deleted_threads) はスレのデータのコピーを保持しとるんや、
 	// ほしたら管理 UI が何が消されたか表示できるし復元で元に
 	// 戻せるんやで。これらの列が存在する前に書かれた墓石はデフォルト
@@ -966,6 +1228,12 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if err := ensureColumn(ctx, s.db, "deleted_threads", "count_value", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, s.db, "deleted_threads", "folder", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureColumn(ctx, s.db, "deleted_threads", "archived", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 	// WishList 06: 設定はユーザー別や。複数ユーザー対応前の
@@ -1117,7 +1385,14 @@ func loadOrCreateClient(ctx context.Context, tx *sql.Tx, username string, reques
 		current.Remain = -1
 	}
 
-	current.SyncNumber = maxInt64(current.SyncNumber, requestedSyncNumber) + 1
+	if requestedSyncNumber < 0 || requestedSyncNumber == math.MaxInt64 {
+		return ClientState{}, ErrInvalidSyncNumber
+	}
+	baseSync := maxInt64(current.SyncNumber, requestedSyncNumber)
+	if baseSync == math.MaxInt64 {
+		return ClientState{}, ErrInvalidSyncNumber
+	}
+	current.SyncNumber = baseSync + 1
 
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO clients (username, client_id, sync_number, sync_day, sync_count, last_sync_at)
@@ -1138,7 +1413,7 @@ func loadOrCreateClient(ctx context.Context, tx *sql.Tx, username string, reques
 
 func loadExistingThreads(ctx context.Context, tx *sql.Tx, username string) (map[string]ThreadRecord, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT url, title, dir_name, read_value, now_value, count_value, rt_value, pt_value, modified_sync, updated_at, server_added
+		SELECT url, title, dir_name, folder, archived, read_value, now_value, count_value, rt_value, pt_value, modified_sync, updated_at, server_added
 		FROM threads
 		WHERE username = ?
 	`, username)
@@ -1152,9 +1427,11 @@ func loadExistingThreads(ctx context.Context, tx *sql.Tx, username string) (map[
 		var record ThreadRecord
 		var rt, pt sql.NullInt64
 		var serverAdded int64
-		if err := rows.Scan(&record.URL, &record.Title, &record.Dir, &record.Read, &record.Now, &record.Count, &rt, &pt, &record.Sync, &record.UpdatedAt, &serverAdded); err != nil {
+		var archived int64
+		if err := rows.Scan(&record.URL, &record.Title, &record.Dir, &record.Folder, &archived, &record.Read, &record.Now, &record.Count, &rt, &pt, &record.Sync, &record.UpdatedAt, &serverAdded); err != nil {
 			return nil, fmt.Errorf("scan thread: %w", err)
 		}
+		record.Archived = archived != 0
 		record.ServerAdded = serverAdded != 0
 		if rt.Valid {
 			value := rt.Int64
@@ -1174,7 +1451,7 @@ func loadExistingThreads(ctx context.Context, tx *sql.Tx, username string) (map[
 
 func loadDeletedThreads(ctx context.Context, tx *sql.Tx, username string) (map[string]DeletedThreadRecord, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT url, deleted_sync, title, dir_name, read_value, now_value, count_value
+		SELECT url, deleted_sync, title, dir_name, folder, archived, read_value, now_value, count_value, updated_at
 		FROM deleted_threads
 		WHERE username = ?
 	`, username)
@@ -1186,9 +1463,11 @@ func loadDeletedThreads(ctx context.Context, tx *sql.Tx, username string) (map[s
 	result := map[string]DeletedThreadRecord{}
 	for rows.Next() {
 		var record DeletedThreadRecord
-		if err := rows.Scan(&record.URL, &record.Sync, &record.Title, &record.Dir, &record.Read, &record.Now, &record.Count); err != nil {
+		var archivedInt int64
+		if err := rows.Scan(&record.URL, &record.Sync, &record.Title, &record.Dir, &record.Folder, &archivedInt, &record.Read, &record.Now, &record.Count, &record.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan deleted thread: %w", err)
 		}
+		record.Archived = archivedInt != 0
 		result[record.URL] = record
 	}
 	if err := rows.Err(); err != nil {
@@ -1388,6 +1667,8 @@ func (s *Store) GetSetting(ctx context.Context, username string, key string) (st
 
 // SetSetting は設定値を保存するんや。
 func (s *Store) SetSetting(ctx context.Context, username string, key, value string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	_, err := retryOnLocked(ctx, func() (struct{}, error) {
 		return struct{}{}, func() error {
 			_, err := s.db.ExecContext(ctx, `
@@ -1502,21 +1783,26 @@ func (s *Store) SetFontSizePercent(ctx context.Context, username string, percent
 }
 
 // SettingTheme は WebUI のテーマ向けの設定キーや、
-// light / dark / auto のいずれかやねん: フォントサイズと
+// light / dark / auto / hai のいずれかやねん: フォントサイズと
 // 同じでユーザーごとの設定や (WishList 06) — ページごとの
 // テーマはわざわざ作っとらんのやで。
 const SettingTheme = "theme"
 
 // テーマの値や: light が今の見た目、dark がダーク、
 // auto は端末の設定 (prefers-color-scheme) に合わせるんや。
+// hai は 2005 年の旧サイト風の見た目 (灰色の背景に
+// オレンジのアクセント、Tahoma) で、色もフォントも
+// 一緒に変わるテーマだけの決まりや。文字の大きさは
+// フォントサイズ設定に従うで (75% で 12px 相当)。
 const (
 	ThemeLight   = "light"
 	ThemeDark    = "dark"
 	ThemeAuto    = "auto"
+	ThemeHai     = "hai"
 	ThemeDefault = ThemeLight
 )
 
-// NormalizeTheme はテーマ値を light/dark/auto のいずれかへ
+// NormalizeTheme はテーマ値を light/dark/auto/hai のいずれかへ
 // 正規化するんや。知らん値は light に倒すで。
 func NormalizeTheme(value string) string {
 	switch strings.TrimSpace(value) {
@@ -1524,6 +1810,8 @@ func NormalizeTheme(value string) string {
 		return ThemeDark
 	case ThemeAuto:
 		return ThemeAuto
+	case ThemeHai:
+		return ThemeHai
 	default:
 		return ThemeLight
 	}
@@ -1627,6 +1915,319 @@ func (s *Store) SetCheckFreshOnOpen(ctx context.Context, username string, enable
 	return s.SetSetting(ctx, username, SettingCheckFreshOnOpen, value)
 }
 
+// SettingShowArchivedThreads は DAT落ちスレをスレ一覧に表示するかどうかの
+// 設定キーや。ユーザーごとの設定や — スレごとの設定は作らへんで。
+// 既定 (未保存) は true (表示する = 今まで通り) やで。
+const SettingShowArchivedThreads = "show_archived_threads"
+
+// ShowArchivedThreads は DAT落ちスレをスレ一覧に表示するかどうかを
+// 報告するんや。既定 (未保存) は true やで。
+func (s *Store) ShowArchivedThreads(ctx context.Context, username string) (bool, error) {
+	value, found, err := s.GetSetting(ctx, username, SettingShowArchivedThreads)
+	if err != nil {
+		return true, err
+	}
+	return !found || value == "1", nil
+}
+
+// SetShowArchivedThreads は DAT落ちスレの表示設定を保存するんや。
+func (s *Store) SetShowArchivedThreads(ctx context.Context, username string, show bool) error {
+	value := "0"
+	if show {
+		value = "1"
+	}
+	return s.SetSetting(ctx, username, SettingShowArchivedThreads, value)
+}
+
+// SettingNGChainAboon は連鎖あぼーん (WishList 22) の設定キーや。
+// 親レスが NG のとき、その子孫レスも一緒に隠すかどうかや。
+// ユーザーごとの設定や — スレごとの設定は作らへんで。既定は OFF
+// (連鎖せえへん = 子は残る) やで。
+const SettingNGChainAboon = "ng_chain_aboon"
+
+// NGChainAboon は連鎖あぼーんをするかどうかを報告するんや。
+// 既定 (未保存) は false やで。
+func (s *Store) NGChainAboon(ctx context.Context, username string) (bool, error) {
+	value, found, err := s.GetSetting(ctx, username, SettingNGChainAboon)
+	if err != nil {
+		return false, err
+	}
+	return found && value == "1", nil
+}
+
+// SetNGChainAboon は連鎖あぼーん設定を保存するんや。
+func (s *Store) SetNGChainAboon(ctx context.Context, username string, enabled bool) error {
+	value := "0"
+	if enabled {
+		value = "1"
+	}
+	return s.SetSetting(ctx, username, SettingNGChainAboon, value)
+}
+
+// NGRuleKindWord / NGRuleKindID / NGRuleKindName / NGRuleKindWatchoi は NGルールの種類や
+// (WishList 22、ワッチョイは WishList 25 で追加): ワード (本文に部分一致)、ID (完全一致)、
+// ネーム (名前を完全一致)、ワッチョイ (日付欄のワッチョイと完全一致) やで。
+const (
+	NGRuleKindWord    = "word"
+	NGRuleKindID      = "id"
+	NGRuleKindName    = "name"
+	NGRuleKindWatchoi = "watchoi"
+)
+
+// MaxNGRules は1ユーザーあたりの NGルールの上限や (WishList 22)。
+// 履歴の保持件数 (200件) に揃えたで。
+const MaxNGRules = 200
+
+// NGRule は NGルール1件や。
+type NGRule struct {
+	Kind      string
+	Value     string
+	CreatedAt string
+}
+
+// ListNGRules はユーザーの NGルールを種類・値の順で返すんや。
+func (s *Store) ListNGRules(ctx context.Context, username string) ([]NGRule, error) {
+	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
+		return s.db.QueryContext(ctx, `
+			SELECT kind, value, created_at FROM ng_rules
+			WHERE username = ? ORDER BY kind, value
+		`, username)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list ng rules: %w", err)
+	}
+	defer rows.Close()
+	rules := make([]NGRule, 0)
+	for rows.Next() {
+		var r NGRule
+		if err := rows.Scan(&r.Kind, &r.Value, &r.CreatedAt); err != nil {
+			return nil, fmt.Errorf("list ng rules: %w", err)
+		}
+		rules = append(rules, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list ng rules: %w", err)
+	}
+	return rules, nil
+}
+
+// AddNGRule は NGルールを1件追加するんや。種類が知らんもんや値が
+// 空やったら断るで。上限 (MaxNGRules) を超えとったら断るで。
+// 同じルールが既にある場合は何もせえへん (成功扱いや)。
+func (s *Store) AddNGRule(ctx context.Context, username, kind, value string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	switch kind {
+	case NGRuleKindWord, NGRuleKindID, NGRuleKindName, NGRuleKindWatchoi:
+	default:
+		return fmt.Errorf("unknown ng rule kind %q", kind)
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fmt.Errorf("ng rule value is empty")
+	}
+	_, err := retryOnLocked(ctx, func() (struct{}, error) {
+		var count int
+		if err := s.db.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM ng_rules WHERE username = ?
+		`, username).Scan(&count); err != nil {
+			return struct{}{}, fmt.Errorf("add ng rule: %w", err)
+		}
+		if count >= MaxNGRules {
+			return struct{}{}, fmt.Errorf("ng rule limit reached (%d)", MaxNGRules)
+		}
+		now := nowFunc().UTC().Format(time.RFC3339Nano)
+		if _, err := s.db.ExecContext(ctx, `
+			INSERT OR IGNORE INTO ng_rules (username, kind, value, created_at)
+			VALUES (?, ?, ?, ?)
+		`, username, kind, value, now); err != nil {
+			return struct{}{}, fmt.Errorf("add ng rule: %w", err)
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+// DeleteNGRule は NGルールを1件消すんや。無いルールを消しても
+// 成功扱いや (何も起こらへん)。
+func (s *Store) DeleteNGRule(ctx context.Context, username, kind, value string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := retryOnLocked(ctx, func() (struct{}, error) {
+		_, err := s.db.ExecContext(ctx, `
+			DELETE FROM ng_rules WHERE username = ? AND kind = ? AND value = ?
+		`, username, kind, value)
+		return struct{}{}, err
+	})
+	if err != nil {
+		return fmt.Errorf("delete ng rule: %w", err)
+	}
+	return nil
+}
+
+// normalizeFolderName はフォルダ名を整えるやつや: 前後の空白を
+// 取るだけや。空文字は「未分類」の意味やから、そのまま返すで。
+// 長さの上限は設けへん (Plan.md に指定なし)。
+func normalizeFolderName(folder string) string {
+	return strings.TrimSpace(folder)
+}
+
+// ListFolders はそのユーザーのフォルダ一覧を返すやつや
+// (WishList 24)。threads の folder 値から集計するで:
+// 空文字 (未分類) は一覧に入れへん。名前順や。
+func (s *Store) ListFolders(ctx context.Context, username string) ([]string, error) {
+	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
+		return s.db.QueryContext(ctx, `
+			SELECT DISTINCT folder
+			FROM threads
+			WHERE username = ? AND folder <> ''
+			ORDER BY folder
+		`, username)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("query folders: %w", err)
+	}
+	defer rows.Close()
+
+	folders := make([]string, 0)
+	for rows.Next() {
+		var folder string
+		if err := rows.Scan(&folder); err != nil {
+			return nil, fmt.Errorf("scan folder: %w", err)
+		}
+		folders = append(folders, folder)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate folders: %w", err)
+	}
+	return folders, nil
+}
+
+// MoveThreadToFolder はスレ1件を指定フォルダへ移すやつや
+// (WishList 24)。folder が空文字なら未分類に戻すで。
+// そのスレが無ければ false を返すで。値が変わったときは
+// modified_sync も進めて古い端末同期からの誤削除を防ぐんや。
+func (s *Store) MoveThreadToFolder(ctx context.Context, username, url, folder string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	url = strings.TrimSpace(url)
+	if url == "" {
+		return false, nil
+	}
+	folder = normalizeFolderName(folder)
+	moved, err := retryOnLocked(ctx, func() (bool, error) {
+		return s.moveThreadToFolderTx(ctx, username, url, folder)
+	})
+	if err != nil {
+		return false, fmt.Errorf("move thread to folder: %w", err)
+	}
+	return moved, nil
+}
+
+func (s *Store) moveThreadToFolderTx(ctx context.Context, username, url, folder string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var currentFolder string
+	err = tx.QueryRowContext(ctx, `SELECT folder FROM threads WHERE username = ? AND url = ?`, username, url).Scan(&currentFolder)
+	if err == sql.ErrNoRows {
+		return false, tx.Commit()
+	}
+	if err != nil {
+		return false, err
+	}
+	if currentFolder == folder {
+		return true, tx.Commit()
+	}
+
+	var currentSync sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT sync_number FROM clients WHERE username = ?`, username).Scan(&currentSync); err != nil && err != sql.ErrNoRows {
+		return false, fmt.Errorf("load client sync: %w", err)
+	}
+	nextSync := currentSync.Int64 + 1
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE threads
+		SET folder = ?, modified_sync = ?
+		WHERE username = ? AND url = ?
+	`, folder, nextSync, username, url); err != nil {
+		return false, err
+	}
+	if currentSync.Valid {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE clients
+			SET sync_number = ?
+			WHERE username = ?
+		`, nextSync, username); err != nil {
+			return false, fmt.Errorf("update client sync: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// DeleteFolder はフォルダを消すやつや (WishList 24)。その
+// フォルダのスレは消さへん — 全部未分類に戻すだけや。
+// 戻したスレの件数を返すで。空文字 (未分類) は消せへん。
+func (s *Store) DeleteFolder(ctx context.Context, username, folder string) (int64, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	folder = normalizeFolderName(folder)
+	if folder == "" {
+		return 0, nil
+	}
+	affected, err := retryOnLocked(ctx, func() (int64, error) {
+		return s.deleteFolderTx(ctx, username, folder)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete folder: %w", err)
+	}
+	return affected, nil
+}
+
+func (s *Store) deleteFolderTx(ctx context.Context, username, folder string) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var currentSync sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT sync_number FROM clients WHERE username = ?`, username).Scan(&currentSync); err != nil && err != sql.ErrNoRows {
+		return 0, fmt.Errorf("load client sync: %w", err)
+	}
+	nextSync := currentSync.Int64 + 1
+	result, err := tx.ExecContext(ctx, `
+		UPDATE threads
+		SET folder = '', modified_sync = ?
+		WHERE username = ? AND folder = ?
+	`, nextSync, username, folder)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("delete folder rows affected: %w", err)
+	}
+	if affected > 0 && currentSync.Valid {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE clients
+			SET sync_number = ?
+			WHERE username = ?
+		`, nextSync, username); err != nil {
+			return 0, fmt.Errorf("update client sync: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return affected, nil
+}
+
 // SettingBBSMenuURL は板移動の解決が参照する BBS メニューの
 // 場所向けの設定キーや (WishList 04)。
 // 保存された値は設定フォームからの生テキストや; ""
@@ -1708,13 +2309,15 @@ func (s *Store) SetBBSMenuURLs(ctx context.Context, username string, raw string)
 func (s *Store) GetThread(ctx context.Context, username, threadURL string) (ThreadRecord, bool, error) {
 	var record ThreadRecord
 	var serverAdded int64
+	var archived int64
 	_, err := retryOnLocked(ctx, func() (struct{}, error) {
 		return struct{}{}, s.db.QueryRowContext(ctx, `
-			SELECT url, title, dir_name, read_value, now_value, count_value, modified_sync, updated_at, server_added
+			SELECT url, title, dir_name, folder, archived, read_value, now_value, count_value, modified_sync, updated_at, server_added
 			FROM threads
 			WHERE username = ? AND url = ?
-		`, username, threadURL).Scan(&record.URL, &record.Title, &record.Dir, &record.Read, &record.Now, &record.Count, &record.Sync, &record.UpdatedAt, &serverAdded)
+		`, username, threadURL).Scan(&record.URL, &record.Title, &record.Dir, &record.Folder, &archived, &record.Read, &record.Now, &record.Count, &record.Sync, &record.UpdatedAt, &serverAdded)
 	})
+	record.Archived = archived != 0
 	record.ServerAdded = serverAdded != 0
 	if err == sql.ErrNoRows {
 		return ThreadRecord{}, false, nil
@@ -1730,7 +2333,7 @@ func (s *Store) GetThread(ctx context.Context, username, threadURL string) (Thre
 func (s *Store) ListTrashedThreads(ctx context.Context, username string) ([]DeletedThreadRecord, error) {
 	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
 		return s.db.QueryContext(ctx, `
-			SELECT url, deleted_sync, title, dir_name, read_value, now_value, count_value
+			SELECT url, deleted_sync, title, dir_name, folder, archived, read_value, now_value, count_value, updated_at
 			FROM deleted_threads
 			WHERE username = ?
 			ORDER BY updated_at DESC, url
@@ -1744,9 +2347,11 @@ func (s *Store) ListTrashedThreads(ctx context.Context, username string) ([]Dele
 	records := make([]DeletedThreadRecord, 0)
 	for rows.Next() {
 		var record DeletedThreadRecord
-		if err := rows.Scan(&record.URL, &record.Sync, &record.Title, &record.Dir, &record.Read, &record.Now, &record.Count); err != nil {
+		var archivedInt int64
+		if err := rows.Scan(&record.URL, &record.Sync, &record.Title, &record.Dir, &record.Folder, &archivedInt, &record.Read, &record.Now, &record.Count, &record.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan trashed thread: %w", err)
 		}
+		record.Archived = archivedInt != 0
 		records = append(records, record)
 	}
 	if err := rows.Err(); err != nil {
@@ -1765,25 +2370,31 @@ func (s *Store) ListTrashedThreads(ctx context.Context, username string) ([]Dele
 // 保存されたタイトルのあらへん墓石 (ゴミ箱がスレデータを保持する前に
 // 書かれたやつや) は復元できんで found=false を報告するんや。
 func (s *Store) RestoreThread(ctx context.Context, username, threadURL string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	threadURL = strings.TrimSpace(threadURL)
 	if threadURL == "" {
 		return false, nil
 	}
-
-	tx, err := retryOnLocked(ctx, func() (*sql.Tx, error) {
-		return s.db.BeginTx(ctx, nil)
+	return retryOnLocked(ctx, func() (bool, error) {
+		return s.restoreThreadTx(ctx, username, threadURL)
 	})
+}
+
+func (s *Store) restoreThreadTx(ctx context.Context, username, threadURL string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
 
 	var trashed DeletedThreadRecord
+	var archivedInt int64
 	err = tx.QueryRowContext(ctx, `
-		SELECT url, deleted_sync, title, dir_name, read_value, now_value, count_value
+		SELECT url, deleted_sync, title, dir_name, folder, archived, read_value, now_value, count_value
 		FROM deleted_threads
 		WHERE username = ? AND url = ?
-	`, username, threadURL).Scan(&trashed.URL, &trashed.Sync, &trashed.Title, &trashed.Dir, &trashed.Read, &trashed.Now, &trashed.Count)
+	`, username, threadURL).Scan(&trashed.URL, &trashed.Sync, &trashed.Title, &trashed.Dir, &trashed.Folder, &archivedInt, &trashed.Read, &trashed.Now, &trashed.Count)
 	if err == sql.ErrNoRows {
 		return false, tx.Commit()
 	}
@@ -1808,18 +2419,20 @@ func (s *Store) RestoreThread(ctx context.Context, username, threadURL string) (
 	}
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO threads (username, url, title, dir_name, read_value, now_value, count_value, rt_value, pt_value, modified_sync, updated_at, server_added)
-		VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 1)
+		INSERT INTO threads (username, url, title, dir_name, folder, archived, read_value, now_value, count_value, rt_value, pt_value, modified_sync, updated_at, server_added)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 1)
 		ON CONFLICT(username, url) DO UPDATE SET
 			title = excluded.title,
 			dir_name = excluded.dir_name,
+			folder = excluded.folder,
+			archived = excluded.archived,
 			read_value = excluded.read_value,
 			now_value = excluded.now_value,
 			count_value = excluded.count_value,
 			modified_sync = excluded.modified_sync,
 			updated_at = excluded.updated_at,
 			server_added = excluded.server_added
-	`, username, trashed.URL, trashed.Title, dir, trashed.Read, trashed.Now, trashed.Count, nextSync, nowStr); err != nil {
+	`, username, trashed.URL, trashed.Title, dir, trashed.Folder, archivedInt, trashed.Read, trashed.Now, trashed.Count, nextSync, nowStr); err != nil {
 		return false, fmt.Errorf("restore thread: %w", err)
 	}
 
@@ -1858,6 +2471,8 @@ func (s *Store) RestoreThread(ctx context.Context, username, threadURL string) (
 // 送ってへんのや。既に登録済みの URL を追加するのは no-op で
 // added=false を報告するんや。
 func (s *Store) AddThread(ctx context.Context, username string, threadURL string, title string, dir string, count int64) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	threadURL = strings.TrimSpace(threadURL)
 	title = strings.TrimSpace(title)
 	if threadURL == "" || title == "" {
@@ -1867,10 +2482,13 @@ func (s *Store) AddThread(ctx context.Context, username string, threadURL string
 		count = 0
 	}
 	dir = normalizeDirName(dir)
-
-	tx, err := retryOnLocked(ctx, func() (*sql.Tx, error) {
-		return s.db.BeginTx(ctx, nil)
+	return retryOnLocked(ctx, func() (bool, error) {
+		return s.addThreadTx(ctx, username, threadURL, title, dir, count)
 	})
+}
+
+func (s *Store) addThreadTx(ctx context.Context, username string, threadURL string, title string, dir string, count int64) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin tx: %w", err)
 	}
@@ -1925,6 +2543,8 @@ func (s *Store) AddThread(ctx context.Context, username string, threadURL string
 
 // PurgeTrashedThread は墓石を永久に取り除くんや。
 func (s *Store) PurgeTrashedThread(ctx context.Context, username, threadURL string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	threadURL = strings.TrimSpace(threadURL)
 	if threadURL == "" {
 		return false, nil
@@ -1948,10 +2568,15 @@ func (s *Store) PurgeTrashedThread(ctx context.Context, username, threadURL stri
 // 経由でお気に入りを整理しとるクライアントは、サーバーが黙ってグループを
 // 落としたらそいつらを失うてまうんや。
 func (s *Store) SaveExtraGroups(ctx context.Context, username, xmlText string) error {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO account_extra_groups (username, xml) VALUES (?, ?)
-		ON CONFLICT(username) DO UPDATE SET xml = excluded.xml
-	`, username, xmlText)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := retryOnLocked(ctx, func() (struct{}, error) {
+		_, err := s.db.ExecContext(ctx, `
+			INSERT INTO account_extra_groups (username, xml) VALUES (?, ?)
+			ON CONFLICT(username) DO UPDATE SET xml = excluded.xml
+		`, username, xmlText)
+		return struct{}{}, err
+	})
 	if err != nil {
 		return fmt.Errorf("save extra groups: %w", err)
 	}
@@ -1962,9 +2587,11 @@ func (s *Store) SaveExtraGroups(ctx context.Context, username, xmlText string) e
 // thread_groups XML を返すんや、一度も受け取ってへんかったら "" やで。
 func (s *Store) LoadExtraGroups(ctx context.Context, username string) (string, error) {
 	var xmlText string
-	err := s.db.QueryRowContext(ctx, `
-		SELECT xml FROM account_extra_groups WHERE username = ?
-	`, username).Scan(&xmlText)
+	_, err := retryOnLocked(ctx, func() (struct{}, error) {
+		return struct{}{}, s.db.QueryRowContext(ctx, `
+			SELECT xml FROM account_extra_groups WHERE username = ?
+		`, username).Scan(&xmlText)
+	})
 	if err == sql.ErrNoRows {
 		return "", nil
 	}

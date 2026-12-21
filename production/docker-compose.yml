@@ -7,8 +7,12 @@ services:
       dockerfile: production/Dockerfile
     container_name: nanjsync
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     # .env の中身は全部コンテナへ渡す (env_file)。接尾辞付きの
-    # ユーザー別資格 (UPLIFT_EMAIL_<ユーザー名> 等、将来の
+    # ユーザー別資格 (UPLIFT_EMAIL_<ユーザー名> 等、
     # DONGURI_*_<ユーザー名> も) は名前を列挙できへんから、
     # environment: への列挙方式やと届かへんのや。
     env_file:
@@ -27,10 +31,14 @@ services:
       MONASYNC_THUMB_CACHE_PATH: "/work/data/thumb_cache.db"
       MONASYNC_DAILY_LIMIT: "99"
     ports:
-      # 待ち受けは既定で全アドレス。絞る場合は .env に BIND_IP を書く
-      # （例: BIND_IP=192.168.1.10 で自宅 LAN のアドレスだけに絞る）
+      # 待ち受けは既定で全アドレス。自宅 LAN や VPN の特定アドレスに絞る場合は
+      # .env に BIND_IP を書く（例: BIND_IP=192.168.1.10）。
+      # Basic 認証を使うためインターネットへ直接公開せず、必要なら TLS リバースプロキシ配下に置くこと。
       - "${BIND_IP:-0.0.0.0}:8081:8081"
     volumes:
+      # 既存 root 所有ボリュームから非 root (10001:10001) へ移行する場合は一度だけ次を実行
+      # （実際のボリューム名は docker volume ls -q -f name=nanjsync_data で確認）:
+      #   docker run --rm -v <ボリューム名>:/work/data alpine:3.21 chown -R 10001:10001 /work/data
       - nanjsync_data:/work/data
 
 volumes:

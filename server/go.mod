@@ -8,6 +8,8 @@ require golang.org/x/text v0.29.0
 
 require golang.org/x/crypto v0.40.0
 
+require golang.org/x/net v0.42.0
+
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect

@@ -48,7 +48,14 @@ import (
 	"golang.org/x/text/transform"
 
 	"github.com/romtenma/monasync/pkg/dat"
+	"github.com/romtenma/monasync/pkg/safehttp"
 )
+
+// testAllowLoopback は pkg/post の単体テスト (httptest.NewServer) でのみ
+// *_test.go から true にするフックや。本番バイナリでは常に false やで。
+var testAllowLoopback bool
+
+const maxPendingConfirmations = 32
 
 // DefaultUserAgent は Monazilla の慣習に従っとるんやで。読み取り経路の UA と揃えて、
 // 投稿と読み取りが1つのクライアントとして見えるようにしとるんや。
@@ -162,8 +169,38 @@ type Service struct {
 	// 未登録警備員○として投稿するんやで。
 	donguri *Donguri
 
+	// strictPublic はテストから本番相当の SSRF 遮断・5ch ドメイン限定を
+	// 明示検証するためのフラグや。
+	strictPublic bool
+
 	mu      sync.Mutex
 	pending map[string]*pendingPost
+}
+
+func (s *Service) allowLoopback() bool {
+	return testAllowLoopback && !s.strictPublic
+}
+
+// isOfficial5chHost は UPLIFT sid やどんぐり acorn を送信してええ
+// 5ch 公式ドメインかどうかを返すんや。open2ch.net や任意外部ホストへ
+// 5ch の有料会員・警備員●資格を漏らさへんためのガードやで。
+func isOfficial5chHost(host string) bool {
+	h := strings.ToLower(host)
+	return h == "5ch.io" || strings.HasSuffix(h, ".5ch.io") ||
+		h == "5ch.net" || strings.HasSuffix(h, ".5ch.net") ||
+		h == "bbspink.com" || strings.HasSuffix(h, ".bbspink.com")
+}
+
+func (s *Service) allows5chCredentials(target string) bool {
+	u, err := url.Parse(target)
+	if err != nil || u.Host == "" || u.User != nil {
+		return false
+	}
+	host := u.Hostname()
+	if s.allowLoopback() && isLoopbackHost(host) && (u.Scheme == "http" || u.Scheme == "https") {
+		return true
+	}
+	return u.Scheme == "https" && isOfficial5chHost(host)
 }
 
 // NewService は、cookie jar を cookiePath に永続化する投稿サービスを作るんやで
@@ -173,6 +210,8 @@ func NewService(cookiePath string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 旧バージョンが jar ファイルへ永続化した UPLIFT sid を起動時に掃除するで。
+	jar.RemoveCookieAllHosts(upliftSIDCookieName)
 	return &Service{Jar: jar, pending: make(map[string]*pendingPost)}, nil
 }
 
@@ -222,26 +261,27 @@ func (s *Service) SetUplift(u *Uplift) {
 // 障害分離の設計が約束する素の未登録投稿やなくなってまうんやで。投稿ごとの
 // オプトアウトも同じ取り下げに行き着くんや。以前の投稿が仕込んだ sid が、
 // セッションなしで行くよう頼んだ送信に乗ったらあかんのやで。
-func (s *Service) prepareUplift(ctx context.Context, target string, useUplift bool) {
-	if s.Jar == nil {
-		return
-	}
-	u, err := url.Parse(target)
-	if err != nil || u.Host == "" {
-		return
-	}
-	if useUplift && s.uplift != nil {
-		if sid, ok := s.uplift.session(ctx); ok && sid != "" {
-			s.Jar.SetCookies(u, []*http.Cookie{{
-				Name:   upliftSIDCookieName,
-				Value:  sid,
-				Path:   "/",
-				Secure: u.Scheme == "https",
-			}})
-			return
+// upliftSID はこの送信だけ Cookie ヘッダへ注入する UPLIFT sid を返すんや。
+// 共有の永続 jar を直接書き換えへんから、並行投稿でオプトアウト投稿に sid が
+// 漏れたり、post_cookies_<user>.json へ sid が永続化されたりせえへんで。
+// さらに 5ch 公式 HTTPS ホスト以外に sid を渡さへん。
+func (s *Service) upliftSID(ctx context.Context, target string, useUplift bool) string {
+	if s.Jar != nil {
+		if u, err := url.Parse(target); err == nil && u.Host != "" {
+			s.Jar.RemoveCookie(u, upliftSIDCookieName)
 		}
 	}
-	s.Jar.RemoveCookie(u, upliftSIDCookieName)
+	if !useUplift || s.uplift == nil || !s.uplift.Enabled() {
+		return ""
+	}
+	if !s.allows5chCredentials(target) {
+		return ""
+	}
+	sid, ok := s.uplift.session(ctx)
+	if !ok {
+		return ""
+	}
+	return sid
 }
 
 // UpliftEnabled は、UPLIFT プロバイダが取り付けられて、セッションを生成できるよう設定されとるかどうかを返すんやで。
@@ -285,14 +325,8 @@ func (s *Service) donguriAcorn(ctx context.Context, target string, useDonguri bo
 	if s.donguri == nil || !s.donguri.Enabled() {
 		return ""
 	}
-	// 旧方式（jar へ仕込む形）の時代に jar へ残った● acorn の
-	// 掃除やで。今分かっとる●の値と jar の acorn が一致したら、
-	// それは自分が仕込んだもんやから取り下げるんや。jar の○の
-	// 識別とは値が違うから、○を消すことはあらへんのやで。
-	// 再起動直後の自動ログインではまだ値が分からへんけど、
-	// オプトイン投稿でログインした時点で掃除されるんや。
 	s.scrubLegacyPlantedAcorn(target, s.donguri.knownAcorn())
-	if !useDonguri {
+	if !useDonguri || !s.allows5chCredentials(target) {
 		return ""
 	}
 	acorn, ok := s.donguri.session(ctx)
@@ -332,14 +366,22 @@ func (s *Service) scrubLegacyPlantedAcorn(target, known string) {
 // 上書きして次のオプトアウト投稿を●に化けさせたらあかんからな。
 // 注入するのは送信先ホスト宛てのリクエストだけや。リダイレクト先
 // 等の別ホストへ●を漏らしたらあかんのやで。
-type acornInjectTransport struct {
-	base  http.RoundTripper
-	host  string
-	acorn string
+// cookieInjectTransport は 1 回の送信だけ UPLIFT sid とどんぐり● acorn を
+// リクエスト単位で Cookie ヘッダへ注入する RoundTripper や。
+// 共有 jar を書き換えへんから並行投稿やオプトアウト投稿へ漏れへんし、
+// 送信先スキーム・ホスト以外へも渡さへんで。
+type cookieInjectTransport struct {
+	base   http.RoundTripper
+	scheme string
+	host   string
+	sid    string
+	acorn  string
 }
 
-func (t *acornInjectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL == nil || req.URL.Host != t.host {
+func (t *cookieInjectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL == nil ||
+		!strings.EqualFold(req.URL.Scheme, t.scheme) ||
+		!strings.EqualFold(req.URL.Host, t.host) {
 		return t.base.RoundTrip(req)
 	}
 	clone := req.Clone(req.Context())
@@ -351,23 +393,41 @@ func (t *acornInjectTransport) RoundTrip(req *http.Request) (*http.Response, err
 				continue
 			}
 			name, _, _ := strings.Cut(part, "=")
-			if strings.EqualFold(strings.TrimSpace(name), donguriCookieName) {
+			trimmedName := strings.TrimSpace(name)
+			if strings.EqualFold(trimmedName, upliftSIDCookieName) {
+				continue
+			}
+			if t.acorn != "" && strings.EqualFold(trimmedName, donguriCookieName) {
 				continue
 			}
 			parts = append(parts, part)
 		}
 	}
-	parts = append(parts, donguriCookieName+"="+t.acorn)
-	clone.Header.Set("Cookie", strings.Join(parts, "; "))
+	if t.sid != "" {
+		parts = append(parts, upliftSIDCookieName+"="+t.sid)
+	}
+	if t.acorn != "" {
+		parts = append(parts, donguriCookieName+"="+t.acorn)
+	}
+	if len(parts) > 0 {
+		clone.Header.Set("Cookie", strings.Join(parts, "; "))
+	} else {
+		clone.Header.Del("Cookie")
+	}
 	resp, err := t.base.RoundTrip(clone)
 	if err != nil || resp == nil {
 		return resp, err
 	}
 	if setCookies := resp.Header.Values("Set-Cookie"); len(setCookies) > 0 {
-		kept := setCookies[:0]
+		kept := make([]string, 0, len(setCookies))
 		for _, setCookie := range setCookies {
 			name, _, _ := strings.Cut(setCookie, "=")
-			if strings.EqualFold(strings.TrimSpace(name), donguriCookieName) {
+			trimmedName := strings.TrimSpace(name)
+			// sid は共有永続 jar へ絶対に残さへんよう常に除外するで。
+			if strings.EqualFold(trimmedName, upliftSIDCookieName) {
+				continue
+			}
+			if t.acorn != "" && strings.EqualFold(trimmedName, donguriCookieName) {
 				continue
 			}
 			kept = append(kept, setCookie)
@@ -381,12 +441,9 @@ func (t *acornInjectTransport) RoundTrip(req *http.Request) (*http.Response, err
 	return resp, nil
 }
 
-// httpClientFor は、この送信向けのクライアントを返すんやで。
-// acorn が空やなかったら注入 transport で包むんや。空のときは
-// 従来のクライアントそのままやで（jar の警備員○で出ていくんや）。
-func (s *Service) httpClientFor(target, acorn string) *http.Client {
+func (s *Service) httpClientFor(target, sid, acorn string) *http.Client {
 	client := s.httpClient()
-	if acorn == "" {
+	if sid == "" && acorn == "" {
 		return client
 	}
 	u, err := url.Parse(target)
@@ -398,7 +455,13 @@ func (s *Service) httpClientFor(target, acorn string) *http.Client {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	clone.Transport = &acornInjectTransport{base: base, host: u.Host, acorn: acorn}
+	clone.Transport = &cookieInjectTransport{
+		base:   base,
+		scheme: u.Scheme,
+		host:   u.Host,
+		sid:    sid,
+		acorn:  acorn,
+	}
 	return &clone
 }
 
@@ -412,19 +475,43 @@ func (s *Service) DonguriEnabled() bool {
 	return s.donguri != nil && s.donguri.Enabled()
 }
 
+var (
+	sharedPostTransportOnce sync.Once
+	sharedPostTransport     *http.Transport
+	strictPostTransportOnce sync.Once
+	strictPostTransport     *http.Transport
+)
+
+func getSharedPostTransport() *http.Transport {
+	sharedPostTransportOnce.Do(func() {
+		sharedPostTransport = safehttp.NewTransport(safehttp.Options{
+			AllowPrivateFunc: func() bool { return testAllowLoopback },
+		})
+	})
+	return sharedPostTransport
+}
+
+func getStrictPostTransport() *http.Transport {
+	strictPostTransportOnce.Do(func() {
+		strictPostTransport = safehttp.NewTransport(safehttp.Options{})
+	})
+	return strictPostTransport
+}
+
 func (s *Service) httpClient() *http.Client {
 	if s.Client != nil {
 		return s.Client
 	}
-	return &http.Client{
-		Jar: s.jar(),
-		// bbs.cgi は投稿に 200 の HTML ページで答えるんや。もし万一
-		// 代わりにリダイレクトで答えたら、生のレスポンスは
-		// そのまま分類するんや。クライアントに POST を予期せん場所への GET に化けさせたらあかんからやで。
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+	transport := getSharedPostTransport()
+	if s.strictPublic {
+		transport = getStrictPostTransport()
 	}
+	return safehttp.NewClient(safehttp.Options{
+		Transport:        transport,
+		Jar:              s.jar(),
+		MaxRedirects:     -1,
+		AllowPrivateFunc: func() bool { return s.allowLoopback() },
+	})
 }
 
 func (s *Service) jar() http.CookieJar {
@@ -546,7 +633,23 @@ func (s *Service) PostWithOptions(ctx context.Context, threadURL, name, mail, me
 // bbs.cgi が配信したとおりのフィールドでそのまま送信するんやで。
 // トークンは単回使用や。答えは投稿の答えと同じやり方で分類するんやで（それ自体が別の確認になることもあるんや）。
 func (s *Service) Confirm(ctx context.Context, token string) (*Result, error) {
-	pending := s.takePending(token)
+	return s.confirm(ctx, token, nil)
+}
+
+// ConfirmPost は通常返信の確認トークンだけを受理するんや。
+func (s *Service) ConfirmPost(ctx context.Context, token string) (*Result, error) {
+	wantNew := false
+	return s.confirm(ctx, token, &wantNew)
+}
+
+// ConfirmNewThread は新規スレ立ての確認トークンだけを受理するんや。
+func (s *Service) ConfirmNewThread(ctx context.Context, token string) (*Result, error) {
+	wantNew := true
+	return s.confirm(ctx, token, &wantNew)
+}
+
+func (s *Service) confirm(ctx context.Context, token string, expectNewThread *bool) (*Result, error) {
+	pending := s.takePending(token, expectNewThread)
 	if pending == nil {
 		return &Result{
 			Kind:    KindError,
@@ -609,17 +712,7 @@ func (s *Service) doSubmit(ctx context.Context, threadURL, target, referer strin
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 
-	// UPLIFT メンバーシップセッションはこの送信に乗るんや（この
-	// 経路だけや。submit は 5ch 投稿とその確認を担うんや。したらばは決してあらへんのや）。この投稿がオプト
-	// アウトしとらん限りやで。取得にはログインが要るかもしれんけど、失敗はここでは
-	// エラーやあらへんのやで。
-	s.prepareUplift(ctx, target, !noUplift)
-	// どんぐり警備員●の acorn も同じ送信に乗るんや（WishList 12）。
-	// この投稿がオプトアウトしとらん限りやで。jar へ仕込まず、
-	// この送信の Cookie ヘッダへだけ注入するんや（donguriAcorn を
-	// 見てや）。取得にはログインが要るかもしれんけど、失敗は
-	// ここではエラーやあらへんのやで。失敗したら jar の警備員○で
-	// 出ていくんや。
+	sid := s.upliftSID(ctx, target, !noUplift)
 	donguriAcorn := s.donguriAcorn(ctx, target, !noDonguri)
 
 	body, err := encodeForm(fields)
@@ -634,7 +727,7 @@ func (s *Service) doSubmit(ctx context.Context, threadURL, target, referer strin
 	req.Header.Set("User-Agent", s.userAgent())
 	req.Header.Set("Referer", referer)
 
-	resp, err := s.httpClientFor(target, donguriAcorn).Do(req)
+	resp, err := s.httpClientFor(target, sid, donguriAcorn).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("post to bbs.cgi: %w", err)
 	}
@@ -656,29 +749,12 @@ func (s *Service) doSubmit(ctx context.Context, threadURL, target, referer strin
 	if staleTicket && result.Kind == KindError {
 		result.Message = "5ch 側に古いセッション（MonaTicket）を拒否されたわ。セッションは捨てたから、もう一回書き込んでや"
 	}
-	if !noUplift && result.Kind == KindError && s.uplift != nil && upliftLoginRequired(page) {
-		// メンバーシップセッションが受け付けられんかったんや。忘れるんやで。
-		// 次の投稿が新たにログインできるようにな。 この投稿はリトライせんのや。
-		// 読者は配信されたとおりの拒否を見るんやで。
-		// セッションをオプトアウトした投稿（noUplift）は
-		// 何も提示しとらんから、その拒否はキャッシュ済みセッションについて何も言わへんし、それを失わせたらあかんのやで
-		// （WishList 08：オプトアウトでキャッシュを捨てることは決してあらへんのや）。
-		s.uplift.invalidate()
+	if sid != "" && result.Kind == KindError && s.uplift != nil && upliftLoginRequired(page) {
+		s.uplift.invalidate(sid)
 	}
 	if result.Kind == KindError && donguriBroken(page) {
-		// 提示した acorn が枯れとったんや。どっちが枯れたかは、
-		// この送信で実際に提示した方で決まるんやで。警備員●を
-		// 注入しとったんやったら、プロバイダのキャッシュ済み
-		// セッションを忘れるんや。次の投稿が新たにログインできる
-		// ようにな（手動 acorn は提示を止めるか、自動ログインへ
-		// 落ちるんや）。jar の警備員○は提示しとらんから触らへん
-		// のやで。注入しとらんかったんやったら、枯れたのは jar の
-		// 警備員○やから、jar から取り下げて次の投稿がクリーンに
-		// 出ていけるようにするんや。プロバイダのキャッシュは
-		// 失わせへんのやで。この投稿はリトライせんのや。読者は
-		// 配信されたとおりの拒否を見るんやで。
 		if donguriAcorn != "" {
-			s.donguri.invalidate()
+			s.donguri.invalidate(donguriAcorn)
 		} else {
 			s.scrubBrokenAcorn(target)
 		}
@@ -802,7 +878,7 @@ func (s *Service) classify(threadURL, target string, resp *http.Response, page s
 	if confirmation, ok := extractConfirmation(page, target); ok {
 		token, err := s.storePending(threadURL, confirmation, false, noUplift, noDonguri, nt)
 		if err == nil {
-			return &Result{
+			res := &Result{
 				Kind:      KindConfirmation,
 				ThreadURL: threadURL,
 				Message:   "5ch の書き込み確認画面が出たで。内容を見て、ボタンを押してや",
@@ -812,6 +888,10 @@ func (s *Service) classify(threadURL, target string, resp *http.Response, page s
 					SubmitLabel: confirmation.submitLabel,
 				},
 			}
+			if nt != nil {
+				res.Subject = nt.subject
+			}
+			return res
 		}
 		// トークンが無かったら確認は中継できんのやで。
 		// 読者の投稿を黙って落とすんやなく、エラーとして報告するためにフォールスルーするんや。
@@ -948,14 +1028,20 @@ func escapeSJIS(value string) (string, error) {
 	return url.QueryEscape(string(encoded)), nil
 }
 
+// normalizeJISVariants は macOS/iOS 等で入力されやすい Unicode 互換文字を
+// JIS/CP932 で表現できる対応文字へ寄せるんや。
+var jisVariantReplacer = strings.NewReplacer(
+	"\u301c", "\uff5e", // 波ダッシュ 〜 -> 全角チルダ ～
+	"\u2014", "\u2015", // EM DASH — -> HORIZONTAL BAR ―
+	"\u2212", "\uff0d", // MINUS SIGN − -> FULLWIDTH HYPHEN-MINUS －
+	"\u2016", "\u2225", // DOUBLE VERTICAL LINE ‖ -> PARALLEL TO ∥
+)
+
 // EncodeSJIS は UTF-8 テキストを Shift_JIS（MS932）バイト列へ変換するんやで。
-// Shift_JIS で表現できん文字は '?' に置き換えるんや。そういう文字を含む投稿は 5ch ではそもそも表現できんし、
-// 目に見えるプレースホルダは、失敗した投稿や黙って文字化けした投稿よりましなんやで。
+// Shift_JIS で表現できん文字（絵文字等）はブラウザのフォーム送信と同じく
+// HTML 数値文字参照 (&#<codepoint>;) へ変換して文字化けを防ぐで。
 func EncodeSJIS(value string) ([]byte, error) {
-	// 波ダッシュ 〜（U+301C）は Shift_JIS エンコーダにマッピングがあらへんのや。せやけどその全角の双子 ～（U+FF5E）は
-	// 5ch 自身が使うのと同じ 0x8160 グリフへエンコードされるんや。まず正規化して、この
-	// よくある文字が '?' へ劣化せんと生き残るようにするんやで。
-	value = strings.ReplaceAll(value, "\u301c", "\uff5e")
+	value = jisVariantReplacer.Replace(value)
 	encoded, _, err := transform.String(japanese.ShiftJIS.NewEncoder(), value)
 	if err == nil {
 		return []byte(encoded), nil
@@ -964,7 +1050,7 @@ func EncodeSJIS(value string) ([]byte, error) {
 	for _, r := range value {
 		encodedRune, _, err := transform.String(japanese.ShiftJIS.NewEncoder(), string(r))
 		if err != nil {
-			buf.WriteByte('?')
+			fmt.Fprintf(&buf, "&#%d;", r)
 			continue
 		}
 		buf.WriteString(encodedRune)
@@ -991,6 +1077,20 @@ func (s *Service) storePending(threadURL string, extracted *extractedConfirmatio
 			delete(s.pending, key)
 		}
 	}
+	for len(s.pending) >= maxPendingConfirmations {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, v := range s.pending {
+			if oldestKey == "" || v.expires.Before(oldestExp) {
+				oldestKey = k
+				oldestExp = v.expires
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(s.pending, oldestKey)
+	}
 	pending := &pendingPost{
 		threadURL: threadURL,
 		action:    extracted.action,
@@ -1008,9 +1108,9 @@ func (s *Service) storePending(threadURL string, extracted *extractedConfirmatio
 	return token, nil
 }
 
-// takePending は token 向けの保留中投稿を取り除いて返すんやで。token が不明か期限切れやったら nil や。
-// トークンは単回使用やで。取られたトークンは二度と動かへんのや。
-func (s *Service) takePending(token string) *pendingPost {
+// takePending は token 向けの保留中投稿を取り除いて返すんやで。
+// expectNewThread が非 nil のときは種別不一致のトークンを拒否する（消費もせえへん）。
+func (s *Service) takePending(token string, expectNewThread *bool) *pendingPost {
 	if token == "" {
 		return nil
 	}
@@ -1020,10 +1120,14 @@ func (s *Service) takePending(token string) *pendingPost {
 	if !ok {
 		return nil
 	}
-	delete(s.pending, token)
 	if time.Now().After(pending.expires) {
+		delete(s.pending, token)
 		return nil
 	}
+	if expectNewThread != nil && pending.newThread != *expectNewThread {
+		return nil
+	}
+	delete(s.pending, token)
 	return pending
 }
 
@@ -1036,85 +1140,33 @@ type extractedConfirmation struct {
 	submitLabel string
 }
 
-// quotedTagPattern は、属性値がクォートされるかもしれんタグ1つ分のパターンを組み立てるんやで
-// （クォートされた値自身が ">" を含むこともあるんや。">>1" アンカーを運ぶ hidden
-// フィールドがタグのマッチを途中で切ったらあかんからやで）。
-func quotedTagPattern(name string) *regexp.Regexp {
-	return regexp.MustCompile(`(?is)</?` + name + `\b(?:[^>"']|"[^"]*"|'[^']*')*>`)
-}
-
-var (
-	bodyPattern    = regexp.MustCompile(`(?is)<body\b[^>]*>(.*)</body\s*>`)
-	formTagPattern = quotedTagPattern("form")
-	inputPattern   = quotedTagPattern("input")
-	attrPattern    = regexp.MustCompile(`([a-zA-Z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `]+))`)
-
-	// blockRemovePatterns は内容と一緒に取り除かれる要素にマッチするんやで。
-	// 内側のテキストがコードか非表示データの構築物で、確認の文言では決してあらへんやつや。（要素名ごとに
-	// パターン1つや。Go の regexp には後方参照があらへんからやで。）
-	blockRemovePatterns = func() []*regexp.Regexp {
-		names := []string{"script", "style", "noscript", "template", "svg", "math", "title", "select", "textarea"}
-		patterns := make([]*regexp.Regexp, 0, len(names))
-		for _, name := range names {
-			patterns = append(patterns, regexp.MustCompile(
-				`(?is)<`+name+`\b(?:[^>"']|"[^"]*"|'[^']*')*>.*?</`+name+`\s*>`))
-		}
-		return patterns
-	}()
-	// tagRemovePattern は単体で取り除かれるタグにマッチするんやで。フォーム
-	// コントロールと埋め込み/メディア構築物や。テキスト内容は
-	// 不活性なテキストとして後ろに残るんや。ブロック除去された要素の閉じてへん残りも捕まえるんやで。
-	tagRemovePattern = regexp.MustCompile(`(?is)</?(script|style|noscript|template|svg|math|title|select|textarea|form|input|button|iframe|object|embed|link|meta|base|frame|frameset|applet|isindex|keygen|video|audio|source|track)\b(?:[^>"']|"[^"]*"|'[^']*')*/?>`)
-	// anyTagPattern は属性スクラブ用にタグ1つにマッチするんやで。
-	// 閉じマーク、名前、属性テキスト、自己閉じマークや。
-	anyTagPattern = regexp.MustCompile(`(?is)<(/?)([a-zA-Z][a-zA-Z0-9]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(/?)>`)
-	// attrScanPattern はタグの属性テキスト内側の属性1つ（値があっても
-	// 無くてもや）にマッチするんやで。
-	attrScanPattern = regexp.MustCompile(`([a-zA-Z_][\w:.-]*)(\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>` + "`" + `]+))?`)
-)
-
 // extractConfirmation は確認ページ内の bbs.cgi フォームを見つけて、中継に要る部品へ分割するんやで。解決済みの
 // フォーム action、ボタン押下が送信するはずの順序付きフィールド
 // （配信順の hidden/data フィールドで、押された submit 自身の名前/値がその位置にあるんや）、フォームコントロールを取り除いた表示用のボディ内容や。
 // ページが bbs.cgi フォームを載せてへんかったら ok は false や。つまり確認
 // ページやあらへんってことやで。
+func isBBSCGIPath(p string) bool {
+	return strings.HasSuffix(strings.ToLower(p), "/bbs.cgi")
+}
+
 func extractConfirmation(page, baseURL string) (*extractedConfirmation, bool) {
 	base, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, false
 	}
-	// action が bbs.cgi へ POST する最初の開き <form> を見つけるんやで。
-	var action string
-	formOpenEnd := -1
-	for _, loc := range formTagPattern.FindAllStringIndex(page, -1) {
-		tag := page[loc[0]:loc[1]]
-		if strings.HasPrefix(strings.ToLower(tag), "</") {
+	for _, form := range extractHTMLForms(page) {
+		action, ok := validateSameHostAction(base, form.action, isBBSCGIPath)
+		if !ok {
 			continue
 		}
-		resolved, err := resolveAction(base, parseAttrs(tag)["action"])
-		if err != nil || !strings.Contains(resolved, "bbs.cgi") {
-			continue
-		}
-		action, formOpenEnd = resolved, loc[1]
-		break
+		return &extractedConfirmation{
+			action:      action,
+			fields:      form.fields,
+			bodyHTML:    confirmationBody(page),
+			submitLabel: form.submitLabel,
+		}, true
 	}
-	if formOpenEnd < 0 {
-		return nil, false
-	}
-	// フォームの領域はその </form> まで（かページ末尾まで）続くんやで。
-	region := page[formOpenEnd:]
-	if loc := formTagPattern.FindStringIndex(region); loc != nil &&
-		strings.HasPrefix(strings.ToLower(region[loc[0]:loc[1]]), "</") {
-		region = region[:loc[0]]
-	}
-
-	fields, submitLabel := extractFormFields(region)
-	return &extractedConfirmation{
-		action:      action,
-		fields:      fields,
-		bodyHTML:    confirmationBody(page),
-		submitLabel: submitLabel,
-	}, true
+	return nil, false
 }
 
 // resolveAction は、フォームが配信された URL に対してフォーム action を解決するんやで。空の action は同じ URL へ POST し戻すんや。
@@ -1129,153 +1181,11 @@ func resolveAction(base *url.URL, action string) (string, error) {
 	return base.ResolveReference(ref).String(), nil
 }
 
-// extractFormFields はフォームの入力を文書順に辿って、送信が運ぶはずのフィールドを返すんやで。名前付きデータ入力全部や。
-// 最初の submit ボタンの名前/値がその自身の位置にあるんや（それが読者の押下が表すボタンやで）。
-// submit の可視ラベルも一緒に返すんやで。
-func extractFormFields(region string) (fields []formField, submitLabel string) {
-	submitSeen := false
-	for _, loc := range inputPattern.FindAllStringIndex(region, -1) {
-		attrs := parseAttrs(region[loc[0]:loc[1]])
-		inputType := strings.ToLower(attrs["type"])
-		name := attrs["name"]
-		value := attrs["value"]
-		switch inputType {
-		case "submit", "image":
-			if submitSeen {
-				continue
-			}
-			submitSeen = true
-			submitLabel = value
-			if name != "" {
-				fields = append(fields, formField{Name: name, Value: value})
-			}
-		case "button", "reset", "file":
-			// bbs.cgi 送信の一部になることは決してあらへんのやで。
-		default:
-			if name != "" {
-				fields = append(fields, formField{Name: name, Value: value})
-			}
-		}
-	}
-	if submitLabel == "" {
-		submitLabel = "書き込む"
-	}
-	return fields, submitLabel
-}
-
 // confirmationBody は表示用にページのボディ内容を抽出するんやで。
-// 文言 ― 投稿プレビュー、注意事項や ― は配信されたとおりそのまま残すんや（避けられん SJIS→UTF-8 デコードの後やけどな）。せやけど
-// 動作できるもんは何も生き残らへんのや。script/style/埋め込み要素は
-// 内容と一緒に取り除かれるんや。フォームコントロールとメディアタグは
-// 取り除かれるんや。残っとるタグは全部 scrubTags を通るんやで。
-// 中継ページで生きとるコントロールは WebUI 自身の確認ボタンだけやで。
+// 文言 ― 投稿プレビュー、注意事項や ― は配信されたとおりそのまま残すんや（避けられん SJIS→UTF-8 デコードの後やけどな）。
+// HTML5 パーサによるホワイトリスト再シリアライズ（htmlutil.go の sanitizeConfirmationHTML）を通して
+// スクリプト・イベントハンドラ・外部メディア・フォームコントロールをすべて除去し、
+// 中継ページで生きとるコントロールは WebUI 自身の確認ボタンだけにするで。
 func confirmationBody(page string) string {
-	body := page
-	if match := bodyPattern.FindStringSubmatch(page); match != nil {
-		body = match[1]
-	}
-	for _, pattern := range blockRemovePatterns {
-		body = pattern.ReplaceAllString(body, "")
-	}
-	body = tagRemovePattern.ReplaceAllString(body, "")
-	body = scrubTags(body)
-	return strings.TrimSpace(body)
-}
-
-// scrubTags は中継された確認コンテンツに残っとるタグを全部書き換えるんやで。
-// コンテンツは WebUI 自身のオリジンで描画されるから、その中のタグはどれも挙動を持ったらあかんのや。イベントハンドラ属性
-// （onclick、onerror、その他や）は落とすんや。style/id/class フックは
-// 落とすんや。コンテンツが WebUI 自身のクロームを再スタイルしたり成り済ましたりできんようにな。文書構造タグ（html/head/body）
-// は落とすんや。リンクを持つ属性は安全なスキームでのみ生き残るんやで。可視テキストと無害な表示属性
-// （フォント色、テーブル形状、http(s) リンク）は配信されたとおり通るんや。表示される文言は変わらへんのやで。
-func scrubTags(body string) string {
-	return anyTagPattern.ReplaceAllStringFunc(body, func(tag string) string {
-		parts := anyTagPattern.FindStringSubmatch(tag)
-		if parts == nil {
-			return tag
-		}
-		if parts[1] == "/" {
-			return tag // 閉じタグは属性を持たへんのやで
-		}
-		name := strings.ToLower(parts[2])
-		if name == "html" || name == "head" || name == "body" {
-			return ""
-		}
-		var out strings.Builder
-		out.WriteByte('<')
-		out.WriteString(name)
-		for _, attr := range attrScanPattern.FindAllStringSubmatch(parts[3], -1) {
-			attrName := strings.ToLower(attr[1])
-			switch {
-			case strings.HasPrefix(attrName, "on"),
-				attrName == "style", attrName == "id", attrName == "class":
-				continue
-			case isLinkAttr(attrName) && dangerousScheme(attrValue(attr)):
-				continue
-			}
-			out.WriteByte(' ')
-			out.WriteString(attr[0])
-		}
-		if parts[4] == "/" {
-			out.WriteString(" /")
-		}
-		out.WriteByte('>')
-		return out.String()
-	})
-}
-
-// isLinkAttr は、属性が遷移したりリソースを読み込んだりできるかどうかを返すんやで。せやからスキームのチェックが要るんや。
-func isLinkAttr(name string) bool {
-	switch name {
-	case "href", "src", "xlink:href", "background", "cite",
-		"dynsrc", "lowsrc", "poster", "action", "formaction":
-		return true
-	}
-	return false
-}
-
-// attrValue は attrScanPattern のマッチから属性の値を抽出してアンエスケープするんやで（素の属性やったら "" や）。
-func attrValue(attr []string) string {
-	if len(attr) < 4 || attr[3] == "" {
-		return ""
-	}
-	value := attr[3]
-	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
-		value = value[1 : len(value)-1]
-	}
-	return html.UnescapeString(value)
-}
-
-// dangerousScheme は、リンク属性値が実行可能かローカルなスキームを指しとるかどうかを返すんやで。
-// ブラウザはスキームの周りや内側の ASCII 空白と制御文字を無視するから、チェックもそれらを取り除くんやで。
-func dangerousScheme(value string) bool {
-	compact := strings.Map(func(r rune) rune {
-		if r <= ' ' || r == 0x7f {
-			return -1
-		}
-		return r
-	}, value)
-	lower := strings.ToLower(compact)
-	for _, scheme := range []string{"javascript:", "vbscript:", "data:", "file:"} {
-		if strings.HasPrefix(lower, scheme) {
-			return true
-		}
-	}
-	return false
-}
-
-// parseAttrs はタグ1つの属性を、小文字化した名前のマップへパースするんやで。値はエンティティをアンエスケープしたもんや。
-func parseAttrs(tag string) map[string]string {
-	attrs := make(map[string]string)
-	for _, match := range attrPattern.FindAllStringSubmatch(tag, -1) {
-		value := match[2]
-		if value == "" {
-			value = match[3]
-		}
-		if value == "" {
-			value = match[4]
-		}
-		attrs[strings.ToLower(match[1])] = html.UnescapeString(value)
-	}
-	return attrs
+	return sanitizeConfirmationHTML(page)
 }

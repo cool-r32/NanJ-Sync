@@ -550,7 +550,7 @@ func TestNewDonguriIncompleteConfig(t *testing.T) {
 	if _, ok := nilDonguri.session(context.Background()); ok {
 		t.Error("nil provider must not yield a session")
 	}
-	nilDonguri.invalidate() // panic したらあかんで
+	nilDonguri.invalidate("") // panic したらあかんで
 }
 
 func TestDonguriNotAppliedToJBBS(t *testing.T) {

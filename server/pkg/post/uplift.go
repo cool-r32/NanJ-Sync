@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/romtenma/monasync/pkg/safehttp"
 )
 
 // isLoopbackHost は、ログイン URL のホストがこのマシン上に留まるかどうかを返すんやで。そこやったら平文のやり取りが
@@ -119,10 +121,11 @@ type Uplift struct {
 	sessionTTL   time.Duration
 	loginBackoff time.Duration
 
-	mu         sync.Mutex
-	sid        string    // ログインで取得した最後の SID やで
-	sidAt      time.Time // sid を取得した時刻やで
-	retryAfter time.Time // この瞬間まではログイン試行はせんのやで
+	mu           sync.Mutex
+	sid          string        // ログインで取得した最後の SID やで
+	sidAt        time.Time     // sid を取得した時刻やで
+	retryAfter   time.Time     // この瞬間まではログイン試行はせんのやで
+	loginInflight chan struct{} // ログイン I/O 中に mu を握りっぱなしにせんための待機チャネルや
 }
 
 // NewUplift はプロバイダを構築するんやで。設定がセッションを生めんかったら nil を返すんや（静的 SID が無くて、認証情報が両方揃っとらん場合や）。呼び出し側は nil を「UPLIFT オフ」として扱うんやで。何も設定されとらん場合の状態も同じや。
@@ -163,13 +166,33 @@ func (u *Uplift) Enabled() bool {
 // （Indy）も同じように設定されとるんや（HandleRedirects や）。
 func (u *Uplift) loginClient() (*http.Client, http.CookieJar) {
 	jar, _ := cookiejar.New(nil)
+	httpsGuard := func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errUpliftLogin
+		}
+		if req.URL == nil || req.URL.User != nil || (req.URL.Scheme != "https" && !isLoopbackHost(req.URL.Hostname())) {
+			return errUpliftLogin
+		}
+		// 307/308 等でパスワード入り POST ボディが他ホストへ転送されるのを防ぐで。
+		if len(via) == 0 || !safehttp.SameHostPort(req.URL, via[0].URL) {
+			return errUpliftLogin
+		}
+		return nil
+	}
 	if u.client != nil {
 		client := *u.client
 		client.Jar = jar
-		client.CheckRedirect = nil
+		client.CheckRedirect = httpsGuard
 		return &client, jar
 	}
-	return &http.Client{Jar: jar}, jar
+	return safehttp.NewClient(safehttp.Options{
+		Transport:               getSharedPostTransport(),
+		Jar:                     jar,
+		MaxRedirects:            5,
+		RequireHTTPSRedirect:    true,
+		RequireSameHostRedirect: true,
+		AllowPrivateFunc:        func() bool { return testAllowLoopback },
+	}), jar
 }
 
 func (u *Uplift) ua() string {
@@ -181,6 +204,8 @@ func (u *Uplift) ua() string {
 
 // session は現在のメンバーシップ SID を返すんやで。無い場合かキャッシュしたもんが古くなっとったら、まずログインするんや。ok は
 // 今まさに利用できるセッションが無い場合に false や（ログインが失敗したか、試行がペーシングされとる場合や）。呼び出し側はその場合、メンバーシップセッションなしで投稿するんやで。UPLIFT 以前とまったく一緒や。環境からの静的 SID はログインが要らへんし、このプロバイダの視点では決して期限切れにならへんのやで。
+var errUpliftBudgetOrCanceled = errors.New("uplift: caller canceled or insufficient budget")
+
 func (u *Uplift) session(ctx context.Context) (sid string, ok bool) {
 	if !u.Enabled() {
 		return "", false
@@ -188,34 +213,84 @@ func (u *Uplift) session(ctx context.Context) (sid string, ok bool) {
 	if u.staticSID != "" {
 		return u.staticSID, true
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	now := u.now()
-	if u.sid != "" && now.Sub(u.sidAt) < u.sessionTTL {
-		return u.sid, true
+	for {
+		u.mu.Lock()
+		now := u.now()
+		if u.sid != "" && now.Sub(u.sidAt) < u.sessionTTL {
+			sid := u.sid
+			u.mu.Unlock()
+			return sid, true
+		}
+		if now.Before(u.retryAfter) {
+			u.mu.Unlock()
+			return "", false
+		}
+		if wait := u.loginInflight; wait != nil {
+			u.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return "", false
+			}
+		}
+		done := make(chan struct{})
+		u.loginInflight = done
+		u.mu.Unlock()
+
+		return u.runLogin(ctx, done)
 	}
-	if now.Before(u.retryAfter) {
-		return "", false
-	}
+}
+
+func (u *Uplift) runLogin(ctx context.Context, done chan struct{}) (string, bool) {
+	completed := false
+	defer func() {
+		if !completed {
+			u.mu.Lock()
+			if u.loginInflight == done {
+				u.loginInflight = nil
+			}
+			close(done)
+			u.mu.Unlock()
+		}
+	}()
+
 	sid, err := u.login(ctx)
+
+	u.mu.Lock()
+	u.loginInflight = nil
 	if err != nil {
-		u.retryAfter = now.Add(u.loginBackoff)
-		// わざわざ静的な文言やで。エラーは既にサニタイズされとるし、アカウントの識別子はどっちみちログの外に留まるんやで。
-		log.Printf("post uplift: ログインに失敗したわ。メンバーシップセッションなしで投稿するで")
+		// ローカルの ctx キャンセルや残予算不足はサーバー障害やないから
+		// 10 分間のバックオフには入れへんで。
+		if !errors.Is(err, errUpliftBudgetOrCanceled) && ctx.Err() == nil {
+			u.retryAfter = u.now().Add(u.loginBackoff)
+			log.Printf("post uplift: ログインに失敗したわ。メンバーシップセッションなしで投稿するで")
+		}
+		close(done)
+		completed = true
+		u.mu.Unlock()
 		return "", false
 	}
 	u.sid = sid
 	u.sidAt = u.now()
+	close(done)
+	completed = true
+	u.mu.Unlock()
 	return sid, true
 }
 
-// invalidate は、bbs.cgi が投稿に「UPLIFT ログインが必要」エラーで答えた後にキャッシュ済み SID を忘れるんやで。サーバーが保持するセッションは明らかに受け付けられとらんのや。次の投稿はまたログインするんや。拒否された SID が発行されたばっかりの場合を除いてな。その場合は再ログインがバックオフでペーシングされるんや。メンバーシップ側の問題（期限切れアカウントとかや）が全投稿をログイン試行に化けさせんようにな。
-func (u *Uplift) invalidate() {
+// invalidate は拒否された SID (rejected) が現在キャッシュ中の SID と一致する
+// ときだけ忘れるんや。並行リクエストが既に新しい SID を取り直した後から遅れて
+// 届いた古い拒否応答で新しい SID を消してまわんようにやで。
+func (u *Uplift) invalidate(rejected string) {
 	if u == nil || u.staticSID != "" {
 		return
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if rejected != "" && u.sid != rejected {
+		return
+	}
 	if u.sid != "" && u.now().Sub(u.sidAt) < u.loginBackoff {
 		u.retryAfter = u.sidAt.Add(u.loginBackoff)
 	}
@@ -250,11 +325,14 @@ func (u *Uplift) login(ctx context.Context) (string, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		remaining := time.Until(deadline)
 		if remaining <= upliftPostReserve {
-			return "", errUpliftLogin
+			return "", errUpliftBudgetOrCanceled
 		}
 		if budget := remaining - upliftPostReserve; budget < timeout {
 			timeout = budget
 		}
+	}
+	if ctx.Err() != nil {
+		return "", errUpliftBudgetOrCanceled
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

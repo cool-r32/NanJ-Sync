@@ -16,17 +16,45 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"fmt"
 	"log"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/argon2"
 )
+
+type authCacheEntry struct {
+	passHash [32]byte
+	user     User
+	expires  time.Time
+}
+
+const authCacheTTL = 30 * time.Second
+
+// argonSem は Argon2id (19MiB/回) の同時実行数を抑えて OOM DoS を防ぐセマフォや。
+var argonSem = func() chan struct{} {
+	n := runtime.NumCPU()
+	if n < 1 {
+		n = 1
+	}
+	if n > 4 {
+		n = 4
+	}
+	return make(chan struct{}, n)
+}()
+
+var perUserTables = []string{
+	"threads", "deleted_threads", "clients", "settings",
+	"account_extra_groups", "sync_logs",
+	"read_history", "post_history", "ng_rules",
+}
 
 // Argon2id のパラメータや (OWASP 推奨値やで): メモリ 19MiB、
 // 反復 2 回、並列 1。ログインのたびに走るけど、同期も閲覧も
@@ -92,6 +120,23 @@ func hashPassword(password string, salt []byte) []byte {
 	return argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 }
 
+func hashPasswordCtx(ctx context.Context, password string, salt []byte) ([]byte, error) {
+	select {
+	case argonSem <- struct{}{}:
+		defer func() { <-argonSem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return hashPassword(password, salt), nil
+}
+
+func (s *Store) invalidateAuthCache(username string) {
+	s.authCacheMu.Lock()
+	s.authCacheGen++
+	delete(s.authCache, username)
+	s.authCacheMu.Unlock()
+}
+
 func newSalt() ([]byte, error) {
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
@@ -113,6 +158,10 @@ var (
 // Argon2id でハッシュ化して、ユーザーごとのランダムソルトと
 // 一緒に保存するで。
 func (s *Store) CreateUser(ctx context.Context, username string, password string, isAdmin bool) error {
+	return s.createUser(ctx, username, password, isAdmin, true)
+}
+
+func (s *Store) createUser(ctx context.Context, username string, password string, isAdmin bool, purgeResidual bool) error {
 	if !ValidUsername(username) {
 		return ErrInvalidUsername
 	}
@@ -127,10 +176,14 @@ func (s *Store) CreateUser(ctx context.Context, username string, password string
 	if isAdmin {
 		admin = 1
 	}
+	hash, err := hashPasswordCtx(ctx, password, salt)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
 	// 衝突チェックと INSERT は同じトランザクションでやるんや:
 	// a-b と a_b を同時に作りに来ても、片方だけが通るようにやで。
 	_, err = retryOnLocked(ctx, func() (struct{}, error) {
-		return struct{}{}, s.createUserTx(ctx, username, hashPassword(password, salt), salt, admin)
+		return struct{}{}, s.createUserTx(ctx, username, hash, salt, admin, purgeResidual)
 	})
 	if err != nil {
 		if isUniqueConstraintError(err) {
@@ -141,10 +194,13 @@ func (s *Store) CreateUser(ctx context.Context, username string, password string
 		}
 		return fmt.Errorf("create user: %w", err)
 	}
+	s.invalidateAuthCache(username)
 	return nil
 }
 
-func (s *Store) createUserTx(ctx context.Context, username string, hash, salt []byte, admin int64) error {
+func (s *Store) createUserTx(ctx context.Context, username string, hash, salt []byte, admin int64, purgeResidual bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -175,6 +231,17 @@ func (s *Store) createUserTx(ctx context.Context, username string, hash, salt []
 		return err
 	}
 	rows.Close()
+	if purgeResidual {
+		// 削除直前の進行中リクエスト等が残した残留行があっても同名再作成
+		// ユーザーへ引き継がへんよう、全ユーザーテーブルを事前掃除するで。
+		// （BootstrapLegacyAdmin 時は既存の単一ユーザーデータを残すため false）
+		for _, table := range perUserTables {
+			if _, err := tx.ExecContext(ctx,
+				fmt.Sprintf(`DELETE FROM %s WHERE username = ?`, table), username); err != nil {
+				return fmt.Errorf("purge residual %s: %w", table, err)
+			}
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO users (username, password_hash, salt, is_admin, created_at)
 		VALUES (?, ?, ?, ?, ?)
@@ -235,6 +302,18 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 // ユーザーがおらん場合もダミーの Argon2id を走らせて、応答
 // 時間からユーザーの有無が分からんようにするんや。
 func (s *Store) VerifyUserPassword(ctx context.Context, username string, password string) (User, bool, error) {
+	passSum := sha256.Sum256([]byte(password))
+	now := nowFunc()
+	s.authCacheMu.Lock()
+	if entry, ok := s.authCache[username]; ok && now.Before(entry.expires) {
+		if subtle.ConstantTimeCompare(entry.passHash[:], passSum[:]) == 1 {
+			s.authCacheMu.Unlock()
+			return entry.user, true, nil
+		}
+	}
+	gen := s.authCacheGen
+	s.authCacheMu.Unlock()
+
 	var user User
 	var isAdmin int64
 	var hash, salt []byte
@@ -245,16 +324,36 @@ func (s *Store) VerifyUserPassword(ctx context.Context, username string, passwor
 	})
 	if err == sql.ErrNoRows {
 		// 時間を揃えるためのダミー照合や。結果は捨てるで。
-		_ = subtle.ConstantTimeCompare(hashPassword(password, dummySalt), dummyHash)
+		derived, derr := hashPasswordCtx(ctx, password, dummySalt)
+		if derr != nil {
+			return User{}, false, derr
+		}
+		_ = subtle.ConstantTimeCompare(derived, dummyHash)
 		return User{}, false, nil
 	}
 	if err != nil {
 		return User{}, false, fmt.Errorf("verify user: %w", err)
 	}
-	if subtle.ConstantTimeCompare(hashPassword(password, salt), hash) != 1 {
+	derived, derr := hashPasswordCtx(ctx, password, salt)
+	if derr != nil {
+		return User{}, false, derr
+	}
+	if subtle.ConstantTimeCompare(derived, hash) != 1 {
 		return User{}, false, nil
 	}
 	user.IsAdmin = isAdmin != 0
+	s.authCacheMu.Lock()
+	if s.authCacheGen == gen {
+		if s.authCache == nil {
+			s.authCache = make(map[string]authCacheEntry)
+		}
+		s.authCache[username] = authCacheEntry{
+			passHash: passSum,
+			user:     user,
+			expires:  nowFunc().Add(authCacheTTL),
+		}
+	}
+	s.authCacheMu.Unlock()
 	return user, true, nil
 }
 
@@ -268,22 +367,39 @@ func (s *Store) SetUserPassword(ctx context.Context, username string, password s
 	if err != nil {
 		return err
 	}
-	return s.execUserUpdate(ctx, `
+	hash, err := hashPasswordCtx(ctx, password, salt)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+	if err := s.execUserUpdate(ctx, `
 		UPDATE users SET password_hash = ?, salt = ? WHERE username = ?
-	`, hashPassword(password, salt), salt, username)
+	`, hash, salt, username); err != nil {
+		return err
+	}
+	s.invalidateAuthCache(username)
+	return nil
 }
 
 // SetUserAdmin は管理者フラグを付け外しするんや。最後の管理者を
 // 降格させることはできへん (ErrLastAdmin や)。
 func (s *Store) SetUserAdmin(ctx context.Context, username string, isAdmin bool) error {
 	if isAdmin {
-		return s.execUserUpdate(ctx, `
+		if err := s.execUserUpdate(ctx, `
 			UPDATE users SET is_admin = 1 WHERE username = ?
-		`, username)
+		`, username); err != nil {
+			return err
+		}
+		s.invalidateAuthCache(username)
+		return nil
 	}
 	// 降格は条件付き UPDATE 1文でやるんや: 「最後の管理者か」の
 	// 確認と更新を分けたら、並行降格で管理者ゼロにできてまう
 	// からな (WishList 06 二周目レビュー指摘7)。
+	// この分岐だけ execUserUpdate を通らへん直接 Exec やから、
+	// ここで writeMu を取るんや（昇格パスは execUserUpdate 側が
+	// 取る。両方で取ったら二重ロックになるからな）。
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	var affected int64
 	_, err := retryOnLocked(ctx, func() (struct{}, error) {
 		return struct{}{}, func() error {
@@ -310,6 +426,7 @@ func (s *Store) SetUserAdmin(ctx context.Context, username string, isAdmin bool)
 		}
 		return ErrLastAdmin
 	}
+	s.invalidateAuthCache(username)
 	return nil
 }
 
@@ -320,18 +437,25 @@ func (s *Store) SetUserAdmin(ctx context.Context, username string, isAdmin bool)
 // cookie jar ファイルは投稿モジュール側のもんやからここでは
 // 触らへん (ファイルは残るけど、ユーザーがおらん以上使われへん)。
 func (s *Store) DeleteUser(ctx context.Context, username string) error {
-	tx, err := retryOnLocked(ctx, func() (*sql.Tx, error) {
-		return s.db.BeginTx(ctx, nil)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := retryOnLocked(ctx, func() (struct{}, error) {
+		return struct{}{}, s.deleteUserTx(ctx, username)
 	})
+	if err == nil {
+		s.invalidateAuthCache(username)
+	}
+	return err
+}
+
+func (s *Store) deleteUserTx(ctx context.Context, username string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin delete user tx: %w", err)
 	}
 	defer tx.Rollback()
 
-	for _, table := range []string{
-		"threads", "deleted_threads", "clients", "settings",
-		"account_extra_groups", "sync_logs",
-	} {
+	for _, table := range perUserTables {
 		if _, err := tx.ExecContext(ctx,
 			fmt.Sprintf(`DELETE FROM %s WHERE username = ?`, table), username); err != nil {
 			return fmt.Errorf("delete user data from %s: %w", table, err)
@@ -371,6 +495,8 @@ func (s *Store) DeleteUser(ctx context.Context, username string) error {
 }
 
 func (s *Store) execUserUpdate(ctx context.Context, query string, args ...any) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	var affected int64
 	_, err := retryOnLocked(ctx, func() (struct{}, error) {
 		return struct{}{}, func() error {
@@ -412,7 +538,7 @@ func (s *Store) BootstrapLegacyAdmin(ctx context.Context, username string, passw
 		return err
 	}
 	if !found {
-		if err := s.CreateUser(ctx, username, password, true); err != nil {
+		if err := s.createUser(ctx, username, password, true, false); err != nil {
 			return fmt.Errorf("bootstrap legacy admin: %w", err)
 		}
 	} else if !user.IsAdmin {
@@ -452,26 +578,29 @@ func (s *Store) BootstrapLegacyAdmin(ctx context.Context, username string, passw
 	if !legacyExists {
 		return nil
 	}
-	tx, err := retryOnLocked(ctx, func() (*sql.Tx, error) {
-		return s.db.BeginTx(ctx, nil)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err = retryOnLocked(ctx, func() (struct{}, error) {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return struct{}{}, fmt.Errorf("begin legacy settings tx: %w", err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO settings (username, key, value)
+			SELECT ?, key, value FROM settings_legacy
+		`, username); err != nil {
+			return struct{}{}, fmt.Errorf("assign legacy settings: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DROP TABLE settings_legacy`); err != nil {
+			return struct{}{}, fmt.Errorf("drop legacy settings: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return struct{}{}, fmt.Errorf("commit legacy settings: %w", err)
+		}
+		return struct{}{}, nil
 	})
-	if err != nil {
-		return fmt.Errorf("begin legacy settings tx: %w", err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO settings (username, key, value)
-		SELECT ?, key, value FROM settings_legacy
-	`, username); err != nil {
-		return fmt.Errorf("assign legacy settings: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DROP TABLE settings_legacy`); err != nil {
-		return fmt.Errorf("drop legacy settings: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit legacy settings: %w", err)
-	}
-	return nil
+	return err
 }
 
 func isUniqueConstraintError(err error) bool {

@@ -22,17 +22,14 @@ import (
 // ログも出す: この設定のせいでページが落ちるようなことは
 // 絶対あかんで
 
-// FontSizeSteps は設定フォームが出す選択肢や: 今のサイズ
-// (100%) から 50% まで 10% 刻みやで
-var FontSizeSteps = []int{100, 90, 80, 70, 60, 50}
-
 // fontScaleStyle はルートのフォントサイズをブラウザ既定の
 // percent に拡縮する <style> 断片を作るやつや。値は対応
 // 範囲にクランプされるから、保存されたどんな数字から
-// 作っても安全やで
+// 作っても安全やで。id を付けとるのは、スレ画面が bfcache
+// 復元時に中身を書き換えるためや (M1 案 B-1)。
 func fontScaleStyle(percent int) template.HTML {
 	return template.HTML(fmt.Sprintf(
-		"<style>html { font-size: %d%%; }</style>",
+		"<style id=\"font-scale-style\">html { font-size: %d%%; }</style>",
 		store.ClampFontSizePercent(percent)))
 }
 

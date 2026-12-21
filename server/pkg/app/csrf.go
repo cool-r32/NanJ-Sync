@@ -31,9 +31,10 @@ import (
 )
 
 const (
-	csrfCookieName = "nanjsync_csrf"
-	csrfHeaderName = "X-CSRF-Token"
-	csrfFormField  = "csrf"
+	csrfCookieName   = "nanjsync_csrf"
+	csrfHeaderName   = "X-CSRF-Token"
+	csrfFormField    = "csrf"
+	maxFormBodyBytes = 2 << 20 // WebUI フォーム送信の上限 (2 MiB)
 )
 
 type csrfContextKey struct{}
@@ -66,6 +67,7 @@ func ensureCSRFToken(w http.ResponseWriter, r *http.Request) (string, error) {
 		Name:     csrfCookieName,
 		Value:    token,
 		Path:     "/",
+		Secure:   r.TLS != nil,
 		SameSite: http.SameSiteStrictMode,
 	})
 	return token, nil
@@ -116,6 +118,14 @@ func (s *Server) csrfProtect(next http.Handler) http.Handler {
 			// を見るんや (viewer の既読進行・表示モード保存、
 			// thumb の外部取得・キャッシュ書き込みや)。
 		default:
+			// WebUI はファイルアップロードを受け付けへん。未認証の
+			// multipart/form-data でメモリ・一時ファイルを枯渇させる攻撃を
+			// 防ぐため先に弾き、通常フォームもサイズ上限をかけるで。
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "multipart/") {
+				http.Error(w, http.StatusText(http.StatusUnsupportedMediaType), http.StatusUnsupportedMediaType)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, maxFormBodyBytes)
 			if !validCSRFToken(r) {
 				http.Error(w, "CSRF トークンが合わへんのや。画面を開き直してや", http.StatusForbidden)
 				return

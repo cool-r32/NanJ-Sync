@@ -254,19 +254,21 @@ func TestHandleAdminPageListsInDisplayOrder(t *testing.T) {
 	}
 	body := rec.Body.String()
 
-	// 描画された全順序や：☆ が先（1005）、そのあと ★
-	// グループが純粋なタイトル順 — Aardvark（greta ホスト）、Alpha、
-	// Middle（game 板）、Zulu — で、既読と未読のスレが
-	// 混ざり合って、最後に ★★★ や。見出しは Dir ごとに1つやで。
+	// 描画された全順序や：全部未分類 (フォルダ1つ) の中で、☆ が先
+	// （1005）、そのあと ★ グループが純粋なタイトル順 —
+	// Aardvark（greta ホスト）、Alpha、Middle（game 板）、Zulu —
+	// で、既読と未読のスレが混ざり合って、最後に ★★★ や。
+	// 見出しは Dir ごとに1つやで。
 	wantSequence := []string{
-		`<tr class="dir-group-header"><td colspan="8">☆</td></tr>`,
+		`<div class="folder-group-header"><span class="folder-name">📁 未分類 (6件)</span></div>`,
+		`<div class="dir-group-header">☆</div>`,
 		egg + "game/1005/",
-		`<tr class="dir-group-header"><td colspan="8">★</td></tr>`,
+		`<div class="dir-group-header">★</div>`,
 		greta + "software/1006/",
 		egg + "software/1003/",
 		egg + "game/1004/",
 		egg + "software/1002/",
-		`<tr class="dir-group-header"><td colspan="8">★★★</td></tr>`,
+		`<div class="dir-group-header">★★★</div>`,
 		egg + "software/1001/",
 	}
 	prev := -1

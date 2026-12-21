@@ -72,13 +72,10 @@ func TestHandleThreadViewFloatingBarNormalMode(t *testing.T) {
 // （バーは昔スクロールしとって、端のリンクの auto マージンで中央寄せして、
 // 一番左のリンクがスクロール領域の中に残るようにしとったんや。セグメント
 // レイアウトは、全リンクを構造的に収めることで、その仕掛けを
-// 要らんようにしとる。）フォントサイズはビューポートでスケールするで：
-// 一番幅広いラベル（← 前の未読や /
-// 次の未読や →）は Noto Sans CJK bold で 6.23em あるんや（CJK の
-// 全グリフと矢印はちょうど 1em、スペースは約 0.23em や）。せやから
-// 一番詰まったバー — 360px ビューポートで7セグメント、各 51.4px — は
-// そこで clamp の下限 8px に収まって（約 49.8px）、広い画面では
-// 0.9rem のキャップが引き継ぐんや。
+// 要らんようにしとる。）フォントサイズはタブバーと同じ
+// 0.92rem 固定や（上部統一 §2.4.7 D-11 (a)）：昔の
+// clamp(0.5rem, 2.2vw, 0.9rem)（ビューポートで伸縮）は
+// タブバーと揃えるために置き換えた。
 func TestFloatingBarTabStyleSegments(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -91,10 +88,12 @@ func TestFloatingBarTabStyleSegments(t *testing.T) {
 
 	// セグメント構造や：等分、ゼロまで縮小可能、
 	// 中央寄せラベル、極細の区切り線 — タブバーの形やで。
+	// フォントサイズの期待値は clamp(...) から 0.92rem に更新した
+	// （上部統一 §2.4.7・§4.2：フロートバーをタブバーに揃えるため）。
 	for _, marker := range []string{
 		"nav.floatbar a { flex: 1 1 0; min-width: 0;",
 		"nav.floatbar a + a { border-left: 1px solid var(--line); }",
-		"font-size: clamp(0.5rem, 2.2vw, 0.9rem)",
+		"font-size: 0.92rem",
 	} {
 		if !strings.Contains(body, marker) {
 			t.Fatalf("floating bar should be laid out as tab-style segments (missing %q)", marker)

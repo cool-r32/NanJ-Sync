@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/romtenma/monasync/pkg/safehttp"
 )
 
 // donguri.go は 5ch のどんぐりシステムの警備員●（Gmail 登録）
@@ -122,11 +124,12 @@ type Donguri struct {
 	sessionTTL   time.Duration
 	loginBackoff time.Duration
 
-	mu         sync.Mutex
-	acorn      string    // ログインで取得した最後の acorn やで
-	acornAt    time.Time // acorn を取得した時刻やで
-	retryAfter time.Time // この瞬間まではログイン試行はせんのやで
-	staticDead bool      // 手動 acorn が枯れたと分かった印や。もう提示せんのやで
+	mu            sync.Mutex
+	acorn         string        // ログインで取得した最後の acorn やで
+	acornAt       time.Time     // acorn を取得した時刻やで
+	retryAfter    time.Time     // この瞬間まではログイン試行はせんのやで
+	staticDead    bool          // 手動 acorn が枯れたと分かった印や。もう提示せんのやで
+	loginInflight chan struct{} // ログイン I/O 中に mu を握りっぱなしにせんための待機チャネルや
 }
 
 // NewDonguri はプロバイダを構築するんやで。設定がセッションを
@@ -194,62 +197,104 @@ func (d *Donguri) ua() string {
 // 送り続けたらエラーが続くからな。その後は自動ログインへ
 // 落ちるんや。認証情報が無かったら、運営者が環境変数を
 // 貼り直して再起動するまで、警備員○投稿へ劣化するんや。
+var errDonguriBudgetOrCanceled = errors.New("donguri: caller canceled or insufficient budget")
+
 func (d *Donguri) session(ctx context.Context) (acorn string, ok bool) {
 	if !d.Enabled() {
 		return "", false
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.static != "" && !d.staticDead {
-		return d.static, true
+	for {
+		d.mu.Lock()
+		if d.static != "" && !d.staticDead {
+			acorn := d.static
+			d.mu.Unlock()
+			return acorn, true
+		}
+		if d.email == "" || d.password == "" {
+			d.mu.Unlock()
+			return "", false
+		}
+		now := d.now()
+		if d.acorn != "" && now.Sub(d.acornAt) < d.sessionTTL {
+			acorn := d.acorn
+			d.mu.Unlock()
+			return acorn, true
+		}
+		if now.Before(d.retryAfter) {
+			d.mu.Unlock()
+			return "", false
+		}
+		if wait := d.loginInflight; wait != nil {
+			d.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return "", false
+			}
+		}
+		done := make(chan struct{})
+		d.loginInflight = done
+		d.mu.Unlock()
+
+		return d.runLogin(ctx, done)
 	}
-	if d.email == "" || d.password == "" {
-		// 手動 acorn が枯れて、自動ログインの認証情報も無いんや。
-		// 警備員○投稿へ劣化するんやで。
-		return "", false
-	}
-	now := d.now()
-	if d.acorn != "" && now.Sub(d.acornAt) < d.sessionTTL {
-		return d.acorn, true
-	}
-	if now.Before(d.retryAfter) {
-		return "", false
-	}
+}
+
+func (d *Donguri) runLogin(ctx context.Context, done chan struct{}) (string, bool) {
+	completed := false
+	defer func() {
+		if !completed {
+			d.mu.Lock()
+			if d.loginInflight == done {
+				d.loginInflight = nil
+			}
+			close(done)
+			d.mu.Unlock()
+		}
+	}()
+
 	acorn, err := d.login(ctx)
+
+	d.mu.Lock()
+	d.loginInflight = nil
 	if err != nil {
-		d.retryAfter = now.Add(d.loginBackoff)
-		// わざわざ静的な文言やで。エラーは既にサニタイズされとるし、
-		// アカウントの識別子はどっちみちログの外に留まるんやで。
-		log.Printf("post donguri: ログインに失敗したわ。警備員●セッションなしで投稿するで")
+		if !errors.Is(err, errDonguriBudgetOrCanceled) && ctx.Err() == nil {
+			d.retryAfter = d.now().Add(d.loginBackoff)
+			log.Printf("post donguri: ログインに失敗したわ。警備員●セッションなしで投稿するで")
+		}
+		close(done)
+		completed = true
+		d.mu.Unlock()
 		return "", false
 	}
 	d.acorn = acorn
 	d.acornAt = d.now()
+	close(done)
+	completed = true
+	d.mu.Unlock()
 	return acorn, true
 }
 
-// invalidate は、bbs.cgi が投稿に [broken_acorn]（どんぐりが
-// 枯れた）エラーで答えた後にキャッシュ済み acorn を忘れるんやで。
-// 次の投稿はまたログインするんや。枯れた acorn が発行された
-// ばっかりの場合を除いてな。その場合は再ログインがバックオフで
-// ペーシングされるんや。アカウント側の問題（パスワード変更とかや）が
-// 全投稿をログイン試行に化けさせんようにな。手動 acorn の場合は
-// 枯れた印を付けて提示を止めるんやで。枯れた cookie を送り
-// 続けるより、警備員○で書ける方がましやからな。自動ログインの
-// 認証情報も設定されとったら、次の投稿からそっちへ落ちるんや。
-func (d *Donguri) invalidate() {
+func (d *Donguri) invalidate(rejected string) {
 	if d == nil {
 		return
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.static != "" && !d.staticDead {
+		if rejected != "" && d.static != rejected {
+			return
+		}
 		d.staticDead = true
 		if d.email != "" && d.password != "" {
 			log.Printf("post donguri: 手動登録の acorn が枯れとるみたいや。自動ログインへ切り替えるで")
 		} else {
 			log.Printf("post donguri: 手動登録の acorn が枯れとるみたいや。提示を止めるで（環境変数を貼り直して再起動してや）")
 		}
+		return
+	}
+	if rejected != "" && d.acorn != rejected {
 		return
 	}
 	if d.acorn != "" && d.now().Sub(d.acornAt) < d.loginBackoff {
@@ -295,11 +340,14 @@ func (d *Donguri) login(ctx context.Context) (string, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		remaining := time.Until(deadline)
 		if remaining <= donguriPostReserve {
-			return "", errDonguriLogin
+			return "", errDonguriBudgetOrCanceled
 		}
 		if budget := remaining - donguriPostReserve; budget < timeout {
 			timeout = budget
 		}
+	}
+	if ctx.Err() != nil {
+		return "", errDonguriBudgetOrCanceled
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -307,14 +355,19 @@ func (d *Donguri) login(ctx context.Context) (string, error) {
 	form := "email=" + url.QueryEscape(d.email) +
 		"&pass=" + url.QueryEscape(d.password)
 
+	origin := donguriOrigin
+	if loginURL.Host != "" && d.loginURL != DefaultDonguriLoginURL && !isLoopbackHost(loginURL.Hostname()) {
+		origin = loginURL.Scheme + "://" + loginURL.Host
+	}
+
 	client := d.loginClient()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.loginURL, strings.NewReader(form))
 	if err != nil {
 		return "", errDonguriLogin
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", donguriOrigin)
-	req.Header.Set("Referer", donguriOrigin+"/")
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Referer", origin+"/")
 	req.Header.Set("User-Agent", d.ua())
 
 	resp, err := client.Do(req)
@@ -351,7 +404,11 @@ func (d *Donguri) loginClient() *http.Client {
 		client.CheckRedirect = noRedirect
 		return &client
 	}
-	return &http.Client{CheckRedirect: noRedirect}
+	return safehttp.NewClient(safehttp.Options{
+		Transport:        getSharedPostTransport(),
+		MaxRedirects:     -1,
+		AllowPrivateFunc: func() bool { return testAllowLoopback },
+	})
 }
 
 // donguriBroken は、bbs.cgi ページがどんぐりの枯れ

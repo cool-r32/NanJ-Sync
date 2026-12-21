@@ -55,7 +55,7 @@ type ShitarabaLocation struct {
 // セグメントはフリーテキストやからな。
 func ParseShitarabaURL(threadURL string) (ShitarabaLocation, bool) {
 	parsed, err := neturl.Parse(strings.TrimSpace(threadURL))
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	if err != nil || !isValidHTTPURL(parsed) {
 		return ShitarabaLocation{}, false
 	}
 	if !strings.EqualFold(parsed.Host, ShitarabaHost) {
@@ -66,7 +66,7 @@ func ParseShitarabaURL(threadURL string) (ShitarabaLocation, bool) {
 		return ShitarabaLocation{}, false
 	}
 	category, board, key := segments[idx+1], segments[idx+2], segments[idx+3]
-	if category == "" || !isAllDigits(board) || !isAllDigits(key) {
+	if !isValidSegment(category) || !isAllDigits(board) || !isAllDigits(key) {
 		return ShitarabaLocation{}, false
 	}
 	return ShitarabaLocation{
@@ -83,6 +83,16 @@ func ParseShitarabaURL(threadURL string) (ShitarabaLocation, bool) {
 func IsShitarabaURL(threadURL string) bool {
 	_, ok := ParseShitarabaURL(threadURL)
 	return ok
+}
+
+// IsShitarabaHost は URL のホストが したらば (jbbs.shitaraba.net) かどうかを
+// 返すやつや。板トップ URL を 5ch 新規スレ立て等から確実に弾くために使うで。
+func IsShitarabaHost(rawURL string) bool {
+	parsed, err := neturl.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !isValidHTTPURL(parsed) {
+		return false
+	}
+	return strings.EqualFold(parsed.Hostname(), ShitarabaHost)
 }
 
 func isAllDigits(s string) bool {
@@ -122,7 +132,8 @@ func (l ShitarabaLocation) ThreadURL(key string) string {
 // ソースが したらば スレ URL やないときか、キーが空のときは
 // ok は false やで。
 func ShitarabaThreadURL(sourceThreadURL, key string) (string, bool) {
-	if strings.TrimSpace(key) == "" {
+	key = strings.TrimSpace(key)
+	if !isAllDigits(key) {
 		return "", false
 	}
 	loc, ok := ParseShitarabaURL(sourceThreadURL)
@@ -184,8 +195,10 @@ func ParseShitaraba(raw []byte) *Thread {
 		// レス行は自身の（正の）レス番号で始まるんや；それ以外 —
 		// ERROR 報告行、壊れた行 — はレスやあらへんからスキップや。
 		// 番号はレス自身のやつや：上の番号付けの注記を見てや。
+		// 異常に大きいレス番号が下流の配列確保や表示を破壊せんよう上限を設けるで。
+		const maxShitarabaPostNumber = 100000
 		field, err := strconv.Atoi(strings.TrimSpace(parts[0]))
-		if err != nil || field <= 0 {
+		if err != nil || field <= 0 || field > maxShitarabaPostNumber {
 			continue
 		}
 		number := field

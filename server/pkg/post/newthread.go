@@ -3,6 +3,7 @@ package post
 import (
 	"context"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -39,7 +40,7 @@ type newThreadInfo struct {
 // 成功したら Result.ThreadURL は新しいスレの URL になるで。
 func (s *Service) CreateThread(ctx context.Context, boardURL, subject, name, mail, message string, opts PostOptions) (*Result, error) {
 	loc, ok := dat.ParseBoardURL(boardURL)
-	if !ok || dat.IsShitarabaURL(boardURL) {
+	if !ok || dat.IsShitarabaURL(boardURL) || dat.IsShitarabaHost(boardURL) {
 		return nil, fmt.Errorf("board URL %q is not a 5ch board this module can create threads on", boardURL)
 	}
 	if strings.TrimSpace(subject) == "" {
@@ -48,6 +49,11 @@ func (s *Service) CreateThread(ctx context.Context, boardURL, subject, name, mai
 	if strings.TrimSpace(message) == "" {
 		return nil, fmt.Errorf("thread message must not be empty")
 	}
+	// 3段階の外部通信が http.Server.WriteTimeout (15s) を大きく超過せんよう
+	// CreateThread 全体で共通のデッドラインを共有するで。
+	ctx, cancel := context.WithTimeout(ctx, s.timeout())
+	defer cancel()
+
 	bbsURL, fields, err := s.fetchNewThreadForm(ctx, boardURL, subject, name, mail, message)
 	if err != nil {
 		return nil, err
@@ -90,84 +96,42 @@ func (s *Service) fetchNewThreadForm(ctx context.Context, boardURL, subject, nam
 	return extractNewThreadForm(dat.DecodeSJIS(raw), boardURL, subject, name, mail, message)
 }
 
-var textareaTagPattern = quotedTagPattern("textarea")
-
-// extractNewThreadForm は板ページの HTML から新規スレッド作成
-// フォームを抜くやつや。subject 欄を持つ最初の <form> を
-// 対象にする (確認フォームと違って action が bbs.cgi やない
-// フォームは跳ばすんや)。欄は inputPattern と textarea を
-// 文書順に辿って、配信された順序のまま返す。タイトル/名前/
-// メール/本文は読み手の値で差し替えるんや。
 func extractNewThreadForm(page, boardURL, subject, name, mail, message string) (string, []formField, error) {
 	base, err := url.Parse(boardURL)
 	if err != nil {
 		return "", nil, fmt.Errorf("parse board URL: %w", err)
 	}
-	var action string
-	formOpenEnd := -1
-	for _, loc := range formTagPattern.FindAllStringIndex(page, -1) {
-		tag := page[loc[0]:loc[1]]
-		if strings.HasPrefix(strings.ToLower(tag), "</") {
-			continue
-		}
-		region := page[loc[1]:]
-		if end := formTagPattern.FindStringIndex(region); end != nil &&
-			strings.HasPrefix(strings.ToLower(region[end[0]:end[1]]), "</") {
-			region = region[:end[0]]
-		}
-		if !strings.Contains(strings.ToLower(region), `name="subject"`) &&
-			!strings.Contains(strings.ToLower(region), `name='subject'`) {
-			continue
-		}
-		resolved, err := resolveAction(base, parseAttrs(tag)["action"])
-		if err != nil || !strings.Contains(resolved, "bbs.cgi") {
-			continue
-		}
-		action, formOpenEnd = resolved, loc[1]
-		break
-	}
-	if formOpenEnd < 0 {
-		return "", nil, fmt.Errorf("board page has no new-thread form")
-	}
-	region := page[formOpenEnd:]
-	if end := formTagPattern.FindStringIndex(region); end != nil &&
-		strings.HasPrefix(strings.ToLower(region[end[0]:end[1]]), "</") {
-		region = region[:end[0]]
-	}
-	// MESSAGE は textarea や (inputPattern だけやと拾えへん)。
-	// 配信フォームでは最後尾やから、input の並びの後ろに足すんや。
-	fields, _ := extractFormFields(region)
-	messageSeen := false
-	for _, field := range fields {
-		if field.Name == "MESSAGE" {
-			messageSeen = true
-		}
-	}
-	if !messageSeen {
-		for _, loc := range textareaTagPattern.FindAllStringIndex(region, -1) {
-			tag := region[loc[0]:loc[1]]
-			if strings.HasPrefix(strings.ToLower(tag), "</") {
-				continue
-			}
-			if parseAttrs(tag)["name"] == "MESSAGE" {
-				fields = append(fields, formField{Name: "MESSAGE", Value: ""})
+	for _, form := range extractHTMLForms(page) {
+		hasSubject := false
+		for _, field := range form.fields {
+			if field.Name == "subject" {
+				hasSubject = true
 				break
 			}
 		}
-	}
-	for i := range fields {
-		switch fields[i].Name {
-		case "subject":
-			fields[i].Value = subject
-		case "FROM":
-			fields[i].Value = name
-		case "mail":
-			fields[i].Value = mail
-		case "MESSAGE":
-			fields[i].Value = message
+		if !hasSubject {
+			continue
 		}
+		action, ok := validateSameHostAction(base, form.action, isBBSCGIPath)
+		if !ok {
+			continue
+		}
+		fields := append([]formField(nil), form.fields...)
+		for i := range fields {
+			switch fields[i].Name {
+			case "subject":
+				fields[i].Value = subject
+			case "FROM":
+				fields[i].Value = name
+			case "mail":
+				fields[i].Value = mail
+			case "MESSAGE":
+				fields[i].Value = message
+			}
+		}
+		return action, fields, nil
 	}
-	return action, fields, nil
+	return "", nil, fmt.Errorf("board page has no new-thread form")
 }
 
 // newThreadLinkPattern は成功ページから新しいスレへのリンクを
@@ -226,10 +190,18 @@ func (s *Service) resolveNewThreadSubject(ctx context.Context, nt *newThreadInfo
 	if len(raw) > maxResponseSize {
 		return "", fmt.Errorf("subject.txt exceeds %d bytes", maxResponseSize)
 	}
+	// 5ch は送信時に SJIS 変換（〜→～、非対応文字→&#...;）と前後空白の正規化を
+	// 行うため、比較側も同じラウンドトリップ正規化で照合するで。
+	wantSubject := strings.TrimSpace(nt.subject)
+	wantNormalized := wantSubject
+	if enc, err := EncodeSJIS(wantSubject); err == nil {
+		wantNormalized = strings.TrimSpace(html.UnescapeString(dat.DecodeSJIS(enc)))
+	}
 	var bestKey string
 	var bestNum int64 = -1
 	for _, thread := range dat.ParseSubject(raw) {
-		if thread.Title != nt.subject {
+		gotTitle := strings.TrimSpace(thread.Title)
+		if gotTitle != wantSubject && gotTitle != wantNormalized {
 			continue
 		}
 		num, err := strconv.ParseInt(thread.Key, 10, 64)

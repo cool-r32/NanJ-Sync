@@ -243,17 +243,105 @@ func TestAdminPageShowsUnreadBadgeAndFreshButton(t *testing.T) {
 	}
 	body := rec.Body.String()
 	if !strings.Contains(body, `data-sort-key="unread"`) {
-		t.Fatal("admin page should have the Unread column")
+		t.Fatal("admin page should have the Unread sort button")
 	}
 	// （描画された <span> 形式で数えるやつや：裸のクラス名はページの
 	// CSS と保存スクリプトにも出てくるからな。）
 	if got := strings.Count(body, `<span class="unread-badge">3</span>`); got != 2 {
 		t.Fatalf("unread badges showing 3 = %d, want 2 (threads B and C)", got)
 	}
-	if got := strings.Count(body, `class="thread-row has-unread"`); got != 2 {
-		t.Fatalf("has-unread rows = %d, want 2", got)
+	if got := strings.Count(body, `class="thread-card has-unread"`); got != 2 {
+		t.Fatalf("has-unread cards = %d, want 2", got)
 	}
 	if !strings.Contains(body, "新着チェック") {
 		t.Fatal("admin page should show the fresh-check button when DAT is available")
+	}
+}
+
+// isFreshDBLockedError は DB ロック失敗の文言だけ拾うんや。
+func TestIsFreshDBLockedError(t *testing.T) {
+	locked := []string{
+		"update thread: database is locked (5) (SQLITE_BUSY)",
+		"database is locked",
+		"SQLITE_BUSY",
+	}
+	for _, msg := range locked {
+		if !isFreshDBLockedError(errors.New(msg)) {
+			t.Fatalf("isFreshDBLockedError(%q) = false, want true", msg)
+		}
+	}
+	notLocked := []error{
+		nil,
+		errors.New("boom"),
+		errors.New("sql: database is closed"),
+		errors.New("context canceled"),
+	}
+	for _, err := range notLocked {
+		if isFreshDBLockedError(err) {
+			t.Fatalf("isFreshDBLockedError(%v) = true, want false", err)
+		}
+	}
+}
+
+// applyFreshOutcome は DB エラーを Failed の合計に残したまま、
+// FailedDB にも数えるんや。Stale・fetch 失敗は Failed だけやで。
+func TestApplyFreshOutcome(t *testing.T) {
+	var st freshCheckStatus
+	applyFreshOutcome(&st, freshOutcomeNew)
+	applyFreshOutcome(&st, freshOutcomeFailed)
+	applyFreshOutcome(&st, freshOutcomeDBError)
+	applyFreshOutcome(&st, freshOutcomeNone)
+	if st.Checked != 4 {
+		t.Fatalf("checked = %d, want 4", st.Checked)
+	}
+	if st.WithNew != 1 {
+		t.Fatalf("with_new = %d, want 1", st.WithNew)
+	}
+	if st.Failed != 2 {
+		t.Fatalf("failed = %d, want 2 (failed + db error)", st.Failed)
+	}
+	if st.FailedDB != 1 {
+		t.Fatalf("failed_db = %d, want 1", st.FailedDB)
+	}
+	// Failed は合計のままや：FailedDB はその内数やで。
+	if st.FailedDB > st.Failed {
+		t.Fatalf("failed_db (%d) must not exceed failed (%d)", st.FailedDB, st.Failed)
+	}
+}
+
+// 新着チェック結果の表示は、DB エラーがあるときだけその件数を出すんや。
+// DB エラーが 0 のときは今まで通りの表示になるで。
+func TestFreshResultShowsDBErrorCount(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	srv.dat = stubDatFetcher{result: sampleDatResult()}
+	seedNeighborThreads(t, srv)
+
+	getBody := func() string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		rec := httptest.NewRecorder()
+		srv.handleAdminPage(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		return rec.Body.String()
+	}
+
+	srv.fresh = map[string]freshCheckStatus{
+		"user": {EverRan: true, Total: 5, Checked: 5, WithNew: 1, Failed: 2, FailedDB: 1},
+	}
+	if body := getBody(); !strings.Contains(body, "うち 1 件は DB の問題やった") {
+		t.Fatalf("admin page should show the DB error count, got:\n%s", body)
+	}
+
+	srv.fresh = map[string]freshCheckStatus{
+		"user": {EverRan: true, Total: 5, Checked: 5, WithNew: 1, Failed: 2, FailedDB: 0},
+	}
+	if body := getBody(); strings.Contains(body, "DB の問題") {
+		t.Fatalf("admin page should not mention DB errors when FailedDB is 0, got:\n%s", body)
 	}
 }

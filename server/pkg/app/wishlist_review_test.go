@@ -19,7 +19,7 @@ import (
 	"github.com/romtenma/monasync/pkg/post"
 )
 
-const probeFontRule = "<style>html { font-size: 50%; }</style>"
+const probeFontRule = "<style id=\"font-scale-style\">html { font-size: 50%; }</style>"
 
 func probeGet(t *testing.T, handler http.HandlerFunc, path string) (int, string) {
 	t.Helper()

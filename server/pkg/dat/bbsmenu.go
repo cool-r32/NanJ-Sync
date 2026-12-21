@@ -2,6 +2,7 @@ package dat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -58,10 +59,19 @@ const DefaultMenuTTL = 24 * time.Hour
 // 見られる死んだスレ全部がメニューリクエスト1件ずつ食ってまうで。
 const menuRetryInterval = 10 * time.Minute
 
-// maxMenuSize は bbsmenu.html ダウンロードの上限や（ほんで、
-// 再利用されて板の移転告知ページの上限でもあるで）。本物の
-// メニューは数百 KB や；これは余裕をたっぷり残しとるんや。
-const maxMenuSize = 8 << 20
+const (
+	// maxMenuSize は bbsmenu.html ダウンロードの上限や。
+	maxMenuSize = 8 << 20
+	// menuFetchTimeout はメニュー / 板移転ページ 1 回の取得上限や。
+	menuFetchTimeout = 10 * time.Second
+	// maxCachedMenus はプロセス内に保持する BBS メニュー URL 数の上限や。
+	maxCachedMenus = 32
+)
+
+type menuInflightCall struct {
+	done  chan struct{}
+	entry menuCacheEntry
+}
 
 // resolvedMove は覚えた板移転1件分や：マップキーの場所に
 // 前おった板は、今は loc におるんや。
@@ -77,10 +87,10 @@ type resolvedMove struct {
 // ただのゴミ — ではデフォルトにフォールバックするんや。
 func ValidMenuURL(raw string) bool {
 	parsed, err := neturl.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Host == "" {
+	if err != nil || !isValidHTTPURL(parsed) {
 		return false
 	}
-	return parsed.Scheme == "http" || parsed.Scheme == "https"
+	return true
 }
 
 // MaxMenuURLs は一度に設定できる BBS メニューの場所の数や
@@ -175,10 +185,18 @@ func (f *Fetcher) forgetLocation(loc Location) {
 func (f *Fetcher) rememberLocation(from, to Location) {
 	f.moveMu.Lock()
 	defer f.moveMu.Unlock()
+	now := time.Now()
+	ttl := f.menuTTL()
 	if f.resolved == nil {
 		f.resolved = make(map[string]resolvedMove)
+	} else {
+		for k, v := range f.resolved {
+			if now.Sub(v.at) > ttl {
+				delete(f.resolved, k)
+			}
+		}
 	}
-	f.resolved[moveKey(from)] = resolvedMove{loc: to, at: time.Now()}
+	f.resolved[moveKey(from)] = resolvedMove{loc: to, at: now}
 }
 
 // resolveBoardFrom は loc が指す板の現在のホームを見つけるやつや。
@@ -212,16 +230,27 @@ func (f *Fetcher) resolveBoardFrom(ctx context.Context, loc Location, excludeHos
 	for _, menu := range f.boardMenus(ctx) {
 		candidates = append(candidates, menu[loc.Board]...)
 	}
-	if current, ok := pickBoardHome(candidates, loc, excludeHost); ok {
-		moved := Location{Scheme: current.Scheme, Host: current.Host, Board: loc.Board, Key: loc.Key}
-		f.rememberLocation(loc, moved)
-		return moved, true
+	// メニューが現行ホスト (loc.Host) 自身にその板がまだ存在すると示しとる場合、
+	// メニュー由来の他ネットワーク同名板への誤誘導（pickBoardHome）は避けるで。
+	// ただし 24h キャッシュが古くて実際に移転済みの場合もあるから、
+	// 同一ネットワークファミリー限定の trackBoardMove にはフォールスルーするんや。
+	locInMenu := false
+	for _, c := range candidates {
+		if c.Host == loc.Host && c.Host != excludeHost {
+			locInMenu = true
+			break
+		}
+	}
+	if !locInMenu {
+		if current, ok := pickBoardHome(candidates, loc, excludeHost); ok {
+			moved := Location{Scheme: current.Scheme, Host: current.Host, Board: loc.Board, Key: loc.Key}
+			return moved, true
+		}
 	}
 
 	// (2) 板トップページ自身や：別のホストへのリダイレクトか、
 	// 板の新しいホームへリンクする告知ページやで。
 	if moved, ok := f.trackBoardMove(ctx, loc, excludeHost); ok {
-		f.rememberLocation(loc, moved)
 		return moved, true
 	}
 	return Location{}, false
@@ -236,90 +265,167 @@ type menuCacheEntry struct {
 	categories []MenuCategory        // 同じメニューの閲覧形式や（WishList 05）
 	fetchedAt  time.Time             // 最後に成功した取得や
 	failAt     time.Time             // 最後に失敗した取得や（リトライをレート制限するで）
+	lastUsedAt time.Time             // LRU 追い出し用の最終利用時刻や
 }
 
-// refreshMenuLocked はメニュー URL 1件のキャッシュエントリを
-// 返すやつや。まだ取得されたことが無いときか、キャッシュコピーが
-// TTL を超えて古くなったときに取得するで。設定に現れる URL は
-// 初回使用時に取得するから、新しく設定されたメニューに別の
-// メニューの内容が出ることはあらへん（リスト以前のキャッシュが
-// 単一コピーをソース URL でキー付けしとったのも同じ理由や）。
-// 失敗した取得は、その URL 自身のキャッシュコピーを出し続けるで、
-// どれだけ古うてもな；失敗した試行は URL ごとにレート制限されるから、
-// 死んだメニューのコストはリトライ間隔あたり最大1リクエストや。
-// 呼び出し側は moveMu を保持しとる：解決はまれや（両方 404 の
-// パスでのみ起きるんや）、ほんで直列化することで、死んだスレの
-// バーストが同じメニューを並行して取得するのを防ぐんや。
-func (f *Fetcher) refreshMenuLocked(ctx context.Context, url string) *menuCacheEntry {
+// getOrRefreshMenu は moveMu をネットワーク I/O 中に保持せんよう、
+// URL 単位の in-flight チャネルで並行取得を束ねつつキャッシュを返すで。
+func (f *Fetcher) getOrRefreshMenu(ctx context.Context, url string) menuCacheEntry {
+	now := time.Now()
+	ttl := f.menuTTL()
+
+	f.moveMu.Lock()
 	if f.menus == nil {
 		f.menus = make(map[string]*menuCacheEntry)
 	}
 	entry := f.menus[url]
-	if entry == nil {
-		entry = &menuCacheEntry{}
-		f.menus[url] = entry
+	if entry != nil {
+		entry.lastUsedAt = now
+		if entry.boards != nil && now.Sub(entry.fetchedAt) <= ttl {
+			snap := *entry
+			f.moveMu.Unlock()
+			return snap
+		}
+		if !entry.failAt.IsZero() && now.Sub(entry.failAt) < menuRetryInterval {
+			snap := *entry
+			f.moveMu.Unlock()
+			return snap
+		}
+	}
+	if f.menuInflight == nil {
+		f.menuInflight = make(map[string]*menuInflightCall)
+	}
+	if inflight, ok := f.menuInflight[url]; ok {
+		f.moveMu.Unlock()
+		select {
+		case <-inflight.done:
+			return inflight.entry
+		case <-ctx.Done():
+			f.moveMu.Lock()
+			var snap menuCacheEntry
+			if cur := f.menus[url]; cur != nil {
+				snap = *cur
+			}
+			f.moveMu.Unlock()
+			return snap
+		}
 	}
 
-	now := time.Now()
-	if entry.boards != nil && now.Sub(entry.fetchedAt) <= f.menuTTL() {
-		return entry
-	}
-	if !entry.failAt.IsZero() && now.Sub(entry.failAt) < menuRetryInterval {
-		// このメニューそのものの取得が少し前に失敗したんや；もう一度
-		// 聞かんと、キャッシュされとるもんを出すで。
-		return entry
-	}
+	call := &menuInflightCall{done: make(chan struct{})}
+	f.menuInflight[url] = call
+	relocationPrimary := f.relocationMenuURLs()[0]
+	f.moveMu.Unlock()
 
-	boards, categories, err := f.fetchMenu(ctx, url)
-	if err != nil {
-		entry.failAt = now
-		// 古いコピーがあったらそれを出すで。
-		return entry
+	go func() {
+		bgCtx := context.WithoutCancel(ctx)
+		completed := false
+		defer func() {
+			if !completed {
+				f.moveMu.Lock()
+				delete(f.menuInflight, url)
+				close(call.done)
+				f.moveMu.Unlock()
+			}
+		}()
+
+		boards, categories, err := f.fetchMenu(bgCtx, url)
+		doneAt := time.Now()
+
+		f.moveMu.Lock()
+		delete(f.menuInflight, url)
+		entry := f.menus[url]
+		if err != nil {
+			// 未登録エントリのキャンセルで空エントリを作って有効キャッシュを追い出さへんで。
+			if entry == nil && errors.Is(err, context.Canceled) {
+				close(call.done)
+				completed = true
+				f.moveMu.Unlock()
+				return
+			}
+			if entry == nil {
+				if len(f.menus) >= maxCachedMenus {
+					f.evictOldestMenuLocked()
+				}
+				entry = &menuCacheEntry{}
+				f.menus[url] = entry
+			}
+			entry.lastUsedAt = doneAt
+			if !errors.Is(err, context.Canceled) {
+				entry.failAt = doneAt
+			}
+		} else {
+			if entry == nil {
+				if len(f.menus) >= maxCachedMenus {
+					f.evictOldestMenuLocked()
+				}
+				entry = &menuCacheEntry{}
+				f.menus[url] = entry
+			}
+			entry.lastUsedAt = doneAt
+			entry.boards = boards
+			entry.categories = categories
+			entry.fetchedAt = doneAt
+			entry.failAt = time.Time{}
+			if url == relocationPrimary {
+				f.lastRelocationBoards = boards
+			}
+		}
+		call.entry = *entry
+		close(call.done)
+		completed = true
+		f.moveMu.Unlock()
+	}()
+
+	select {
+	case <-call.done:
+		return call.entry
+	case <-ctx.Done():
+		f.moveMu.Lock()
+		var snap menuCacheEntry
+		if cur := f.menus[url]; cur != nil {
+			snap = *cur
+		}
+		f.moveMu.Unlock()
+		return snap
 	}
-	entry.boards = boards
-	entry.categories = categories
-	entry.fetchedAt = now
-	entry.failAt = time.Time{}
-	if url == f.relocationMenuURLs()[0] {
-		f.lastRelocationBoards = boards
-	}
-	return entry
 }
 
-// boardMenus は移転解決用メニューの板名 → 候補ホームの
-// マッピングを返すやつや。板移転の解決用やで (WishList 06:
-// デフォルトメニュー固定や、ユーザーの設定は使わへん)。
-// 取得できんくてキャッシュコピーも無いメニューは何も
-// 寄与せん。解決用メニューの古いコピー (lastRelocationBoards)
-// へフォールバックするのはええけど、ユーザーが閲覧した
-// メニューの結果は絶対に使わへんのや: フェッチャは全ユーザー
-// 共有やから、他人の閲覧が自分の移転解決先を左右したら
-// あかんのやで (WishList 06 二周目レビュー指摘4)。
-func (f *Fetcher) boardMenus(ctx context.Context) []map[string][]Location {
-	f.moveMu.Lock()
-	defer f.moveMu.Unlock()
+func (f *Fetcher) evictOldestMenuLocked() {
+	var oldestKey string
+	var oldestTime time.Time
+	for k, v := range f.menus {
+		if oldestKey == "" || v.lastUsedAt.Before(oldestTime) {
+			oldestKey = k
+			oldestTime = v.lastUsedAt
+		}
+	}
+	if oldestKey != "" {
+		delete(f.menus, oldestKey)
+	}
+}
 
+func (f *Fetcher) boardMenus(ctx context.Context) []map[string][]Location {
+	urls := f.relocationMenuURLs()
 	var menus []map[string][]Location
-	for _, url := range f.relocationMenuURLs() {
-		if entry := f.refreshMenuLocked(ctx, url); entry.boards != nil {
+	for _, url := range urls {
+		if entry := f.getOrRefreshMenu(ctx, url); entry.boards != nil {
 			menus = append(menus, entry.boards)
 		}
 	}
-	if len(menus) == 0 && f.lastRelocationBoards != nil {
-		menus = append(menus, f.lastRelocationBoards)
+	if len(menus) == 0 {
+		f.moveMu.Lock()
+		if f.lastRelocationBoards != nil {
+			menus = append(menus, f.lastRelocationBoards)
+		}
+		f.moveMu.Unlock()
 	}
 	return menus
 }
 
-// fetchMenu は url にある BBS メニューをダウンロードして
-// パースするやつや — 呼び出し側が渡したメニューの場所やから、
-// 飛行中に設定が変わっても、内容はまさにそのソースから取得されて
-// （後でそのソースのものとされる）んや。
-// 両方の形式をパースするで：解決が使う板名 → ホームの
-// マッピングと、メニューブラウザが表示するカテゴリ一覧
-// （WishList 05）や。
 func (f *Fetcher) fetchMenu(ctx context.Context, url string) (map[string][]Location, []MenuCategory, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	fetchCtx, cancel := context.WithTimeout(ctx, menuFetchTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("build menu request: %w", err)
 	}
@@ -346,32 +452,17 @@ func (f *Fetcher) fetchMenu(ctx context.Context, url string) (map[string][]Locat
 	return boards, ParseBBSMenuCategories(body), nil
 }
 
-// MenuSource は閲覧形式の設定済み BBS メニュー1件や
-// （WishList 10）：どこから来たかと、そのカテゴリ一覧や。
-// Failed は、メニューが取得できんくてキャッシュコピーも
-// 存在せんことを報告するんや；そのとき Categories は空やで。
-// 更新失敗の後に古いキャッシュコピーから出されたメニューは
-// 失敗やあらへん — その内容は本物や、古いだけや。
 type MenuSource struct {
 	URL        string
 	Categories []MenuCategory
 	Failed     bool
 }
 
-// fetchMenus は設定済みメニューを閲覧形式で返すやつや。
-// 設定順にメニューごとに1セクション、板移転の解決が維持する
-// 同じ URL ごとキャッシュを通してやで。1つのメニューの失敗が
-// 他を失敗させることは絶対にあらへん：それはそのセクションの
-// Failed フラグとして報告されるんや。全セクション失敗を見た
-// 呼び出し側だけが、古い「メニューが利用できん」状況におるんや。
 func (f *Fetcher) fetchMenus(ctx context.Context, configuredRaw string) []MenuSource {
 	urls := f.menuURLs(configuredRaw)
-	f.moveMu.Lock()
-	defer f.moveMu.Unlock()
-
 	sections := make([]MenuSource, 0, len(urls))
 	for _, url := range urls {
-		entry := f.refreshMenuLocked(ctx, url)
+		entry := f.getOrRefreshMenu(ctx, url)
 		section := MenuSource{URL: url, Categories: entry.categories}
 		if entry.boards == nil {
 			section.Failed = true
@@ -440,12 +531,11 @@ func parseBBSMenuAll(raw []byte) map[string][]Location {
 // 板名にドットが含まれることは絶対にあらへん。
 func boardLocationFromHref(href string) (Location, bool) {
 	parsed, err := neturl.Parse(strings.TrimSpace(href))
-	if err != nil || parsed.Host == "" ||
-		(parsed.Scheme != "http" && parsed.Scheme != "https") {
+	if err != nil || !isValidHTTPURL(parsed) || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return Location{}, false
 	}
 	board := strings.Trim(parsed.Path, "/")
-	if board == "" || strings.ContainsAny(board, "/.") {
+	if !isValidSegment(board) {
 		return Location{}, false
 	}
 	return Location{Scheme: parsed.Scheme, Host: parsed.Host, Board: board}, true
@@ -546,21 +636,43 @@ func ParseBBSMenuCategories(raw []byte) []MenuCategory {
 	return kept
 }
 
-// hostFamily はホストが属するネットワークを指すやつや：その
-// ドメインの第2レベルラベルを小文字化したもんやで（DNS は
-// 大文字小文字を区別せん；大文字のメニューエントリもそれでも
-// マッチせなあかん）。5ch.net と 5ch.io は同じファミリー
-// （"5ch"）や — ドメイン移行がネットワーク変更と読まれたら
-// あかんのや — 一方で bbspink.com（"bbspink"）は別のやつやで。
+var twoLabelPublicSuffixes = map[string]struct{}{
+	"co.jp": {}, "ne.jp": {}, "or.jp": {}, "ac.jp": {}, "go.jp": {},
+	"gr.jp": {}, "ed.jp": {}, "ad.jp": {}, "lg.jp": {},
+	"co.uk": {}, "org.uk": {}, "ac.uk": {},
+	"com.au": {}, "net.au": {}, "org.au": {},
+}
+
+// hostFamily はホストが属するネットワークを指すやつや。
+// 5ch.net / 5ch.io / 2ch.net は同一ファミリー ("5ch") とみなし、
+// それ以外は登録可能ドメイン (eTLD+1) 単位で比較するで。
+// これにより evil.5ch.xyz が 5ch になりすましたり、evil.co.jp が
+// good.co.jp に一致したりするのを防ぐんや。
 func hostFamily(host string) string {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	parts := strings.Split(strings.ToLower(host), ".")
-	if len(parts) < 2 {
-		return parts[0]
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if net.ParseIP(host) != nil {
+		return host
 	}
-	return parts[len(parts)-2]
+	parts := strings.Split(host, ".")
+	if len(parts) < 2 {
+		return host
+	}
+	suffix2 := parts[len(parts)-2] + "." + parts[len(parts)-1]
+	regDomain := suffix2
+	if len(parts) >= 3 {
+		if _, ok := twoLabelPublicSuffixes[suffix2]; ok {
+			regDomain = parts[len(parts)-3] + "." + suffix2
+		}
+	}
+	switch regDomain {
+	case "5ch.net", "5ch.io", "2ch.net":
+		return "5ch"
+	default:
+		return regDomain
+	}
 }
 
 // pickBoardHome は、その板名に対するメニューの候補ホームから、
@@ -599,7 +711,9 @@ func pickBoardHome(candidates []Location, loc Location, excludeHost string) (Loc
 // 失敗したホストで、二度と答えたらあかんやつや
 // （resolveBoardFrom を見てや）。
 func (f *Fetcher) trackBoardMove(ctx context.Context, loc Location, excludeHost string) (Location, bool) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, loc.BoardURL(), nil)
+	fetchCtx, cancel := context.WithTimeout(ctx, menuFetchTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, loc.BoardURL(), nil)
 	if err != nil {
 		return Location{}, false
 	}
@@ -610,9 +724,13 @@ func (f *Fetcher) trackBoardMove(ctx context.Context, loc Location, excludeHost 
 	}
 	defer resp.Body.Close()
 
+	origFamily := hostFamily(loc.Host)
 	moved := func(u *neturl.URL) (Location, bool) {
-		if u == nil || u.Host == "" || u.Host == loc.Host || u.Host == excludeHost ||
-			(u.Scheme != "http" && u.Scheme != "https") {
+		if !isValidHTTPURL(u) || u.Host == loc.Host || u.Host == excludeHost {
+			return Location{}, false
+		}
+		// 任意外部ホストへの板移転乗っ取りを防ぐため、同一ネットワークファミリーに限定するで。
+		if hostFamily(u.Host) != origFamily {
 			return Location{}, false
 		}
 		return Location{Scheme: u.Scheme, Host: u.Host, Board: loc.Board, Key: loc.Key}, true

@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/romtenma/monasync/pkg/dat"
@@ -28,6 +27,9 @@ var nextTitleTrailingRe = regexp.MustCompile(`([0-9０-９]+)[ 　]*$`)
 // 方の数字を進めるで。全角数字もそのまま全角で進める。番号が
 // 無かったら " Part2" を付けるで。
 func nextThreadTitle(title string) string {
+	if strings.TrimSpace(title) == "" {
+		return ""
+	}
 	bestStart, bestEnd := -1, -1
 	for _, m := range nextTitleMarkerRe.FindAllStringSubmatchIndex(title, -1) {
 		ds, de := m[2], m[3]
@@ -47,27 +49,49 @@ func nextThreadTitle(title string) string {
 	return title[:bestStart] + incrementDigits(title[bestStart:bestEnd]) + title[bestEnd:]
 }
 
-// incrementDigits は数字だけの文字列を 1 つ進めるやつや。半角は
-// 半角のまま、全角は全角のままや ("９" → "１０" みたいにな)。
+// incrementDigits は数字だけの文字列を桁繰り上げで 1 つ進めるやつや。
+// int を使わへんから 19 桁超でもオーバーフローせえへんし、ゼロ埋め
+// ("Part01" → "Part02") や全角数字 ("０９" → "１０") もそのまま保つで。
 func incrementDigits(s string) string {
-	wide := false
-	n := 0
-	for _, r := range s {
-		d := r
-		if d >= '０' && d <= '９' {
-			wide = true
-			d = d - '０' + '0'
-		}
-		n = n*10 + int(d-'0')
+	runes := []rune(s)
+	if len(runes) == 0 {
+		return "1"
 	}
-	n++
-	out := strconv.Itoa(n)
-	if !wide {
-		return out
+	wide := false
+	digits := make([]byte, len(runes))
+	for i, r := range runes {
+		if r >= '０' && r <= '９' {
+			wide = true
+			digits[i] = byte(r - '０')
+		} else if r >= '0' && r <= '9' {
+			digits[i] = byte(r - '0')
+		}
+	}
+	carry := byte(1)
+	for i := len(digits) - 1; i >= 0 && carry > 0; i-- {
+		sum := digits[i] + carry
+		if sum >= 10 {
+			digits[i] = sum - 10
+			carry = 1
+		} else {
+			digits[i] = sum
+			carry = 0
+		}
 	}
 	var b strings.Builder
-	for _, r := range out {
-		b.WriteRune(r - '0' + '０')
+	if carry > 0 {
+		if wide {
+			b.WriteRune('１')
+		} else {
+			b.WriteByte('1')
+		}
+	}
+	for _, d := range digits {
+		if wide {
+			b.WriteRune('０' + rune(d))
+		} else {
+			b.WriteByte('0' + d)
+		}
 	}
 	return b.String()
 }

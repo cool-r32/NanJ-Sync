@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"html/template"
 	"log"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/romtenma/monasync/pkg/dat"
+	"github.com/romtenma/monasync/pkg/store"
 )
 
 type settingsPageData struct {
@@ -22,7 +24,8 @@ type settingsPageData struct {
 	ThumbEnabled        bool
 	ThumbMosaic         bool
 	CheckFreshOnOpen    bool
-	FontSizeSteps       []int
+	NGChainAboon        bool
+	NGRules             []store.NGRule
 	BBSMenuSlots        []bbsMenuSlot
 	TabBar              template.HTML
 	FontStyle           template.HTML
@@ -111,71 +114,35 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCT
       margin: 0;
       min-height: 100vh;
       padding-bottom: 88px;
-      font-family: "Bahnschrift", "Yu Gothic UI", "Segoe UI Variable Text", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif;
       color: var(--ink);
       background:
         radial-gradient(circle at top left, rgba(15, 118, 110, 0.18), transparent 26%),
         linear-gradient(160deg, #fbf6ee 0%, #f3e6d6 52%, #efe3d7 100%);
     }
 
-    .shell {
-      width: min(1120px, calc(100% - 32px));
-      margin: 32px auto;
-      padding: 28px;
-      border: 1px solid rgba(255, 255, 255, 0.45);
-      border-radius: 24px;
-      background: var(--paper);
-      box-shadow: var(--shadow);
-    }
-
-    h1 {
-      margin: 0 0 20px;
-      font-size: clamp(1.6rem, 3vw, 2.4rem);
-      line-height: 1.1;
-      letter-spacing: -0.03em;
-    }
-
-    .notice {
-      margin: 0 0 20px;
-      padding: 14px 16px;
-      border-left: 4px solid var(--accent);
-      border-radius: 14px;
-      background: rgba(15, 118, 110, 0.08);
-    }
-
+    /* .shell・h1・.notice・.save-button と @media (max-width: 760px)
+       の .shell のページ規則は削除した（§2.6.2）：ベース
+       （theme.go）が同じ項目を決めており、ページ側は負けて
+       いた／重なっていたためや。.save-button はベースの
+       B 規則に移した。.panel は padding・罫だけ残す
+       （角・背景はベースが決める）。 */
     .panel {
       border: 1px solid var(--line);
-      border-radius: 18px;
-      background: rgba(255, 255, 255, 0.72);
       padding: 18px;
-    }
-
-    .save-button {
-      border: 0;
-      border-radius: 999px;
-      padding: 10px 18px;
-      background: var(--accent);
-      color: #fff;
-      font: inherit;
-      font-weight: 700;
-      cursor: pointer;
-    }
-
-    @media (max-width: 760px) {
-      .shell {
-        width: min(100% - 16px, 100%);
-        margin: 8px auto;
-        padding: 20px;
-        border-radius: 20px;
-      }
     }
 ` + tabBarCSS + `  </style>
 </head>
 <body>
   <main class="shell">
+    <!-- 誘導リンクも h1 の上の nav.links に置き、メッセージは
+         h1 の下にする（統一性レビュー F1・F12）：全ページの
+         上部構造は リンク → h1 → .sub → メッセージ の順で
+         統一する。設定には .sub が無い（同レビュー F11 の
+         意図的な例外）。 -->
+    {{if .IsAdmin}}<nav class="links"><a href="/settings/users">ユーザー管理やで（管理者だけや）</a></nav>{{end}}
     <h1>設定やで</h1>
-    {{if .Message}}<p class="notice">{{.Message}}</p>{{end}}
-    {{if .IsAdmin}}<p><a href="/settings/users">ユーザー管理やで（管理者だけや）</a></p>{{end}}
+    {{if .Message}}<p class="notice" id="settings-message">{{.Message}}</p>{{end}}
     <section class="panel">
       <form method="post" action="/settings">
         <input type="hidden" name="csrf" value="{{.CSRFToken}}">
@@ -213,12 +180,11 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCT
           <strong>フォントサイズやで</strong><br>
           <span style="color: var(--muted); font-size: 0.92rem;">
             この WebUI の全画面に効くサイズはこれ1つだけや。ページごとの設定はあらへん。
-            100% が標準で、小さい方は 50% までやで。
+            100% が標準で、5% 刻みで小さい方は 50% までやで。
           </span>
-          <div style="margin-top: 8px;">
-            <select name="font_size" style="font: inherit; padding: 6px 10px; border-radius: 8px;">
-              {{range .FontSizeSteps}}<option value="{{.}}"{{if eq . $.FontSizePercent}} selected{{end}}>{{.}}%</option>{{end}}
-            </select>
+          <div style="margin-top: 8px; display: flex; gap: 10px; align-items: center;">
+            <input type="range" name="font_size" min="50" max="100" step="5" value="{{.FontSizePercent}}" oninput="document.getElementById('font-size-value').textContent = this.value + '%'" style="flex: 1; max-width: 280px;">
+            <output id="font-size-value">{{.FontSizePercent}}%</output>
           </div>
         </div>
         <div style="margin-top: 18px;">
@@ -228,9 +194,10 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCT
             自動は端末の設定に合わせるで。
           </span>
           <div style="margin-top: 8px;">
-            <select name="theme" style="font: inherit; padding: 6px 10px; border-radius: 8px;">
+            <select id="theme-select" name="theme" style="font: inherit; padding: 6px 10px;">
               {{range .ThemeChoices}}<option value="{{.Value}}"{{if eq .Value $.Theme}} selected{{end}}>{{.Label}}</option>{{end}}
             </select>
+            <p id="effective-theme" style="color: var(--muted); font-size: 0.92rem; margin: 6px 0 0;"></p>
           </div>
         </div>
         <div style="margin-top: 18px;">
@@ -267,6 +234,17 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCT
           </label>
         </div>
         <div style="margin-top: 18px;">
+          <strong>連鎖あぼーんやで</strong><br>
+          <span style="color: var(--muted); font-size: 0.92rem;">
+            親レスが NG のとき、その子孫レスも一緒にあぼーんするかどうかや。
+            OFF（既定）やと親だけあぼーんして、子レスは残るで。ON やと親子ごとあぼーんするで。
+          </span>
+          <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
+            <input type="checkbox" name="ng_chain_aboon" value="1" {{if .NGChainAboon}}checked{{end}} style="margin-top: 4px;">
+            <span>連鎖あぼーんするで</span>
+          </label>
+        </div>
+        <div style="margin-top: 18px;">
           <strong>bbsmenu の URL やで</strong><br>
           <span style="color: var(--muted); font-size: 0.92rem;">
             板が別サーバーへ引っ越したときと、メニューから板を探すときに見る BBS メニューや。
@@ -277,7 +255,7 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCT
           {{range .BBSMenuSlots}}
           <div style="margin-top: 8px;">
             <label style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">{{.Label}}</label>
-            <input type="url" name="{{.Name}}" value="{{.Value}}" placeholder="https://menu.5ch.io/bbsmenu.html" style="font: inherit; width: 100%; max-width: 560px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--input-bg); color: inherit;">
+            <input type="url" name="{{.Name}}" value="{{.Value}}" placeholder="https://menu.5ch.io/bbsmenu.html" style="font: inherit; width: 100%; max-width: 560px; padding: 8px 10px; border: 1px solid var(--line); background: var(--input-bg); color: inherit;">
           </div>
           {{end}}
         </div>
@@ -286,9 +264,77 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCT
         </div>
       </form>
     </section>
+    <section class="panel" style="margin-top: 18px;">
+      <h2 style="margin: 0 0 8px; font-size: 1.1rem;">NG やで</h2>
+      <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">
+        NGワードは本文に部分一致、NG ID・NGネーム・NGワッチョイは完全一致で、あぼーん（「あぼーんやで」と表示）するで。
+        ワードとネームは別々に管理するから、ワードに「荒らし」を入れても名前の「荒らし太郎」は消えへんし、
+        ネームに「荒らし」を入れたらその名前の人だけが消えるで。ルールは最大200件までや。
+      </p>
+      <form method="post" action="/settings/ng/add" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <select name="kind" style="font: inherit; padding: 6px 10px;">
+          <option value="word">ワード</option>
+          <option value="id">ID</option>
+          <option value="name">ネーム</option>
+          <option value="watchoi">ワッチョイ</option>
+        </select>
+        <input type="text" name="value" placeholder="NGにする言葉・ID・名前・ワッチョイ" style="font: inherit; flex: 1; min-width: 180px; padding: 8px 10px; border: 1px solid var(--line); background: var(--input-bg); color: inherit;">
+        <button type="submit" class="save-button">追加するで</button>
+      </form>
+      {{if .NGRules}}
+      <ul style="margin: 14px 0 0; padding: 0; list-style: none;">
+        {{range .NGRules}}
+        <li style="display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line);">
+          <span style="flex: 1;">{{if eq .Kind "word"}}ワード{{else if eq .Kind "id"}}ID{{else if eq .Kind "watchoi"}}ワッチョイ{{else}}ネーム{{end}}: {{.Value}}</span>
+          <form method="post" action="/settings/ng/delete">
+            <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
+            <input type="hidden" name="kind" value="{{.Kind}}">
+            <input type="hidden" name="value" value="{{.Value}}">
+            <button type="submit" class="delete-button">消すで</button>
+          </form>
+        </li>
+        {{end}}
+      </ul>
+      {{end}}
+    </section>
 ` + forkCreditHTML() + `
   </main>
   {{.TabBar}}
+  <script>
+    // 一時的なお知らせ（設定のメッセージ）は 8秒たったらフェードして
+    // 消えるで。一覧・スレ画面のメッセージとおんなじ扱いや。
+    (() => {
+      const el = document.getElementById('settings-message');
+      if (!el) { return; }
+      setTimeout(() => {
+        el.style.transition = 'opacity 0.5s';
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 500);
+      }, 8000);
+    })();
+    // 「自動」を選んどるとき、いまどっちに倒れとるか出すで。
+    // 「自動」は見た目が変わらへんこともあるから、保存値だけやと
+    // 「変わらんぞ」に見えるんや。select の現在値と端末の
+    // ダークモードの両方に追従させるで。
+    (() => {
+      const select = document.getElementById('theme-select');
+      const el = document.getElementById('effective-theme');
+      if (!select || !el) { return; }
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const update = () => {
+        if (select.value !== 'auto') { el.textContent = ''; return; }
+        el.textContent = mq.matches ? 'いまはダークで表示しとるで' : 'いまはライトで表示しとるで';
+      };
+      select.addEventListener('change', update);
+      if (typeof mq.addEventListener === 'function') {
+        mq.addEventListener('change', update);
+      } else if (typeof mq.addListener === 'function') {
+        mq.addListener(update);
+      }
+      update();
+    })();
+  </script>
 </body>
 </html>`))
 
@@ -342,6 +388,16 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		log.Printf("開いたときの新着チェック設定取れんかったわ: %v", err)
 	}
 
+	ngRules, err := s.store.ListNGRules(r.Context(), username)
+	if err != nil {
+		log.Printf("NGルール取れんかったわ: %v", err)
+	}
+
+	ngChainAboon, err := s.store.NGChainAboon(r.Context(), username)
+	if err != nil {
+		log.Printf("連鎖あぼーん設定取れんかったわ: %v", err)
+	}
+
 	// 他のタブバー画面と同じで no-store や: 戻る/進むの復元は
 	// 設定を今の状態で見せなあかん (表示モードはスレ画面の
 	// 切り替えからも変わりうる) し、保存するで が古い値を
@@ -356,12 +412,13 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		DeletionSyncEnabled: deletionSyncEnabled,
 		DefaultViewTree:     defaultViewTree,
 		FontSizePercent:     fontSizePercent,
-		FontSizeSteps:       FontSizeSteps,
 		Theme:               theme,
 		ThemeChoices:        ThemeChoices,
 		ThumbEnabled:        thumbEnabled,
 		ThumbMosaic:         thumbMosaic,
 		CheckFreshOnOpen:    checkFreshOnOpen,
+		NGChainAboon:        ngChainAboon,
+		NGRules:             ngRules,
 		BBSMenuSlots:        bbsMenuSlots(bbsMenuURLs),
 		TabBar:              tabBarHTML(tabSettings, s.unreadTotal(r.Context(), username)),
 		FontStyle:           s.fontStyle(r.Context()),
@@ -369,4 +426,31 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		log.Printf("設定画面描けんかったわ: %v", err)
 	}
+}
+
+// handleSettingsTheme は保存済みのテーマとフォントサイズを JSON で
+// 返すやつや (M1 案 B-1)。スレ画面が bfcache から復元されたときに、
+// 古いテーマのままにならんよう pageshow で取りに来るで。
+// テーマは保存値 (light/dark/auto/hai) をそのまま返すんや：
+// 実効値に解決して返したら、auto のときに端末切替へ追従できへんからな。
+// GET だけやから CSRF は要らへん。認証は必須やで。
+func (s *Server) handleSettingsTheme(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := s.authenticate(w, r); !ok {
+		return
+	}
+	percent, err := s.store.FontSizePercent(r.Context(), usernameFromContext(r.Context()))
+	if err != nil {
+		log.Printf("フォントサイズ設定取れんかったわ: %v", err)
+		percent = store.FontSizeDefaultPercent
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"theme":             s.themeName(r.Context()),
+		"font_size_percent": store.ClampFontSizePercent(percent),
+	})
 }

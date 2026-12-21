@@ -20,7 +20,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 DOCKER_URL="https://www.docker.com/products/docker-desktop/"
-HEALTH_URL="http://127.0.0.1:8081/healthz"
+TMP_ENV=""
+
+cleanup() {
+  if [ -n "${TMP_ENV:-}" ] && [ -f "$TMP_ENV" ]; then
+    rm -f "$TMP_ENV"
+  fi
+}
+trap cleanup EXIT INT TERM
 
 fail() { echo "あかんかったわ: $*" >&2; exit 1; }
 
@@ -59,22 +66,40 @@ env_value() { # $1=キー
   printf '%s' "${value%$'\r'}"
 }
 
+format_env_value() {
+  local v="$1"
+  case "$v" in
+    ""|*[[:space:]\"\#\$\\]*)
+      # Docker Compose env_file は単一引用符内をそのままリテラル扱いするため
+      # $ や \ や " や空白を含んでも変質せえへん
+      printf "'%s'" "$v"
+      ;;
+    *)
+      printf '%s' "$v"
+      ;;
+  esac
+}
+
 # $1=キー $2=値 : コメントや他の行はそのまま、該当行だけ書き換える。無ければ末尾に追加する。
 set_env_value() {
-  local key="$1" value="$2" tmp found=0
-  tmp=$(mktemp)
+  local key="$1" raw_value="$2" formatted found=0
+  formatted=$(format_env_value "$raw_value")
+  TMP_ENV=$(mktemp ./.env.tmp.XXXXXX)
+  chmod 600 "$TMP_ENV"
   if [ -f .env ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in
-        "${key}="*) printf '%s=%s\n' "$key" "$value" >> "$tmp"; found=1 ;;
-        *) printf '%s\n' "$line" >> "$tmp" ;;
+        "${key}="*) printf '%s=%s\n' "$key" "$formatted" >> "$TMP_ENV"; found=1 ;;
+        *) printf '%s\n' "$line" >> "$TMP_ENV" ;;
       esac
     done < .env
   fi
   if [ "$found" -eq 0 ]; then
-    printf '%s=%s\n' "$key" "$value" >> "$tmp"
+    printf '%s=%s\n' "$key" "$formatted" >> "$TMP_ENV"
   fi
-  mv "$tmp" .env
+  mv "$TMP_ENV" .env
+  TMP_ENV=""
+  chmod 600 .env
 }
 
 if [ ! -f .env ]; then
@@ -82,6 +107,7 @@ if [ ! -f .env ]; then
   cp .env.example .env
   echo ".env を作ったで（.env.example からコピーした）。"
 fi
+chmod 600 .env
 
 # ユーザー名の決まり: 英数字と _ - のみ、32文字まで、先頭は英数字
 # （サーバー側の決まりと同じや。ここで弾いとかんと、起動してから落ちる）
@@ -123,8 +149,17 @@ if [ -z "$pass" ] || [ "$pass" = "$template_pass" ]; then
     printf 'パスワード (入力しても画面には出えへん): '
     IFS= read -rs pass || fail "入力が読めへんかったわ"
     echo ""
-    [ -n "$pass" ] && break
-    echo "パスワードが空やとあかんわ。もう一回入れてな。"
+    if [ -z "$pass" ]; then
+      echo "パスワードが空やとあかんわ。もう一回入れてな。"
+      continue
+    fi
+    case "$pass" in
+      *"'"*)
+        echo "シングルクォート (') は .env 形式で安全に扱えへんため使えへんわ。別のパスワードを入れてな。"
+        continue
+        ;;
+    esac
+    break
   done
   set_env_value MONASYNC_PASSWORD "$pass"
   echo "ID とパスワードを .env に書いたで。"
@@ -136,6 +171,17 @@ echo "サーバーを起動するで（初回は Go のビルドが走るから�
 docker compose up -d --build
 
 # --- 4. 起きるまで待つ ---
+bind_ip=$(env_value BIND_IP)
+bind_ip="${bind_ip%\"}"
+bind_ip="${bind_ip#\"}"
+bind_ip="${bind_ip%\'}"
+bind_ip="${bind_ip#\'}"
+health_host="127.0.0.1"
+if [ -n "$bind_ip" ] && [ "$bind_ip" != "0.0.0.0" ]; then
+  health_host="$bind_ip"
+fi
+HEALTH_URL="http://${health_host}:8081/healthz"
+
 echo "起動を待っとるで…"
 ready=0
 if command -v curl >/dev/null 2>&1; then
@@ -146,23 +192,31 @@ if command -v curl >/dev/null 2>&1; then
 else
   # curl が無ければ、コンテナが動いとることだけ見る
   sleep 10
-  if [ "$(docker inspect -f '{{.State.Running}}' nanjsync 2>/dev/null)" = "true" ]; then ready=1; fi
+  if [ "$(docker inspect -f '{{.State.Running}}' nanjsync 2>/dev/null || true)" = "true" ]; then ready=1; fi
 fi
 if [ "$ready" -eq 0 ]; then
   echo "サーバーが起きてこへんかったわ。ログを見てな: docker logs nanjsync" >&2
+  vol_name=$(docker inspect nanjsync --format '{{range .Mounts}}{{if eq .Destination "/work/data"}}{{.Name}}{{end}}{{end}}' 2>/dev/null || true)
+  if [ -n "$vol_name" ]; then
+    echo "（旧バージョンからの移行で permission denied 等が出とる場合は、以下で所有者を 10001:10001 に直してから再実行してな）" >&2
+    echo "  docker run --rm -v ${vol_name}:/work/data alpine:3.21 chown -R 10001:10001 /work/data" >&2
+  fi
   exit 1
 fi
 
 # --- 5. 接続先の表示 ---
 lan_ip=""
-if command -v hostname >/dev/null 2>&1; then
-  lan_ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+if [ -n "$bind_ip" ] && [ "$bind_ip" != "0.0.0.0" ]; then
+  lan_ip="$bind_ip"
+fi
+if [ -z "$lan_ip" ] && command -v hostname >/dev/null 2>&1; then
+  lan_ip=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
 fi
 if [ -z "$lan_ip" ] && command -v ip >/dev/null 2>&1; then
-  lan_ip=$(ip route get 1.1.1.1 2>/dev/null | awk '/src/ {for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
+  lan_ip=$(ip route get 1.1.1.1 2>/dev/null | awk '/src/ {for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' || true)
 fi
 if [ -z "$lan_ip" ] && command -v ipconfig >/dev/null 2>&1; then
-  lan_ip=$(ipconfig getifaddr en0 2>/dev/null)
+  lan_ip=$(ipconfig getifaddr en0 2>/dev/null || true)
 fi
 ip_note=""
 if [ -z "$lan_ip" ]; then

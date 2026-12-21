@@ -57,34 +57,40 @@ var menuPageTmpl = template.Must(template.New("menu-page").Funcs(template.FuncMa
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
-    body { margin: 0; padding-bottom: 88px; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; color: var(--ink); background: #fbf6ee; }
+    body { margin: 0; padding-bottom: 88px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    h1 { font-size: 1.25rem; line-height: 1.4; margin: 8px 0 4px; }
-    h2 { font-size: 1.05rem; margin: 22px 0 8px; color: var(--accent-strong); }
+    /* h1・nav.links・.menu-failed のページ規則は削除した
+       （§2.6.2・§2.4.4・§2.3）：h1 と nav.links はベース
+       （theme.go）が同じ項目を決めており（nav.links の色は
+       --accent から --accent-strong に揃う）、取得失敗表示は
+       .menu-failed から notice notice-state（ベースの D 規則）
+       に変えたためや。h2・h3 は色だけ削除し（ベースが本文色に
+       決める）、サイズ・margin は残す。説明文は .meta から
+       .sub に変えた（§2.4.3）ため .meta 規則も削除した。
+       ul.boards は角・背景を削除し罫だけ残す。.empty は
+       ベースの F 規則に移し、ページ規則は同一内容のため
+       削除した。h2.menu-src はベースの
+       h2 規則から除外されとるため残す。 */
+    h2 { font-size: 1.05rem; margin: 22px 0 8px; }
     h2.menu-src { font-size: 0.95rem; margin: 26px 0 4px; color: var(--ink); word-break: break-all; }
-    h3 { font-size: 1.0rem; margin: 18px 0 8px; color: var(--accent-strong); }
-    .meta { color: var(--muted); font-size: 0.85rem; margin-bottom: 12px; }
-    nav.links { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0; font-size: 0.95rem; }
-    nav.links a { color: var(--accent); font-weight: 700; }
-    ul.boards { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,0.8); overflow: hidden; }
+    h3 { font-size: 1.0rem; margin: 18px 0 8px; }
+    ul.boards { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); overflow: hidden; }
     ul.boards li { border-bottom: 1px solid var(--line); }
     ul.boards li:last-child { border-bottom: 0; }
     ul.boards a { display: block; padding: 9px 12px; color: var(--accent-strong); font-weight: 700; text-decoration: none; }
     ul.boards a:active { background: var(--bar-active); }
     .host { color: var(--muted); font-size: 0.85rem; font-weight: 400; }
-    .empty { padding: 40px 24px; text-align: center; color: var(--muted); border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,0.8); }
-    .menu-failed { padding: 12px 14px; color: var(--muted); font-size: 0.9rem; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,0.8); }
 ` + tabBarCSS + `  </style>
 </head>
 <body>
   <main class="shell">
     <nav class="links"><a href="/boards">← 板一覧やで</a></nav>
     <h1>メニューから板を探すで</h1>
-    <div class="meta">bbsmenu の板一覧やで。板を選んだらスレ一覧が開いて、そのままお気に入りに追加できるで</div>
+    <div class="sub">bbsmenu の板一覧やで。板を選んだらスレ一覧が開いて、そのままお気に入りに追加できるで</div>
     {{range .Menus}}
     <h2 class="menu-src">{{.URL}}</h2>
     {{if .Failed}}
-    <div class="menu-failed">このメニュー取れんかったわ…</div>
+    <div class="notice notice-state">このメニュー取れんかったわ…</div>
     {{else}}
     {{range .Categories}}
     {{if .Name}}<h3>{{.Name}}</h3>{{end}}
@@ -98,6 +104,7 @@ var menuPageTmpl = template.Must(template.New("menu-page").Funcs(template.FuncMa
     {{end}}
     {{end}}
     {{end}}
+` + forkCreditHTML() + `
   </main>
   {{.TabBar}}
 </body>
@@ -112,6 +119,10 @@ func (s *Server) handleMenuPage(w http.ResponseWriter, r *http.Request) {
 
 	username, ok := s.authenticate(w, r)
 	if !ok {
+		return
+	}
+	if !sameOriginRequest(r) {
+		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 		return
 	}
 

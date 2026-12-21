@@ -32,8 +32,11 @@ import (
 )
 
 type usersPageData struct {
-	Username  string
-	Message   string
+	Username string
+	Message  string
+	// Error は失敗文言（D）や。?error= で受けて .notice-state で
+	// 描く（§2.3）。成功文言の Message（E、?message=）とは分ける。
+	Error     string
 	Users     []userRow
 	CSRFToken string
 	TabBar    template.HTML
@@ -59,26 +62,46 @@ var usersPageTmpl = template.Must(template.New("users-page").Parse(`<!DOCTYPE ht
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
-    body { margin: 0; padding-bottom: 88px; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; color: var(--ink); background: #fbf6ee; }
+    body { margin: 0; padding-bottom: 88px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    h1 { font-size: 1.25rem; line-height: 1.4; margin: 8px 0 4px; }
-    h2 { font-size: 1.05rem; margin: 22px 0 8px; color: var(--accent-strong); }
-    .meta { color: var(--muted); font-size: 0.85rem; margin-bottom: 12px; }
-    .notice { padding: 10px 14px; border-left: 4px solid var(--accent); background: rgba(15,118,110,0.08); border-radius: 10px; margin: 10px 0; font-size: 0.92rem; }
-    nav.links { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0; font-size: 0.95rem; }
-    nav.links a { color: var(--accent); font-weight: 700; }
-    section.card { background: rgba(255,255,255,0.8); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 12px 0; }
-    table.users { width: 100%; border-collapse: collapse; }
-    table.users th, table.users td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    /* h1・.notice・nav.links・.badge・button.sub のページ規則は
+       削除した（§2.6.2）：ベース（theme.go）が同じ項目を決めて
+       おり、ページ側は負けていた／重なっていたためや。
+       h2 は色だけ削除し、サイズ・margin は残す。.meta 規則は
+       説明文を .sub に変えた（§2.4.3）ため使う箇所がなくなり、
+       あわせて削除した（色・サイズはベースの .sub 規則が決める）。
+       section.card は角・背景を削除し、罫・padding・margin を残す。
+       button は角・背景・文字色・padding を削除し、ベースの
+       B 規則に移した。button.danger は B''（§2.2.4）として
+       危険 tint 地・危険文字に変えた。
+       .notice の font-size（0.92rem）は統一性レビュー F16 で
+       削除した：メッセージの文字サイズは全ページ本文サイズに
+       統一する（viewer.go・board.go・newthread.go・posting.go の
+       同規則も同時に外した）。 */
+    h2 { font-size: 1.05rem; margin: 22px 0 8px; }
+    section.card { border: 1px solid var(--line); padding: 14px; margin: 12px 0; }
+    /* table.users は板一覧・板ページ系統に揃える（§3.12）：
+       表全体の罫を足し、padding を 9px 12px に変えて
+       font-size を足し、th に muted・0.8rem を足す。
+       背景・角・overflow: hidden は足さない（ベースが決める／
+       行内にはみ出し扱いが変わる要素があるため）。 */
+    table.users { width: 100%; border-collapse: collapse; border: 1px solid var(--line); }
+    table.users th, table.users td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 0.92rem; }
+    table.users th { color: var(--muted); font-size: 0.8rem; }
     table.users tr:last-child td { border-bottom: 0; }
-    .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: rgba(15,118,110,0.12); color: var(--accent-strong); font-size: 0.8rem; font-weight: 700; }
     form.inline { display: inline; }
     form.stack label { display: block; font-size: 0.85rem; font-weight: 700; color: var(--muted); margin: 10px 0 4px; }
-    form.stack input[type="text"], form.stack input[type="password"] { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+    form.stack input[type="text"], form.stack input[type="password"] { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: #fff; color: var(--ink); }
     form.stack label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; color: var(--ink); }
-    button { border: 0; border-radius: 999px; padding: 6px 14px; background: var(--accent); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
-    button.danger { background: #b42318; }
-    button.sub { background: rgba(15,118,110,0.12); color: var(--accent-strong); }
+    button { border: 0; font: inherit; font-weight: 700; cursor: pointer; }
+    button.danger { background: var(--danger-bg); color: var(--danger); }
+    /* button.sub（B'）の padding は、ベースの B' 規則が決めて
+       いないため、変更前のページ規則の値（6px 14px）を残す
+       （§2.6 の原則。セルフレビュー M-1 の対処）。
+       button.danger（B''）の padding は統一性レビュー F7 で
+       B'' の基準（10px 14px）に揃えた（例外なし）。 */
+    button.sub { padding: 6px 14px; }
+    button.danger { padding: 10px 14px; }
     .row-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .row-actions input[type="password"] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
 ` + tabBarCSS + `  </style>
@@ -87,8 +110,9 @@ var usersPageTmpl = template.Must(template.New("users-page").Parse(`<!DOCTYPE ht
   <main class="shell">
     <nav class="links"><a href="/settings">← 設定に戻るで</a></nav>
     <h1>ユーザー管理やで</h1>
-    <div class="meta">管理者だけが見れる画面や。お気に入り・既読・設定・書き込みの資格はユーザーごとに分かれとるで</div>
-    {{if .Message}}<div class="notice">{{.Message}}</div>{{end}}
+    <div class="sub">管理者だけが見れる画面や。お気に入り・既読・設定・書き込みの資格はユーザーごとに分かれとるで</div>
+    {{if .Message}}<p class="notice" id="users-message">{{.Message}}</p>{{end}}
+    {{if .Error}}<p class="notice notice-state">{{.Error}}</p>{{end}}
 
     <section class="card">
       <h2>ユーザー一覧やで</h2>
@@ -136,7 +160,7 @@ var usersPageTmpl = template.Must(template.New("users-page").Parse(`<!DOCTYPE ht
         </tr>
         {{end}}
       </table>
-      <p class="meta">最後の管理者は削除も降格もできへんのや。環境変数 (MONASYNC_USER / MONASYNC_PASSWORD) の組でも管理者としてログインできるで（復旧用や）。</p>
+      <p class="sub">最後の管理者は削除も降格もできへんのや。環境変数 (MONASYNC_USER / MONASYNC_PASSWORD) の組でも管理者としてログインできるで（復旧用や）。</p>
     </section>
 
     <section class="card">
@@ -151,10 +175,30 @@ var usersPageTmpl = template.Must(template.New("users-page").Parse(`<!DOCTYPE ht
         <label class="check"><input type="checkbox" name="is_admin" value="1">管理者にするで</label>
         <div style="margin-top: 12px;"><button type="submit">追加するで</button></div>
       </form>
-      <p class="meta">UPLIFT・どんぐりの資格はこの画面では設定できへんのや。.env に UPLIFT_EMAIL_&lt;ユーザー名の大文字&gt; みたいに書いて再起動やで。</p>
+      <p class="sub">UPLIFT・どんぐりの資格はこの画面では設定できへんのや。.env に UPLIFT_EMAIL_&lt;ユーザー名の大文字&gt; みたいに書いて再起動やで。</p>
     </section>
+` + forkCreditHTML() + `
   </main>
   {{.TabBar}}
+  <script>
+    // 一時的なお知らせ（ユーザー管理の成功メッセージ）は
+    // 8秒たったらフェードして消えるで。一覧のメッセージと
+    // おんなじ扱いや。失敗文言（.notice-state、?error=）は
+    // 対象にせえへん（§2.3）。
+    (() => {
+      const dismiss = (el) => {
+        if (!el) { return; }
+        if (el._dismissTimer) { clearTimeout(el._dismissTimer); }
+        if (el._removeTimer) { clearTimeout(el._removeTimer); }
+        el._dismissTimer = setTimeout(() => {
+          el.style.transition = 'opacity 0.5s';
+          el.style.opacity = '0';
+          el._removeTimer = setTimeout(() => el.remove(), 500);
+        }, 8000);
+      };
+      dismiss(document.getElementById('users-message'));
+    })();
+  </script>
 </body>
 </html>`))
 
@@ -167,7 +211,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		s.renderUsersPage(w, r, username, r.URL.Query().Get("message"))
+		s.renderUsersPage(w, r, username, r.URL.Query().Get("message"), r.URL.Query().Get("error"))
 	case http.MethodPost:
 		s.handleUsersPost(w, r, username)
 	default:
@@ -175,7 +219,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) renderUsersPage(w http.ResponseWriter, r *http.Request, username string, message string) {
+func (s *Server) renderUsersPage(w http.ResponseWriter, r *http.Request, username string, message string, errorMessage string) {
 	users, err := s.store.ListUsers(r.Context())
 	if err != nil {
 		log.Printf("ユーザー一覧取れんかったわ: %v", err)
@@ -191,17 +235,22 @@ func (s *Server) renderUsersPage(w http.ResponseWriter, r *http.Request, usernam
 		}
 		rows = append(rows, userRow{User: u, IsSuperAdmin: u.Username == s.cfg.User})
 	}
-	token, err := ensureCSRFToken(w, r)
-	if err != nil {
-		log.Printf("CSRF トークン作れんかったわ: %v", err)
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
+	token := csrfTokenFromContext(r)
+	if token == "" {
+		var err error
+		token, err = ensureCSRFToken(w, r)
+		if err != nil {
+			log.Printf("CSRF トークン作れんかったわ: %v", err)
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := usersPageTmpl.Execute(w, usersPageData{
 		Username:  username,
 		Message:   message,
+		Error:     errorMessage,
 		Users:     rows,
 		CSRFToken: token,
 		TabBar:    tabBarHTML(tabSettings, s.unreadTotal(r.Context(), username)),
@@ -241,17 +290,28 @@ func (s *Server) handleUsersPost(w http.ResponseWriter, r *http.Request, usernam
 	if target == s.cfg.User && action != "create" {
 		switch {
 		case username != s.cfg.User:
-			err = errors.New("そのユーザーは操作できへんのや")
+			// スーパー管理者の存在を下位管理者へ推測させんよう、
+			// 不存在ユーザーと同じエラーを返すで。
+			err = store.ErrUserNotFound
 		case action == "delete" || action == "demote" || action == "promote":
-			err = errors.New("スーパー管理者は削除も降格もできへんのや（環境変数側の管理やで）")
+			err = errSuperAdminProtected
 		}
 		if err != nil {
-			http.Redirect(w, r, "/settings/users?message="+url.QueryEscape(userActionErrorMessage(err)), http.StatusSeeOther)
+			// 失敗文言は D として ?error= で返す（§2.3）。
+			http.Redirect(w, r, "/settings/users?error="+url.QueryEscape(userActionErrorMessage(err)), http.StatusSeeOther)
 			return
 		}
 	}
 	switch action {
 	case "create":
+		if !store.ValidUsername(target) {
+			err = store.ErrInvalidUsername
+			break
+		}
+		if password == "" {
+			err = errPasswordRequired
+			break
+		}
 		// 環境変数ユーザー (スーパー管理者) と正規化後にぶつかる
 		// 名前は作らせへんのや: 接尾辞と jar ファイル名が衝突して、
 		// スーパー管理者の資格で投稿できてまうからな。
@@ -263,33 +323,40 @@ func (s *Server) handleUsersPost(w http.ResponseWriter, r *http.Request, usernam
 			}
 			break
 		}
-		// 前任者の残存 jar があったら掃除してから作るんや。
-		// 削除時に jar が消せんかった場合 (ファイルロック等) に、
-		// そのまま同名再作成して前任者の UPLIFT sid・MonaTicket・
-		// どんぐりを継承させたらあかんからな。消せへんかったら
-		// 作成自体を拒否するで。既存ユーザーの jar は触らへん
-		// (存在確認してからや。形の悪い名前もパスに使わへん)。
-		if store.ValidUsername(target) {
-			if _, found, gerr := s.store.GetUser(r.Context(), target); gerr != nil {
-				err = gerr
+		// 既存 DB ユーザーとの完全一致・大文字小文字/記号衝突を先に検証するで:
+		// 検証前に removeUserJarFiles を走らせると、Windows/macOS 等の
+		// 大文字小文字非区別 FS で既存ユーザーの生きた cookie jar を消してまうからな。
+		existingUsers, lerr := s.store.ListUsers(r.Context())
+		if lerr != nil {
+			err = lerr
+			break
+		}
+		targetKey := store.UsernameCollisionKey(target)
+		for _, u := range existingUsers {
+			if u.Username == target {
+				err = store.ErrUserExists
 				break
-			} else if !found {
-				if rerr := removeUserJarFiles(s.cfg.PostCookiePathFor(target)); rerr != nil {
-					log.Printf("ユーザー %s の残存 cookie jar 消せんかったわ: %v", target, rerr)
-					err = errors.New("前任者の cookie jar ファイルが残っとって消せへんのや。手で消してから作ってや")
-					break
-				}
-				// 前任者のサムネイルキャッシュも掃除するんや
-				// (WishList 13)。何を見たかを引き継いだら
-				// あかんからな。消せへんかったら jar と同じく
-				// 作成自体を拒否するで。
-				if s.thumbs != nil {
-					if rerr := s.thumbs.DeleteUserThumbs(r.Context(), target); rerr != nil {
-						log.Printf("ユーザー %s の残存サムネイルキャッシュ消せんかったわ: %v", target, rerr)
-						err = errors.New("前任者のサムネイルキャッシュが残っとって消せへんのや")
-						break
-					}
-				}
+			}
+			if store.UsernameCollisionKey(u.Username) == targetKey {
+				err = store.ErrUsernameCollision
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+		// ここまで来て初めて「新規 or 削除済み同名再作成」が確定や。
+		// 前任者の残存 jar とサムネイルキャッシュを掃除してから作るで。
+		if rerr := removeUserJarFiles(s.cfg.PostCookiePathFor(target)); rerr != nil {
+			log.Printf("ユーザー %s の残存 cookie jar 消せんかったわ: %v", target, rerr)
+			err = errResidualJarCleanup
+			break
+		}
+		if s.thumbs != nil {
+			if rerr := s.thumbs.DeleteUserThumbs(r.Context(), target); rerr != nil {
+				log.Printf("ユーザー %s の残存サムネイルキャッシュ消せんかったわ: %v", target, rerr)
+				err = errResidualThumbCleanup
+				break
 			}
 		}
 		err = s.store.CreateUser(r.Context(), target, password, r.FormValue("is_admin") == "1")
@@ -302,21 +369,13 @@ func (s *Server) handleUsersPost(w http.ResponseWriter, r *http.Request, usernam
 		message = "ユーザー「" + target + "」追加したで"
 	case "delete":
 		if target == username {
-			err = errors.New("自分は消せへんのや")
+			err = errCannotDeleteSelf
 			break
 		}
 		err = s.store.DeleteUser(r.Context(), target)
 		if err == nil {
-			// 消えたユーザーの書き込みサービス・新着チェック状態・
-			// cookie jar ファイルも全部消すんや。同名で作り直した
-			// ときに前任者の投稿アイデンティティ (UPLIFT sid・
-			// MonaTicket・どんぐり) や新着結果を引き継いだら
-			// あかんからな (WishList 06 二周目レビュー指摘3)。
 			s.forgetPoster(target)
 			s.forgetFreshStatus(target)
-			// サムネイルキャッシュも消すんや (WishList 13)。
-			// 消せへんかった場合でも同名再作成前の掃除で
-			// もう1回消しにいくから、ここではログ止まりやで。
 			if s.thumbs != nil {
 				if rerr := s.thumbs.DeleteUserThumbs(r.Context(), target); rerr != nil {
 					log.Printf("ユーザー %s のサムネイルキャッシュ消せんかったわ: %v", target, rerr)
@@ -324,11 +383,15 @@ func (s *Server) handleUsersPost(w http.ResponseWriter, r *http.Request, usernam
 			}
 			if rerr := removeUserJarFiles(s.cfg.PostCookiePathFor(target)); rerr != nil {
 				log.Printf("ユーザー %s の cookie jar 消せんかったわ: %v", target, rerr)
-				err = errors.New("ユーザーは消えたけど cookie jar ファイルが消せんかったわ。手で消すまで同名ユーザーは作れへんで")
+				err = errDeleteJarCleanup
 			}
 		}
 		message = "ユーザー「" + target + "」消したで"
 	case "password":
+		if password == "" {
+			err = errPasswordRequired
+			break
+		}
 		err = s.store.SetUserPassword(r.Context(), target, password)
 		message = "ユーザー「" + target + "」のパスワード変えたで"
 	case "promote":
@@ -342,11 +405,23 @@ func (s *Server) handleUsersPost(w http.ResponseWriter, r *http.Request, usernam
 		return
 	}
 	if err != nil {
-		message = userActionErrorMessage(err)
+		// 失敗文言は D として ?error= で返す（§2.3）。
+		// 成功文言だけ ?message=（E）で返す。
 		log.Printf("ユーザー管理の操作あかんかったわ (%s %s): %v", action, target, err)
+		http.Redirect(w, r, "/settings/users?error="+url.QueryEscape(userActionErrorMessage(err)), http.StatusSeeOther)
+		return
 	}
 	http.Redirect(w, r, "/settings/users?message="+url.QueryEscape(message), http.StatusSeeOther)
 }
+
+var (
+	errSuperAdminProtected  = errors.New("スーパー管理者は削除も降格もできへんのや（環境変数側の管理やで）")
+	errPasswordRequired     = errors.New("パスワードを入れてや")
+	errCannotDeleteSelf     = errors.New("自分は消せへんのや")
+	errResidualJarCleanup   = errors.New("前任者の cookie jar ファイルが残っとって消せへんのや。手で消してから作ってや")
+	errResidualThumbCleanup = errors.New("前任者のサムネイルキャッシュが残っとって消せへんのや")
+	errDeleteJarCleanup     = errors.New("ユーザーは消えたけど cookie jar ファイルが消せんかったわ。手で消すまで同名ユーザーは作れへんで")
+)
 
 func userActionErrorMessage(err error) string {
 	switch {
@@ -360,8 +435,15 @@ func userActionErrorMessage(err error) string {
 		return "そのユーザー名は既存ユーザーとぶつかるんや（大文字小文字と - / _ の違いだけの名前は作れへんで）"
 	case errors.Is(err, store.ErrLastAdmin):
 		return "最後の管理者は消したり降格したりできへんのや"
+	case errors.Is(err, errSuperAdminProtected),
+		errors.Is(err, errPasswordRequired),
+		errors.Is(err, errCannotDeleteSelf),
+		errors.Is(err, errResidualJarCleanup),
+		errors.Is(err, errResidualThumbCleanup),
+		errors.Is(err, errDeleteJarCleanup):
+		return err.Error()
 	default:
-		return "あかんかったわ: " + err.Error()
+		return "あかんかったわ"
 	}
 }
 

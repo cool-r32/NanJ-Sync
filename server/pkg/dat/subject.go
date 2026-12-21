@@ -69,7 +69,7 @@ func ParseSubject(raw []byte) []SubjectThread {
 			continue
 		}
 		key := strings.TrimSuffix(strings.TrimSpace(keyPart), ".dat")
-		if key == "" {
+		if !isValidSegment(key) {
 			continue
 		}
 		title := rest
@@ -120,7 +120,7 @@ func FetchShitarabaSubject(ctx context.Context, client *http.Client, userAgent s
 // ネットワークのパーサでパースするやつや。
 func getSubject(ctx context.Context, client *http.Client, userAgent string, subjectURL string, parse func([]byte) []SubjectThread) ([]SubjectThread, error) {
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultSafeClient
 	}
 	if userAgent == "" {
 		userAgent = DefaultUserAgent
@@ -217,9 +217,17 @@ func (s *Service) fetchSubjectAt(ctx context.Context, origLoc Location) ([]Subje
 			s.Fetcher.forgetLocation(origLoc)
 			excludeHost = loc.Host
 		}
-		if moved, ok := s.Fetcher.resolveBoardFrom(ctx, origLoc, excludeHost); ok && moved.Host != loc.Host {
-			if retried, rerr := FetchSubject(ctx, client, userAgent, moved); rerr == nil {
+		resolveCtx, cancel := context.WithTimeout(ctx, subjectBudget)
+		moved, ok := s.Fetcher.resolveBoardFrom(resolveCtx, origLoc, excludeHost)
+		cancel()
+		if ok && moved.Host != loc.Host {
+			retried, rerr := FetchSubject(ctx, client, userAgent, moved)
+			if rerr == nil {
+				s.Fetcher.rememberLocation(origLoc, moved)
 				return retried, nil
+			}
+			if errors.Is(rerr, ErrForbidden) {
+				return nil, rerr
 			}
 		}
 	}

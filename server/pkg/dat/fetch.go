@@ -6,9 +6,18 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/romtenma/monasync/pkg/safehttp"
 )
+
+var defaultSafeClient = safehttp.NewClient(safehttp.Options{
+	ResponseHeaderTimeout: 10 * time.Second,
+	MaxRedirects:          5,
+})
 
 // DefaultUserAgent は専用 5ch ブラウザが使う Monazilla の
 // 慣習に従っとるで。
@@ -78,6 +87,7 @@ type Fetcher struct {
 	// 結果はここに入れへん (他人の閲覧が解決先を左右したら
 	// あかん、WishList 06 二周目レビュー指摘4)。
 	lastRelocationBoards map[string][]Location
+	menuInflight         map[string]*menuInflightCall
 }
 
 // Service はアプリ層のためにキャッシュとフェッチャを束ねたやつや。
@@ -125,7 +135,7 @@ func (f *Fetcher) httpClient() *http.Client {
 	if f.Client != nil {
 		return f.Client
 	}
-	return http.DefaultClient
+	return defaultSafeClient
 }
 
 func (f *Fetcher) budget() time.Duration {
@@ -209,8 +219,12 @@ func (f *Fetcher) Fetch(ctx context.Context, threadURL string) (*Result, error) 
 			// 現行かもしれん）。キャッシュエントリは下で新しいホームの
 			// 本文とバリデータで書き換えるから、後の取得は正しい
 			// ファイルに対して差分を取るんや。
-			if b, lm, src, nm, rerr := f.fetchAt(ctx, newLoc, nil, false); rerr == nil {
+			b, lm, src, nm, rerr := f.fetchAt(ctx, newLoc, nil, false)
+			if rerr == nil {
+				f.rememberLocation(origLoc, newLoc)
 				body, lastModified, source, notModified, err = b, lm, src, nm, nil
+			} else if errors.Is(rerr, ErrForbidden) {
+				err = rerr
 			}
 		}
 	}
@@ -280,13 +294,17 @@ func (f *Fetcher) fetchShitaraba(ctx context.Context, threadURL string, loc Shit
 	}
 
 	body, lastModified, _, err := f.fetchFull(ctx, loc.RawmodeURL())
-	if err == nil && isShitarabaErrorBody(body) {
-		// rawmode は、無いスレや板 — ほんでアーカイブ倉庫へ移った
-		// スレ — を、ステータスコードやのうて 200 本文の中の ERROR 行で
-		// 報告するんや。全部「ここでは見られへん」って意味やで、
-		// それは ErrNotFound が呼び出し側に既に言うとることと
-		// 同じや。
-		err = ErrNotFound
+	var parsedThread *Thread
+	if err == nil {
+		if isShitarabaErrorBody(body) {
+			err = ErrNotFound
+		} else {
+			parsedThread = ParseShitaraba(body)
+			if len(parsedThread.Posts) == 0 {
+				// メンテナンス HTML や空の 200 応答で有効なキャッシュを潰さへん。
+				err = fmt.Errorf("fetch shitaraba: empty or unparseable response")
+			}
+		}
 	}
 	if err != nil {
 		if hasCache {
@@ -298,7 +316,7 @@ func (f *Fetcher) fetchShitaraba(ctx context.Context, threadURL string, loc Shit
 	if f.Cache != nil {
 		_ = f.Cache.Put(ctx, threadURL, body, lastModified, SourceRawmode)
 	}
-	return &Result{Thread: ParseShitaraba(body), Raw: body, Source: SourceRawmode}, nil
+	return &Result{Thread: parsedThread, Raw: body, Source: SourceRawmode}, nil
 }
 
 // fetchAt は1つの location に対して標準の取得シーケンスを
@@ -343,13 +361,28 @@ func (f *Fetcher) fetchTarget(ctx context.Context, target string, cached *Entry,
 	switch resp.StatusCode {
 	case http.StatusNotModified:
 		return nil, "", true, nil
+	case http.StatusRequestedRangeNotSatisfiable:
+		if !hasCache {
+			return nil, "", false, fmt.Errorf("unexpected 416 without cache for %s", target)
+		}
+		// 透明あぼーん等で DAT が縮んで Range が EOF を超えたんや:
+		// 古いキャッシュを捨てて全体を取り直すで。
+		return f.fetchFull(ctx, target)
 	case http.StatusPartialContent:
 		if !hasCache {
 			return nil, "", false, fmt.Errorf("unexpected 206 without cache for %s", target)
 		}
+		if cr := resp.Header.Get("Content-Range"); cr != "" {
+			if !contentRangeMatchesStart(cr, int64(len(cached.Body)-1)) {
+				return f.fetchFull(ctx, target)
+			}
+		}
 		delta, err := readBody(resp)
 		if err != nil {
 			return nil, "", false, err
+		}
+		if len(cached.Body)+len(delta)-1 > maxDatSize {
+			return nil, "", false, fmt.Errorf("dat body exceeds %d bytes after merge", maxDatSize)
 		}
 		merged, ok := mergeDelta(cached.Body, delta)
 		if !ok {
@@ -444,6 +477,20 @@ func mergeDelta(cached, delta []byte) ([]byte, bool) {
 	merged = append(merged, cached...)
 	merged = append(merged, delta[1:]...)
 	return merged, true
+}
+
+func contentRangeMatchesStart(header string, wantStart int64) bool {
+	h := strings.TrimSpace(header)
+	if !strings.HasPrefix(strings.ToLower(h), "bytes ") {
+		return false
+	}
+	rest := strings.TrimSpace(h[6:])
+	dash := strings.IndexByte(rest, '-')
+	if dash <= 0 {
+		return false
+	}
+	start, err := strconv.ParseInt(rest[:dash], 10, 64)
+	return err == nil && start == wantStart
 }
 
 func readBody(resp *http.Response) ([]byte, error) {

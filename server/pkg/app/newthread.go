@@ -54,24 +54,29 @@ var newThreadFormTmpl = template.Must(template.New("new-thread-form").Funcs(temp
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; color: var(--ink); background: #fbf6ee; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    h1 { font-size: 1.2rem; line-height: 1.4; margin: 8px 0 4px; }
+    /* h1・.warn の直書き色・nav.links のページ規則は削除した
+       （§2.6.2）：ベース（theme.go）が同じ項目を決めており、
+       ページ側は負けていた／重なっていたためや。.notice の
+       font-size（0.92rem）は統一性レビュー F16 で削除した：
+       メッセージの文字サイズは全ページ本文サイズに統一する
+       （viewer.go・board.go・posting.go・users.go の同規則と
+       確認画面側の同規則も同時に外した）。form.post は角・背景を
+       削除し、罫・padding だけ残す（背景・角はベースの
+       form.post 規則が決める）。form.post button は背景・
+       文字色・角・padding を削除し、ベースの B 規則に移した
+       （hover もベースの B hover が決める）。 */
     .meta { color: var(--muted); font-size: 0.85rem; word-break: break-all; }
-    .notice { padding: 10px 14px; border-left: 4px solid var(--accent); background: rgba(15,118,110,0.08); border-radius: 10px; margin: 10px 0; font-size: 0.92rem; }
-    .warn { border-left-color: #b42318; background: #fff1ef; }
     .detail { white-space: pre-wrap; word-break: break-word; font-size: 0.85rem; color: var(--muted); }
-    nav.links { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0; font-size: 0.95rem; }
-    nav.links a { color: var(--accent); font-weight: 700; }
-    form.post { background: rgba(255,255,255,0.8); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+    form.post { border: 1px solid var(--line); padding: 14px; }
     form.post label { display: block; font-size: 0.85rem; font-weight: 700; color: var(--muted); margin: 10px 0 4px; }
     form.post label:first-child { margin-top: 0; }
-    form.post input[type="text"], form.post textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+    form.post input[type="text"], form.post textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: #fff; color: var(--ink); }
     form.post textarea { line-height: 1.6; }
     form.post label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; color: var(--ink); margin-top: 14px; }
     form.post label.check input { width: 1.1rem; height: 1.1rem; margin: 0; }
-    form.post button { margin-top: 14px; border: 0; border-radius: 999px; padding: 10px 22px; background: var(--accent); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
-    form.post button:hover { background: var(--accent-strong); }
+    form.post button { margin-top: 14px; border: 0; font: inherit; font-weight: 700; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -122,22 +127,24 @@ var newThreadConfirmTmpl = template.Must(template.New("new-thread-confirm").Func
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; color: var(--ink); background: #fbf6ee; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    h1 { font-size: 1.2rem; line-height: 1.4; margin: 8px 0 4px; }
-    .notice { padding: 10px 14px; border-left: 4px solid var(--accent); background: rgba(15,118,110,0.08); border-radius: 10px; margin: 10px 0; font-size: 0.92rem; }
-    .relay { background: rgba(255,255,255,0.85); border: 1px solid var(--line); border-radius: 12px; padding: 14px; line-height: 1.65; word-break: break-word; overflow-wrap: anywhere; }
-    nav.links { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0; font-size: 0.95rem; }
-    nav.links a { color: var(--accent); font-weight: 700; }
-    form.confirm button { margin-top: 14px; border: 0; border-radius: 999px; padding: 10px 22px; background: var(--accent); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
-    form.confirm button:hover { background: var(--accent-strong); }
+    /* h1・nav.links のページ規則は削除した（§2.6.2）：
+       フォーム画面と同じ扱いや。.notice の font-size
+       （0.92rem）は統一性レビュー F16 で削除した（フォーム
+       画面側と同じ）。relay は角・背景を削除し
+       （ベースの .relay 規則が決める）、罫・padding 等だけ
+       残す。form.confirm button は背景・文字色・角・padding
+       を削除し、ベースの B 規則に移した（hover も同じ）。 */
+    .relay { border: 1px solid var(--line); padding: 14px; line-height: 1.65; word-break: break-word; overflow-wrap: anywhere; }
+    form.confirm button { margin-top: 14px; border: 0; font: inherit; font-weight: 700; cursor: pointer; }
   </style>
 </head>
 <body>
   <main class="shell">
     <nav class="links"><a href="/board?boardurl={{urlquery .BoardURL}}">← 板に戻るで（まだ立ててへんで）</a></nav>
     <h1>スレ立て確認やで</h1>
-    <p class="notice">{{.Message}}下の枠ん中は掲示板の確認画面の内容をそのまま出しとるで</p>
+    <p class="notice notice-state">{{.Message}}下の枠ん中は掲示板の確認画面の内容をそのまま出しとるで</p>
     <div class="relay">{{.BodyHTML}}</div>
     <form class="confirm" method="post" action="/threads/new/confirm">
       <input type="hidden" name="csrf" value="{{.CSRFToken}}">
@@ -169,12 +176,17 @@ func (s *Server) handleNewThreadForm(w http.ResponseWriter, r *http.Request) {
 	boardURL := strings.TrimSpace(r.URL.Query().Get("board"))
 	nextURL := strings.TrimSpace(r.URL.Query().Get("next"))
 	// 次スレ (WishList 17) のときは板が無かったら元スレから導くで。
+	// したらば URL は ParseThreadURL で誤パースせんよう先に弾くんや。
 	if boardURL == "" && nextURL != "" {
+		if dat.IsShitarabaURL(nextURL) || dat.IsShitarabaHost(nextURL) {
+			s.renderPostUnsupported(w, r)
+			return
+		}
 		if loc, ok := dat.ParseThreadURL(nextURL); ok {
 			boardURL = loc.BoardURL()
 		}
 	}
-	loc, ok := s.newThreadTarget(w, r, username, boardURL)
+	loc, _, ok := s.newThreadTarget(w, r, username, boardURL)
 	if !ok {
 		return
 	}
@@ -200,7 +212,7 @@ func (s *Server) handleNewThreadSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	boardURL := strings.TrimSpace(r.FormValue("board"))
-	loc, ok := s.newThreadTarget(w, r, username, boardURL)
+	loc, poster, ok := s.newThreadTarget(w, r, username, boardURL)
 	if !ok {
 		return
 	}
@@ -237,7 +249,7 @@ func (s *Server) handleNewThreadSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.posterFor(username).CreateThread(r.Context(), boardURL, form.Subject, form.Name, form.Mail, form.Message,
+	result, err := poster.CreateThread(r.Context(), boardURL, form.Subject, form.Name, form.Mail, form.Message,
 		post.PostOptions{NoUplift: !useUplift, NoDonguri: !useDonguri})
 	if err != nil {
 		log.Printf("スレ立て送信あかんかったわ %s: %v", boardURL, err)
@@ -274,7 +286,13 @@ func (s *Server) handleNewThreadConfirm(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	result, err := poster.Confirm(r.Context(), token)
+	var result *post.Result
+	var err error
+	if nc, ok := poster.(newThreadConfirmer); ok {
+		result, err = nc.ConfirmNewThread(r.Context(), token)
+	} else {
+		result, err = poster.Confirm(r.Context(), token)
+	}
 	if err != nil {
 		log.Printf("スレ立て確認の送信あかんかったわ: %v", err)
 		s.renderPostResult(w, r, postResultData{Message: "確認の送信に失敗したわ（通信エラー等や）"})
@@ -311,10 +329,11 @@ func (s *Server) renderNewThreadOutcome(w http.ResponseWriter, r *http.Request, 
 		}
 		http.Redirect(w, r, "/thread?url="+url.QueryEscape(result.ThreadURL), http.StatusSeeOther)
 	case post.KindConfirmation:
-		subject := ""
+		subject := result.Subject
 		if form != nil {
 			subject = form.Subject
 		}
+		w.Header().Set("Content-Security-Policy", confirmPageCSP)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		data := newThreadConfirmData{
 			Subject:   subject,
@@ -351,21 +370,22 @@ func (s *Server) renderNewThreadOutcome(w http.ResponseWriter, r *http.Request, 
 // 返信の postTarget と違って、お気に入りスレの存在は要らへん —
 // 板そのものはお気に入り登録の対象やないからな。失敗は自分で
 // 描いて、進めてええかどうかを返すで
-func (s *Server) newThreadTarget(w http.ResponseWriter, r *http.Request, username, boardURL string) (dat.Location, bool) {
-	if s.posterFor(username) == nil {
+func (s *Server) newThreadTarget(w http.ResponseWriter, r *http.Request, username, boardURL string) (dat.Location, threadPoster, bool) {
+	poster := s.posterFor(username)
+	if poster == nil {
 		s.renderPostUnavailable(w, r)
-		return dat.Location{}, false
+		return dat.Location{}, nil, false
 	}
 	if boardURL == "" {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
-		return dat.Location{}, false
+		return dat.Location{}, nil, false
 	}
 	loc, ok := dat.ParseBoardURL(boardURL)
-	if !ok || dat.IsShitarabaURL(boardURL) {
+	if !ok || dat.IsShitarabaURL(boardURL) || dat.IsShitarabaHost(boardURL) {
 		s.renderPostUnsupported(w, r)
-		return dat.Location{}, false
+		return dat.Location{}, nil, false
 	}
-	return loc, true
+	return loc, poster, true
 }
 
 func (s *Server) renderNewThreadForm(w http.ResponseWriter, r *http.Request, data newThreadFormData) {

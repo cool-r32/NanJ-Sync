@@ -76,6 +76,7 @@ func readCGIURL(loc dat.ShitarabaLocation) string {
 // ワイヤーエンコーディングや。EncodeSJIS と同じで、EUC-JP で
 // 表現できんルーンは、変換を中断せんと '?' に置き換えるんやで。
 func EncodeEUCJP(value string) ([]byte, error) {
+	value = jisVariantReplacer.Replace(value)
 	encoded, _, err := transform.String(japanese.EUCJP.NewEncoder(), value)
 	if err == nil {
 		return []byte(encoded), nil
@@ -84,7 +85,7 @@ func EncodeEUCJP(value string) ([]byte, error) {
 	for _, r := range value {
 		encodedRune, _, err := transform.String(japanese.EUCJP.NewEncoder(), string(r))
 		if err != nil {
-			buf.WriteByte('?')
+			fmt.Fprintf(&buf, "&#%d;", r)
 			continue
 		}
 		buf.WriteString(encodedRune)
@@ -334,39 +335,26 @@ func classifyJBBSError(page string) string {
 // ボタン押下が送信するはずの順序付きフィールド、表示用のボディ
 // コンテンツへ分割するんや。ページが write.cgi フォームを載せてへんかったら ok は false や。
 // つまり確認ページやあらへんってことやで。
+func isWriteCGIPath(p string) bool {
+	return strings.HasPrefix(strings.ToLower(p), "/bbs/write.cgi/") || strings.HasSuffix(strings.ToLower(p), "/write.cgi")
+}
+
 func extractWriteConfirmation(page, baseURL string) (*extractedConfirmation, bool) {
 	base, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, false
 	}
-	var action string
-	formOpenEnd := -1
-	for _, loc := range formTagPattern.FindAllStringIndex(page, -1) {
-		tag := page[loc[0]:loc[1]]
-		if strings.HasPrefix(strings.ToLower(tag), "</") {
+	for _, form := range extractHTMLForms(page) {
+		action, ok := validateSameHostAction(base, form.action, isWriteCGIPath)
+		if !ok {
 			continue
 		}
-		resolved, err := resolveAction(base, parseAttrs(tag)["action"])
-		if err != nil || !strings.Contains(resolved, "write.cgi") {
-			continue
-		}
-		action, formOpenEnd = resolved, loc[1]
-		break
+		return &extractedConfirmation{
+			action:      action,
+			fields:      form.fields,
+			bodyHTML:    confirmationBody(page),
+			submitLabel: form.submitLabel,
+		}, true
 	}
-	if formOpenEnd < 0 {
-		return nil, false
-	}
-	region := page[formOpenEnd:]
-	if loc := formTagPattern.FindStringIndex(region); loc != nil &&
-		strings.HasPrefix(strings.ToLower(region[loc[0]:loc[1]]), "</") {
-		region = region[:loc[0]]
-	}
-
-	fields, submitLabel := extractFormFields(region)
-	return &extractedConfirmation{
-		action:      action,
-		fields:      fields,
-		bodyHTML:    confirmationBody(page),
-		submitLabel: submitLabel,
-	}, true
+	return nil, false
 }

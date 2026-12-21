@@ -71,8 +71,61 @@ func TestPagesCarrySync2chServerBranding(t *testing.T) {
 		t.Errorf("trash page title not renamed")
 	}
 
-	unread := get("/unread", srv.handleUnreadPage)
+	unread := get("/?unread=1", srv.handleAdminPage)
 	if !strings.Contains(unread, "<title>なんJ Sync — 未読やで</title>") {
 		t.Errorf("unread page title not renamed")
+	}
+}
+
+// ヒーローの見出しは顔文字の途中で折れてはいけない。
+// 2026-12-19 に実機タブレット（CSS 幅 853px）で
+// 「なんJ Sync (´・ω・」と「)」に割れて表示されたため、
+// 顔文字を nowrap の span でくるんだ。見出しは 1.65rem で
+// 1行に収まる。
+//
+// 上部ボタン統一での書き換え（§4.2）: 以前は "@media
+// (max-width: 960px)" の存在を 2 箇所で確かめていたが、
+// §2.6.1 で theme.go の media query (旧 :300-302) を削除した
+// （ヒーロー右ブロックが常に左寄せになったため）ので、その
+// 期待値は削除に合わせて書き換えた。media query を消しても
+// ヒーローの縦積み自体はベース .hero { display: block }
+// (theme.go の baseThemeRules) で常に残るため、縦積みと
+// 顔文字が割れないことの確認はそちらで確かめる。
+// 実ブラウザでの再確認は §5 で行う。
+func TestHeroTitleDoesNotBreakKaomoji(t *testing.T) {
+	srv := newTabBarTestServer(t)
+
+	list := getAdminBody(t, srv)
+	if !strings.Contains(list, `<h1>なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></h1>`) {
+		t.Errorf("list h1 should wrap the kaomoji in a nowrap span")
+	}
+	// media query は削除済みであること（§2.6.1・§2.6.2）。
+	// ステップ1・2 では admin.go 自身の media query が残っていた
+	// ため、不在確認はテーマ断片 (themeStyleHTML) に対してに
+	// 留めていた。ステップ3で admin.go 側も削除したため、
+	// 不在確認を描画ページ全体に戻す（ページ CSS 側の残存も
+	// 見逃さないため）。
+	// なお "@media (max-width: 960px)" の文字列自体は、カード
+	// 並び（§10.10、threadcards.go）が正規に使うようになった
+	// ため、文字列の不在では確かめられない。不在確認は
+	// ヒーロー規則そのもの（.hero > div:last-child）に絞る
+	// （未読側の確認と同じ形）。
+	if strings.Contains(list, ".hero > div:last-child") {
+		t.Errorf("hero media rule should be removed from the whole page; stacking is always via .hero display:block")
+	}
+	// ヒーローはベース規則で常に縦積み (display: block) であること。
+	if !strings.Contains(list, ".hero") || !strings.Contains(list, "display: block; margin-bottom: 20px;") {
+		t.Errorf("hero should always stack via the base .hero display:block rule")
+	}
+	// 未読表示の見出しは短いため顔文字は無いが、同じヒーローで
+	// 縦積みになることを確認する。テーマ断片は未読でも同じため、
+	// media query の不在と縦積み規則は断片側で確かめる。
+	_, _, unread := doGet(t, srv, "/?unread=1", srv.handleAdminPage)
+	// こちらもステップ3でページ全体の確認に戻した（理由は上と同じ）。
+	if strings.Contains(unread, ".hero > div:last-child") {
+		t.Errorf("unread mode: hero last-child media rule should be removed from the whole page")
+	}
+	if !strings.Contains(unread, ".hero") || !strings.Contains(unread, "display: block; margin-bottom: 20px;") {
+		t.Errorf("unread mode should stack the hero via the base .hero display:block rule")
 	}
 }

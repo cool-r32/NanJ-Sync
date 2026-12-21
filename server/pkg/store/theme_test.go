@@ -6,7 +6,7 @@ import (
 )
 
 // WishList 20: テーマ設定や。デフォルトは light や (今の見た目やねん);
-// 保存された値は light/dark/auto のいずれかへ正規化されて、
+// 保存された値は light/dark/auto/hai のいずれかへ正規化されて、
 // 知らん値はページを壊す代わりに light へフォールバックするんやで。
 func TestThemeSetting(t *testing.T) {
 	st := openTestStore(t)
@@ -33,6 +33,20 @@ func TestThemeSetting(t *testing.T) {
 	}
 	if got, _ := st.Theme(ctx, "user"); got != ThemeAuto {
 		t.Fatalf("Theme after auto write = %q, want %q", got, ThemeAuto)
+	}
+
+	// 灰 (hai) も 4 つ目の値として通るんや。
+	if err := st.SetTheme(ctx, "user", ThemeHai); err != nil {
+		t.Fatalf("SetTheme (hai): %v", err)
+	}
+	if got, _ := st.Theme(ctx, "user"); got != ThemeHai {
+		t.Fatalf("Theme after hai write = %q, want %q", got, ThemeHai)
+	}
+	if got := NormalizeTheme("hai"); got != ThemeHai {
+		t.Fatalf("NormalizeTheme(\"hai\") = %q, want %q", got, ThemeHai)
+	}
+	if got := NormalizeTheme(" hai "); got != ThemeHai {
+		t.Fatalf("NormalizeTheme(\" hai \") = %q, want %q", got, ThemeHai)
 	}
 
 	// 知らん値は light へ正規化されて保存されるんや。

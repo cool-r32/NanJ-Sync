@@ -31,7 +31,7 @@ var (
 	// ワッチョイトークンや：" ﾜｯﾁｮｲW ab12-cd34"（半角、DAT の
 	// 形式）か " ワッチョイW …"（全角）やで。W サフィックスは
 	// マーカーの一部であって、コードの一部やあらへん。
-	headerWatchoiPattern = regexp.MustCompile(`(?:^|\s)(?:ﾜｯﾁｮｲ|ワッチョイ)[WＷ]?\s+([0-9A-Za-z\-]+)`)
+	headerWatchoiPattern = regexp.MustCompile(`(?:^|\s)(?:ﾜｯﾁｮｲ|ワッチョイ)[WＷ]?\s+([0-9A-Za-z\-/+]+)`)
 )
 
 // SplitHeader はレスの日付/ID フィールドをバラすやつや。識別子以外の

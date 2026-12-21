@@ -80,12 +80,8 @@ func FirstAnchor(body string) int {
 			// read.cgi リンクだけがそれ自体アンカーになるんや、
 			// renderAnchor とまったく同じやで。
 			href := html.UnescapeString(strings.TrimSpace(rest[loc[4]:loc[5]]))
-			if strings.Contains(href, "read.cgi") {
-				if m := readcgiAnchorPattern.FindStringSubmatch(href); m != nil {
-					if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-						return n
-					}
-				}
+			if _, n, ok := readcgiPostNumber(href); ok {
+				return n
 			}
 			// ジャンプリンクやあらへん：renderAnchor は内側テキスト
 			// （グループ3）をプレーンテキストとして出すから、リンクの中に

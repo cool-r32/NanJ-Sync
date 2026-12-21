@@ -90,6 +90,7 @@ type RequestDir struct {
 	Name    string          `xml:"name,attr"`
 	IDList  string          `xml:"id_list,attr"`
 	Dirs    []RequestDir    `xml:"dir"`
+	THs     []RequestThread `xml:"th"`
 	Threads []RequestThread `xml:"thread"`
 }
 
@@ -99,8 +100,12 @@ func selectFavoriteGroup(groups []RequestGroup) RequestGroup {
 			return group
 		}
 	}
-	if len(groups) > 0 {
-		return groups[0]
+	// category="label" や "history" をお気に入りとして誤採用せんよう、
+	// category 未指定のグループだけをフォールバック対象にするで。
+	for _, group := range groups {
+		if strings.TrimSpace(group.Category) == "" {
+			return group
+		}
 	}
 	return RequestGroup{}
 }
@@ -145,7 +150,7 @@ func collectFavoriteThreads(dir RequestDir, currentDir string, threads *[]Reques
 		effectiveDir = trimmedName
 	}
 
-	for _, thread := range dir.Threads {
+	for _, thread := range append(append([]RequestThread(nil), dir.Threads...), dir.THs...) {
 		if strings.TrimSpace(thread.URL) == "" {
 			continue
 		}

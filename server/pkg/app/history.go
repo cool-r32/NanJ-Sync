@@ -70,7 +70,7 @@ var historyPageTmpl = template.Must(template.New("history-page").Funcs(template.
       margin: 0;
       min-height: 100vh;
       padding-bottom: 88px;
-      font-family: "Bahnschrift", "Yu Gothic UI", "Segoe UI Variable Text", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif;
       color: var(--ink);
       background:
         radial-gradient(circle at top left, rgba(15, 118, 110, 0.18), transparent 26%),
@@ -87,15 +87,23 @@ var historyPageTmpl = template.Must(template.New("history-page").Funcs(template.
       box-shadow: var(--shadow);
     }
 
-    h1 { margin: 0 0 4px; font-size: 1.5rem; }
-    .sub { margin: 0 0 18px; color: var(--muted); }
-
+    /* h1 のページ規則は削除した（§2.6.2）：ベース（theme.go）が
+       同じ項目を決めており、ページ側は負けていたためや。
+       .kind-switch a と .pager a の角 999px、.row の角・背景、
+       .empty も同じく死にルール／ベースの規則と重なるため
+       削除した（.empty はベースの F 規則に移した）。
+       .row は padding・罫だけ残す。 */
     .kind-switch { display: flex; gap: 8px; margin: 0 0 18px; }
+    /* 非選択側もボタン形にする（統一性レビュー F9）：一覧の
+       ソートバー（B' 相当：入力欄色の地・本文色・罫）と形を
+       揃える。地なし文字やと「押せる切替」に見えへんためや。
+       リンク遷移の実装はそのままで、見た目だけ合わせる。
+       padding はページャーと揃えた 8px 16px のまま。 */
     .kind-switch a {
       padding: 8px 16px;
       border: 1px solid var(--line);
-      border-radius: 999px;
-      color: var(--muted);
+      background: var(--input-bg);
+      color: var(--ink);
       font-weight: 700;
       text-decoration: none;
     }
@@ -105,21 +113,16 @@ var historyPageTmpl = template.Must(template.New("history-page").Funcs(template.
     .row {
       padding: 12px 14px;
       border: 1px solid var(--line);
-      border-radius: 12px;
-      background: rgba(255, 255, 255, 0.55);
     }
     .row a.title { color: var(--ink); font-weight: 700; text-decoration: none; }
     .row a.title:hover { text-decoration: underline; }
     .row .at { margin-top: 2px; color: var(--muted); font-size: 0.85rem; }
     .row .excerpt { margin-top: 6px; color: var(--muted); font-size: 0.92rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-    .empty { padding: 24px; text-align: center; color: var(--muted); }
-
     .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; }
     .pager a {
       padding: 8px 16px;
       border: 1px solid var(--line);
-      border-radius: 999px;
       color: var(--accent-strong);
       font-weight: 700;
       text-decoration: none;
@@ -152,8 +155,9 @@ var historyPageTmpl = template.Must(template.New("history-page").Funcs(template.
       {{if .HasNext}}<a href="/history?kind={{.Kind}}&amp;page={{add .Page 1}}">次へ</a>{{else}}<a class="disabled" aria-hidden="true">次へ</a>{{end}}
     </nav>
     {{else}}
-    <p class="empty">{{if eq .Kind "post"}}書き込み履歴あらへんわ{{else}}読み込み履歴あらへんわ{{end}}</p>
+    <div class="empty">{{if eq .Kind "post"}}書き込み履歴あらへんわ{{else}}読み込み履歴あらへんわ{{end}}</div>
     {{end}}
+` + forkCreditHTML() + `
   </main>
   {{.TabBar}}
 </body>

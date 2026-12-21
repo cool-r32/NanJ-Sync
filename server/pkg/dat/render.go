@@ -151,37 +151,57 @@ func thumbHTML(imageURL string, mosaic bool) string {
 // グループ2が内側テキストやで。
 var markupPattern = regexp.MustCompile(`(?i)<br\s*/?>|<a\s+[^>]*?href="([^"]*)"[^>]*>(.*?)</a\s*>`)
 
-var readcgiAnchorPattern = regexp.MustCompile(`/(\d+)/?$`)
+// readcgiPostNumber は read.cgi リンクが特定のレス番号を指しとるときだけ
+// そのレス番号を返すんや。スレッド自体を指す URL (read.cgi/board/key/) の
+// スレキーをレス番号と誤認せんよう、board/key の後ろのセグメントだけを見るで。
+func readcgiPostNumber(href string) (string, int, bool) {
+	if !strings.Contains(href, "read.cgi") {
+		return "", 0, false
+	}
+	path := href
+	if u, err := url.Parse(href); err == nil {
+		path = u.Path
+	}
+	segments, idx, ok := readcgiSegments(path)
+	if !ok {
+		return "", 0, false
+	}
+	postIdx := idx + 3
+	if idx >= 1 && segments[idx-1] == "bbs" {
+		// したらば: /bbs/read.cgi/<category>/<board>/<key>/<postNum>
+		postIdx = idx + 4
+	}
+	if postIdx >= len(segments) {
+		return "", 0, false
+	}
+	rawNum := segments[postIdx]
+	if !isAllDigits(rawNum) {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(rawNum)
+	if err != nil || n <= 0 {
+		return "", 0, false
+	}
+	return rawNum, n, true
+}
 
 func renderAnchor(href, inner string, opts RenderOptions) string {
 	href = html.UnescapeString(strings.TrimSpace(href))
 	// 特定のレスを指す read.cgi リンクはスレ内ジャンプになるんや。
-	// read.cgi の href は "../test/read.cgi/board/key/123"
-	// （相対）か絶対 URL みたいな形をしとるで。
-	if strings.Contains(href, "read.cgi") {
-		if m := readcgiAnchorPattern.FindStringSubmatch(href); m != nil {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				return `<a href="#res` + m[1] + `">` + renderText(inner, opts) + `</a>`
-			}
-		}
-		// レス番号の無い read.cgi リンクはスレ自身を指すんや；
-		// テキストだけ保持するで。
-		return renderText(inner, opts)
+	// 内側テキストは入れ子 <a> やサムネイル混入を防ぐためプレーンエスケープするで。
+	if numStr, _, ok := readcgiPostNumber(href); ok {
+		return `<a href="#res` + numStr + `">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
 	}
 	if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") {
-		// 内側テキストはサムネイル無しで描くんや: 内側が画像 URL
-		// そのものやと、リンクの中にサムネイルが入ってクリックが
-		// 遷移になってまうからな。サムネイルは外側リンクの直後に
-		// 1つだけ出すで (WishList 13)。
-		innerOpts := opts
-		innerOpts.Thumbs = false
-		link := `<a href="` + html.EscapeString(href) + `" rel="noopener noreferrer" target="_blank">` + renderText(inner, innerOpts) + `</a>`
+		// 入れ子 <a> を防ぐため内側テキストはプレーンエスケープにし、
+		// サムネイルは外側リンクの直後に1つだけ出すで (WishList 13)。
+		link := `<a href="` + html.EscapeString(href) + `" rel="noopener noreferrer" target="_blank">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
 		if opts.Thumbs && IsImageURL(href) {
 			link += thumbHTML(href, opts.Mosaic)
 		}
 		return link
 	}
-	// javascript:、data:、sssp: ほんでそれ以外全部：リンクやあらへん。
+	// javascript:、data:、sssp:、レス番号なしの相対 read.cgi 等：リンクやあらへん。
 	return renderText(inner, opts)
 }
 
