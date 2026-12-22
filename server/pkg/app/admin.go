@@ -15,6 +15,20 @@ import (
 	"github.com/romtenma/monasync/pkg/store"
 )
 
+// stripMessageQueryJS は表示直後に URL クエリから message だけを取り除く
+// 共通スクリプトや。他のクエリ（unread・from・boardurl・url・view・error 等）と
+// ハッシュ（#resN）はそのまま残し、再読み込み時に一時メッセージが再表示されるのを防ぐで。
+const stripMessageQueryJS = `(() => {
+          if (!window.history || !window.history.replaceState) { return; }
+          try {
+            const u = new URL(window.location.href);
+            if (!u.searchParams.has('message')) { return; }
+            u.searchParams.delete('message');
+            const qs = u.searchParams.toString();
+            window.history.replaceState(window.history.state, '', u.pathname + (qs ? '?' + qs : '') + u.hash);
+          } catch (e) {}
+        })();`
+
 type adminPageData struct {
 	Username       string
 	Threads        []store.ThreadRecord
@@ -203,7 +217,9 @@ var adminPageTmpl = template.Must(template.New("admin-page").Funcs(template.Func
     <script>
       // 一時的なお知らせ（一覧のメッセージ・新着チェックの結果）は
       // 8秒たったらフェードして消えるで。スレ画面のメッセージとおんなじ扱いや。
+      // URL の message クエリは表示直後に落として、再読み込み時の再表示を防ぐで。
       (() => {
+        ` + stripMessageQueryJS + `
         const dismiss = (el) => {
           if (!el) { return; }
           if (el._dismissTimer) { clearTimeout(el._dismissTimer); }

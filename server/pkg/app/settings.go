@@ -305,6 +305,7 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCT
     // 一時的なお知らせ（設定のメッセージ）は 8秒たったらフェードして
     // 消えるで。一覧・スレ画面のメッセージとおんなじ扱いや。
     (() => {
+      ` + stripMessageQueryJS + `
       const el = document.getElementById('settings-message');
       if (!el) { return; }
       setTimeout(() => {

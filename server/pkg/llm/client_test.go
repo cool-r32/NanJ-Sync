@@ -86,13 +86,33 @@ func TestClientSummarizeWithAndWithoutAPIKey(t *testing.T) {
 		t.Errorf("unexpected prompt content: %q", gotContent)
 	}
 
-	// 末尾スラッシュあり + API キーなし（Authorization ヘッダなし）
-	c2, err := NewClient(Config{BaseURL: srv.URL + "/v1/", Model: "local-model"})
+	// 末尾スラッシュあり + API キーなし（Authorization ヘッダなし）+ 全体モード
+	var gotSystem string
+	origHandler := srv.Config.Handler
+	_ = origHandler
+	allSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		if len(req.Messages) >= 2 {
+			gotSystem = req.Messages[0].Content
+			gotContent = req.Messages[1].Content
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"- 全体要約"}}]}`))
+	}))
+	defer allSrv.Close()
+
+	c2, err := NewClient(Config{BaseURL: allSrv.URL + "/v1/", Model: "local-model"})
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
 	if _, err := c2.Summarize(context.Background(), SummarizeInput{
 		ThreadTitle: "テストスレ",
+		Mode:        SummarizeModeAll,
 		Posts:       []PostInput{{Number: 1, Body: "abc"}},
 	}); err != nil {
 		t.Fatalf("Summarize without key: %v", err)
@@ -102,6 +122,21 @@ func TestClientSummarizeWithAndWithoutAPIKey(t *testing.T) {
 	}
 	if gotAuth != "" {
 		t.Errorf("auth without key = %q, want empty", gotAuth)
+	}
+	if strings.Contains(gotSystem, "未読") {
+		t.Errorf("all mode system prompt must not mention 未読: %q", gotSystem)
+	}
+	if !strings.Contains(gotSystem, "スレッド全体") {
+		t.Errorf("all mode system prompt should mention スレッド全体: %q", gotSystem)
+	}
+	if strings.Contains(gotContent, "未読") || !strings.Contains(gotContent, "レス一覧:") {
+		t.Errorf("all mode user prompt unexpected: %q", gotContent)
+	}
+	if !strings.Contains(SystemPrompt(SummarizeModeUnread), "未読") || !strings.Contains(SystemPrompt(""), "未読") {
+		t.Errorf("unread/default system prompt should mention 未読")
+	}
+	if !strings.Contains(BuildUserPrompt(SummarizeInput{ThreadTitle: "t", Posts: []PostInput{{Number: 1, Body: "b"}}}), "未読レス一覧:") {
+		t.Errorf("default user prompt should keep 未読レス一覧:")
 	}
 }
 

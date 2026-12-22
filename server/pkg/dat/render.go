@@ -45,6 +45,19 @@ type RenderOptions struct {
 	// (ChMate のセーフモード相当)。クリックでの鮮明化は
 	// viewer 側の JS がやるで。
 	Mosaic bool
+	// InternalLinks は 5ch 系および設定済み BBS MENU の板・スレ URL を
+	// NanJ-Sync の内部ルート（/thread・/board）へ変換するかどうかや。
+	InternalLinks bool
+	// CurrentThread は表示中スレの Location（5ch 系）。
+	// 自スレ宛の read.cgi リンク判定に使うで。
+	CurrentThread Location
+	// CurrentShitaraba は表示中スレが したらば の場合の Location や。
+	CurrentShitaraba ShitarabaLocation
+	// AllowedBoards は設定済み BBS MENU に含まれる板の集合（キーは BoardKey）。
+	AllowedBoards map[string]bool
+	// SignThreadLink は内部スレリンク（/thread?url=...）に付与する署名トークン（sig）
+	// を生成するコールバックや。nil のときは sig クエリを付けへん。
+	SignThreadLink func(threadURL string) string
 }
 
 // RenderBodyWithOptions は RenderBody に表示オプションを足した
@@ -185,14 +198,158 @@ func readcgiPostNumber(href string) (string, int, bool) {
 	return rawNum, n, true
 }
 
+func isAllowedInternalBoard(host, board string, opts RenderOptions) bool {
+	if Is5chHost(host) {
+		return true
+	}
+	if len(opts.AllowedBoards) > 0 && opts.AllowedBoards[BoardKey(host, board)] {
+		return true
+	}
+	return false
+}
+
+func isSameThreadLocation(target, current Location) bool {
+	if current.Key == "" || target.Board != current.Board || target.Key != current.Key {
+		return false
+	}
+	if strings.EqualFold(target.Host, current.Host) {
+		return true
+	}
+	return Is5chHost(target.Host) && Is5chHost(current.Host)
+}
+
+func isSameShitarabaLocation(target, current ShitarabaLocation) bool {
+	return current.Key != "" &&
+		strings.EqualFold(target.Host, current.Host) &&
+		target.Category == current.Category &&
+		target.Board == current.Board &&
+		target.Key == current.Key
+}
+
+// resolveInternalAbsoluteURL は絶対 http/https URL を NanJ-Sync 内部リンクへ
+// 変換できる場合にその href と true を返すで。対象外は ("", false) や。
+func resolveInternalAbsoluteURL(rawHref string, opts RenderOptions) (string, bool) {
+	if !opts.InternalLinks {
+		return "", false
+	}
+	// したらばは板 URL の形式が異なるため内部リンク化の対象外や。
+	// ただし自スレの特定レスを指す read.cgi リンクだけはスレ内ジャンプにするで。
+	if IsShitarabaHost(rawHref) {
+		if sloc, ok := ParseShitarabaURL(rawHref); ok && isSameShitarabaLocation(sloc, opts.CurrentShitaraba) {
+			if numStr, _, hasNum := readcgiPostNumber(rawHref); hasNum {
+				return "#res" + numStr, true
+			}
+		}
+		return "", false
+	}
+	// 5ch 系および設定済み BBS MENU の板に属する read.cgi スレ URL。
+	if loc, ok := ParseThreadURL(rawHref); ok {
+		if !isAllowedInternalBoard(loc.Host, loc.Board, opts) {
+			return "", false
+		}
+		numStr, _, hasNum := readcgiPostNumber(rawHref)
+		canonURL, okCanon := ThreadURL(rawHref, loc.Key)
+		if !okCanon {
+			canonURL = loc.ThreadURL(loc.Key)
+		}
+		if isSameThreadLocation(loc, opts.CurrentThread) {
+			if hasNum {
+				return "#res" + numStr, true
+			}
+			// 自スレ宛（レス番号なし）は自スレ先頭への内部リンクにするで。
+			return buildInternalThreadHref(canonURL, "", opts) + "#top", true
+		}
+		return buildInternalThreadHref(canonURL, numStr, opts), true
+	}
+	// 5ch 系および設定済み BBS MENU に含まれる板トップ URL。
+	if loc, ok := ParseBoardURL(rawHref); ok {
+		if !isAllowedInternalBoard(loc.Host, loc.Board, opts) {
+			return "", false
+		}
+		return "/board?boardurl=" + url.QueryEscape(loc.BoardURL()), true
+	}
+	return "", false
+}
+
+// resolveRelativeReadcgi は相対パスの read.cgi リンクを解決するで。
+// 自スレ宛のレス番号リンクは #resN、他スレ宛は自スレのホストで解決して
+// 内部リンクにする（対象外なら ("", false)）。
+func resolveRelativeReadcgi(href string, opts RenderOptions) (string, bool) {
+	numStr, _, hasNum := readcgiPostNumber(href)
+	if !hasNum {
+		return "", false
+	}
+	if !opts.InternalLinks {
+		return "#res" + numStr, true
+	}
+	pathStr := href
+	if u, err := url.Parse(href); err == nil {
+		pathStr = u.Path
+	}
+	segments, idx, ok := readcgiSegments(pathStr)
+	if !ok {
+		return "", false
+	}
+	// したらば相対形式: ../bbs/read.cgi/<cat>/<board>/<key>/<num>
+	if idx >= 1 && segments[idx-1] == "bbs" && idx+3 < len(segments) {
+		cat, board, key := segments[idx+1], segments[idx+2], segments[idx+3]
+		// 5ch スレ表示中にしたらば相対形式が混入した場合は自スレ扱いせえへん。
+		if opts.CurrentThread.Key != "" {
+			return "", false
+		}
+		if opts.CurrentShitaraba.Key == "" ||
+			(opts.CurrentShitaraba.Category == cat && opts.CurrentShitaraba.Board == board && opts.CurrentShitaraba.Key == key) {
+			return "#res" + numStr, true
+		}
+		return "", false
+	}
+	board, key := segments[idx+1], segments[idx+2]
+	if !isValidSegment(board) || !isValidSegment(key) {
+		return "", false
+	}
+	if opts.CurrentThread.Key == "" {
+		return "#res" + numStr, true
+	}
+	if opts.CurrentThread.Board == board && opts.CurrentThread.Key == key {
+		return "#res" + numStr, true
+	}
+	if opts.CurrentThread.Scheme != "" && opts.CurrentThread.Host != "" &&
+		isAllowedInternalBoard(opts.CurrentThread.Host, board, opts) {
+		other := Location{
+			Scheme: opts.CurrentThread.Scheme,
+			Host:   opts.CurrentThread.Host,
+			Board:  board,
+			Key:    key,
+		}
+		return buildInternalThreadHref(other.ThreadURL(key), numStr, opts), true
+	}
+	return "", false
+}
+
+func buildInternalThreadHref(canonURL, postNum string, opts RenderOptions) string {
+	target := "/thread?url=" + url.QueryEscape(canonURL)
+	if opts.SignThreadLink != nil {
+		if sig := strings.TrimSpace(opts.SignThreadLink(canonURL)); sig != "" {
+			target += "&sig=" + url.QueryEscape(sig)
+		}
+	}
+	if postNum != "" {
+		target += "#res" + postNum
+	}
+	return target
+}
+
 func renderAnchor(href, inner string, opts RenderOptions) string {
 	href = html.UnescapeString(strings.TrimSpace(href))
-	// 特定のレスを指す read.cgi リンクはスレ内ジャンプになるんや。
-	// 内側テキストは入れ子 <a> やサムネイル混入を防ぐためプレーンエスケープするで。
-	if numStr, _, ok := readcgiPostNumber(href); ok {
-		return `<a href="#res` + numStr + `">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
-	}
 	if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") {
+		if opts.InternalLinks {
+			if internalHref, ok := resolveInternalAbsoluteURL(href, opts); ok {
+				return `<a href="` + html.EscapeString(internalHref) + `">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
+			}
+		} else if numStr, _, ok := readcgiPostNumber(href); ok {
+			// ゼロ値オプション（従来互換）では read.cgi＋レス番号を #resN 化するで。
+			return `<a href="#res` + numStr + `">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
+		}
 		// 入れ子 <a> を防ぐため内側テキストはプレーンエスケープにし、
 		// サムネイルは外側リンクの直後に1つだけ出すで (WishList 13)。
 		link := `<a href="` + html.EscapeString(href) + `" rel="noopener noreferrer" target="_blank">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
@@ -200,6 +357,10 @@ func renderAnchor(href, inner string, opts RenderOptions) string {
 			link += thumbHTML(href, opts.Mosaic)
 		}
 		return link
+	}
+	// 相対パスの read.cgi リンク（BBS が生成するレスアンカー）。
+	if internalHref, ok := resolveRelativeReadcgi(href, opts); ok {
+		return `<a href="` + html.EscapeString(internalHref) + `">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
 	}
 	// javascript:、data:、sssp:、レス番号なしの相対 read.cgi 等：リンクやあらへん。
 	return renderText(inner, opts)
@@ -493,15 +654,17 @@ func renderText(segment string, opts RenderOptions) string {
 		case strings.HasPrefix(trimmed, "tp://"):
 			href = "http://" + strings.TrimPrefix(trimmed, "tp://")
 		}
+		rawHref := html.UnescapeString(href)
+		if internalHref, ok := resolveInternalAbsoluteURL(rawHref, opts); ok {
+			return prefix + `<a href="` + html.EscapeString(internalHref) + `">` + trimmed + `</a>` + suffix
+		}
 		link := prefix + `<a href="` + href + `" rel="noopener noreferrer" target="_blank">` + trimmed + `</a>`
 		// 画像 URL はリンクの下にサムネイルを出すんや
 		// (WishList 13)。href はエスケープ済みテキスト由来やから、
 		// プロキシへ渡す元の URL はアンエスケープして戻すで
 		// (クエリの "&amp;" は "&" が正や)。
-		if opts.Thumbs {
-			if imageURL := html.UnescapeString(href); IsImageURL(imageURL) {
-				link += thumbHTML(imageURL, opts.Mosaic)
-			}
+		if opts.Thumbs && IsImageURL(rawHref) {
+			link += thumbHTML(rawHref, opts.Mosaic)
 		}
 		return link + suffix
 	})

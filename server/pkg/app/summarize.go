@@ -35,16 +35,21 @@ const (
 	summarizeStatusRunning = "running"
 	summarizeStatusDone    = "done"
 	summarizeStatusError   = "error"
+
+	summarizeModeUnread = string(llm.SummarizeModeUnread)
+	summarizeModeAll    = string(llm.SummarizeModeAll)
 )
 
 type summarizeJob struct {
 	ID          string
 	Username    string
 	Epoch       int64
+	Mode        string
 	Status      string
 	Summary     string
 	ErrMsg      string
 	TotalUnread int
+	TotalPosts  int
 	UsedPosts   int
 	Truncated   bool
 	CreatedAt   time.Time
@@ -53,10 +58,12 @@ type summarizeJob struct {
 
 type summarizeStatusResponse struct {
 	JobID       string `json:"job_id"`
+	Mode        string `json:"mode"`
 	Status      string `json:"status"`
 	Summary     string `json:"summary,omitempty"`
 	Error       string `json:"error,omitempty"`
-	TotalUnread int    `json:"total_unread"`
+	TotalUnread int    `json:"total_unread,omitempty"`
+	TotalPosts  int    `json:"total_posts,omitempty"`
 	UsedPosts   int    `json:"used_posts"`
 	Truncated   bool   `json:"truncated"`
 }
@@ -146,14 +153,30 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	threadURL := strings.TrimSpace(r.FormValue("url"))
-	startStr := strings.TrimSpace(r.FormValue("start"))
-	if threadURL == "" || startStr == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "要約対象のスレと開始レス番号が必要やで"})
+	mode := strings.TrimSpace(r.FormValue("mode"))
+	if mode == "" {
+		mode = summarizeModeUnread
+	}
+	if mode != summarizeModeUnread && mode != summarizeModeAll {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "要約モードが不正やで"})
 		return
 	}
-	startNum, err := strconv.Atoi(startStr)
-	if err != nil || startNum < 1 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "開始レス番号が不正やで"})
+
+	startNum := 1
+	if mode == summarizeModeUnread {
+		startStr := strings.TrimSpace(r.FormValue("start"))
+		if threadURL == "" || startStr == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "要約対象のスレと開始レス番号が必要やで"})
+			return
+		}
+		var err error
+		startNum, err = strconv.Atoi(startStr)
+		if err != nil || startNum < 1 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "開始レス番号が不正やで"})
+			return
+		}
+	} else if threadURL == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "要約対象のスレが必要やで"})
 		return
 	}
 
@@ -185,21 +208,25 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	unread := make([]dat.Post, 0, len(result.Thread.Posts))
+	targetPosts := make([]dat.Post, 0, len(result.Thread.Posts))
 	for _, p := range result.Thread.Posts {
 		if p.Number >= startNum {
-			unread = append(unread, p)
+			targetPosts = append(targetPosts, p)
 		}
 	}
-	if len(unread) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "要約対象の未読レスがあらへんで"})
+	if len(targetPosts) == 0 {
+		errMsg := "要約対象の未読レスがあらへんで"
+		if mode == summarizeModeAll {
+			errMsg = "要約対象のレスがあらへんで"
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": errMsg})
 		return
 	}
 
-	totalUnread := len(unread)
+	totalTarget := len(targetPosts)
 	truncated := false
-	if len(unread) > summarizeMaxPosts {
-		unread = unread[len(unread)-summarizeMaxPosts:]
+	if len(targetPosts) > summarizeMaxPosts {
+		targetPosts = targetPosts[len(targetPosts)-summarizeMaxPosts:]
 		truncated = true
 	}
 
@@ -238,14 +265,19 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 	}
 	epoch := s.summarizeEpoch[username]
 	job := &summarizeJob{
-		ID:          jobID,
-		Username:    username,
-		Epoch:       epoch,
-		Status:      summarizeStatusRunning,
-		TotalUnread: totalUnread,
-		UsedPosts:   len(unread),
-		Truncated:   truncated,
-		CreatedAt:   now,
+		ID:        jobID,
+		Username:  username,
+		Epoch:     epoch,
+		Mode:      mode,
+		Status:    summarizeStatusRunning,
+		UsedPosts: len(targetPosts),
+		Truncated: truncated,
+		CreatedAt: now,
+	}
+	if mode == summarizeModeAll {
+		job.TotalPosts = totalTarget
+	} else {
+		job.TotalUnread = totalTarget
 	}
 	s.summarizeJobs[jobID] = job
 	s.summarizeMu.Unlock()
@@ -254,8 +286,8 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 	if title == "" {
 		title = record.Title
 	}
-	posts := make([]llm.PostInput, 0, len(unread))
-	for _, p := range unread {
+	posts := make([]llm.PostInput, 0, len(targetPosts))
+	for _, p := range targetPosts {
 		posts = append(posts, llm.PostInput{
 			Number: p.Number,
 			Name:   strings.TrimSpace(dat.PlainBodyText(p.Name)),
@@ -264,6 +296,7 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 	}
 	input := llm.SummarizeInput{
 		ThreadTitle: title,
+		Mode:        llm.SummarizeMode(mode),
 		Posts:       posts,
 	}
 	summarizer := s.llm
@@ -298,7 +331,7 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 		log.Printf("summarize: 完了 (ユーザー %s, 対象 %d 件, 所要 %s)", username, len(posts), elapsed)
 	}()
 
-	writeJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
+	writeJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID, "mode": mode})
 }
 
 func summarizeErrorMessage(err error) string {
@@ -338,10 +371,12 @@ func (s *Server) handleSummarizeStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := summarizeStatusResponse{
 		JobID:       job.ID,
+		Mode:        job.Mode,
 		Status:      job.Status,
 		Summary:     job.Summary,
 		Error:       job.ErrMsg,
 		TotalUnread: job.TotalUnread,
+		TotalPosts:  job.TotalPosts,
 		UsedPosts:   job.UsedPosts,
 		Truncated:   job.Truncated,
 	}

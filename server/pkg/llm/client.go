@@ -52,9 +52,28 @@ type PostInput struct {
 	Body   string
 }
 
+// SummarizeMode は要約対象の範囲を表すモードや。
+type SummarizeMode string
+
+const (
+	// SummarizeModeUnread は未読分だけを要約するモードや（既定）。
+	SummarizeModeUnread SummarizeMode = "unread"
+	// SummarizeModeAll はスレ全体（先頭から末尾まで）を要約するモードや。
+	SummarizeModeAll SummarizeMode = "all"
+)
+
+// NormalizeSummarizeMode は未指定（空文字）を未読モードに正規化するで。
+func NormalizeSummarizeMode(mode SummarizeMode) SummarizeMode {
+	if mode == SummarizeModeAll {
+		return SummarizeModeAll
+	}
+	return SummarizeModeUnread
+}
+
 // SummarizeInput は要約リクエストの入力や。
 type SummarizeInput struct {
 	ThreadTitle string
+	Mode        SummarizeMode
 	Posts       []PostInput
 }
 
@@ -229,14 +248,29 @@ type chatResponse struct {
 	} `json:"choices"`
 }
 
-const systemPrompt = "あなたは掲示板のスレッド未読レスを要約するアシスタントです。与えられたタイトルとレス群の内容だけを根拠に、日本語で要点を簡潔な箇条書きにまとめてください。主な話題・展開・結論や合意事項があれば整理して示し、推測や創作は避けてください。前置きや挨拶は省き、箇条書きのみを出力してください。"
+const (
+	systemPromptUnread = "あなたは掲示板のスレッド未読レスを要約するアシスタントです。与えられたタイトルとレス群の内容だけを根拠に、日本語で要点を簡潔な箇条書きにまとめてください。主な話題・展開・結論や合意事項があれば整理して示し、推測や創作は避けてください。前置きや挨拶は省き、箇条書きのみを出力してください。"
+	systemPromptAll    = "あなたは掲示板のスレッド全体を要約するアシスタントです。与えられたタイトルとレス群の内容だけを根拠に、日本語で要点を簡潔な箇条書きにまとめてください。主な話題・展開・結論や合意事項があれば整理して示し、推測や創作は避けてください。前置きや挨拶は省き、箇条書きのみを出力してください。"
+)
+
+// SystemPrompt はモードに応じたシステムプロンプトを返すで。
+func SystemPrompt(mode SummarizeMode) string {
+	if NormalizeSummarizeMode(mode) == SummarizeModeAll {
+		return systemPromptAll
+	}
+	return systemPromptUnread
+}
 
 // BuildUserPrompt はタイトルとレス列から LLM へ渡すユーザープロンプトを作るで。
 func BuildUserPrompt(input SummarizeInput) string {
 	var b strings.Builder
 	b.WriteString("スレッドタイトル: ")
 	b.WriteString(strings.TrimSpace(input.ThreadTitle))
-	b.WriteString("\n\n未読レス一覧:\n")
+	if NormalizeSummarizeMode(input.Mode) == SummarizeModeAll {
+		b.WriteString("\n\nレス一覧:\n")
+	} else {
+		b.WriteString("\n\n未読レス一覧:\n")
+	}
 	for _, p := range input.Posts {
 		b.WriteString("\n>>")
 		b.WriteString(strconv.Itoa(p.Number))
@@ -282,7 +316,7 @@ func (c *Client) Summarize(ctx context.Context, input SummarizeInput) (string, e
 	payload := chatRequest{
 		Model: c.model,
 		Messages: []chatMessage{
-			{Role: "system", Content: systemPrompt},
+			{Role: "system", Content: SystemPrompt(input.Mode)},
 			{Role: "user", Content: BuildUserPrompt(input)},
 		},
 		Stream: false,

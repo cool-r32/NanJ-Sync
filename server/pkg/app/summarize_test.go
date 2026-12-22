@@ -101,12 +101,12 @@ func TestViewerSummarizeButtonVisibility(t *testing.T) {
 	t.Run("hidden when llm disabled", func(t *testing.T) {
 		srv := newSummarizeTestServer(t, nil)
 		body := getThreadView(t, srv, "/thread?url="+viewerThreadURL)
-		if strings.Contains(body, `id="summarize-btn"`) {
-			t.Error("button must not render when LLM is not configured")
+		if strings.Contains(body, `id="summarize-btn"`) || strings.Contains(body, `id="summarize-all-btn"`) {
+			t.Error("buttons must not render when LLM is not configured")
 		}
 	})
 
-	t.Run("hidden when fully read", func(t *testing.T) {
+	t.Run("fully read shows all button only", func(t *testing.T) {
 		st := openAppTestStore(t)
 		t.Cleanup(func() { _ = st.Close() })
 		srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
@@ -115,11 +115,30 @@ func TestViewerSummarizeButtonVisibility(t *testing.T) {
 		seedViewerThreadRead(t, srv, 5, 5)
 		body := getThreadView(t, srv, "/thread?url="+viewerThreadURL)
 		if strings.Contains(body, `id="summarize-btn"`) {
-			t.Error("button must not render on fully read thread")
+			t.Error("unread button must not render on fully read thread")
+		}
+		if !strings.Contains(body, `id="summarize-all-btn"`) || !strings.Contains(body, "スレ全体を AI 要約するで") {
+			t.Error("all button must render on fully read thread")
 		}
 	})
 
-	t.Run("shown with start=read+1 when unread", func(t *testing.T) {
+	t.Run("filtered view shows all button only", func(t *testing.T) {
+		st := openAppTestStore(t)
+		t.Cleanup(func() { _ = st.Close() })
+		srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+		srv.dat = stubDatFetcher{result: sampleDatResult()}
+		srv.llm = &stubSummarizer{}
+		seedViewerThreadRead(t, srv, 2, 5)
+		body := getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&filter=id&fv=xxxxxxxx")
+		if strings.Contains(body, `id="summarize-btn"`) {
+			t.Error("unread button must not render on filtered view")
+		}
+		if !strings.Contains(body, `id="summarize-all-btn"`) {
+			t.Error("all button must render on filtered view")
+		}
+	})
+
+	t.Run("shown with both buttons when unread", func(t *testing.T) {
 		st := openAppTestStore(t)
 		t.Cleanup(func() { _ = st.Close() })
 		srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
@@ -131,7 +150,10 @@ func TestViewerSummarizeButtonVisibility(t *testing.T) {
 			t.Errorf("expected summarize button with data-start=3")
 		}
 		if !strings.Contains(body, "未読分を AI 要約するで") {
-			t.Errorf("missing expected button label")
+			t.Errorf("missing expected unread button label")
+		}
+		if !strings.Contains(body, `id="summarize-all-btn"`) || !strings.Contains(body, "スレ全体を AI 要約するで") {
+			t.Errorf("missing expected all button")
 		}
 	})
 
@@ -187,6 +209,12 @@ func TestSummarizeSecurityAndValidation(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("start=%q: status = %d, want 400", start, rec.Code)
 		}
+	}
+
+	// Invalid mode rejected
+	rec = postSummarizeCSRF(t, h, "user", "pass", url.Values{"url": {viewerThreadURL}, "mode": {"invalid"}}, "same-origin")
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid mode: status = %d, want 400", rec.Code)
 	}
 }
 
@@ -375,4 +403,90 @@ func TestSummarizeErrorReported(t *testing.T) {
 	if done.Status != summarizeStatusError || !strings.Contains(done.Error, "接続できへんかった") {
 		t.Fatalf("done = %+v, want error status with message", done)
 	}
+}
+
+func TestSummarizeAllModeSendsFullThreadAndCapsNewest200(t *testing.T) {
+	t.Run("sends post 1..end even when thread has unread", func(t *testing.T) {
+		sum := &stubSummarizer{
+			fn: func(_ context.Context, input llm.SummarizeInput) (string, error) {
+				return "- 全体要点", nil
+			},
+		}
+		srv := newSummarizeTestServer(t, sum)
+		// seedViewerThread は read=2, count=5（未読あり）やが、mode=all は 1..5 を送るで。
+		rec := postSummarizeCSRF(t, srv.handler(), "user", "pass", url.Values{"url": {viewerThreadURL}, "mode": {"all"}}, "same-origin")
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("start status = %d, want 202: %s", rec.Code, rec.Body.String())
+		}
+		var started struct {
+			JobID string `json:"job_id"`
+			Mode  string `json:"mode"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&started); err != nil {
+			t.Fatalf("decode start: %v", err)
+		}
+		if started.Mode != summarizeModeAll {
+			t.Fatalf("start mode = %q, want all", started.Mode)
+		}
+		done := waitSummarizeDone(t, srv, "user", "pass", started.JobID)
+		if done.Status != summarizeStatusDone || done.Mode != summarizeModeAll {
+			t.Fatalf("done = %+v", done)
+		}
+		if done.TotalPosts != 5 || done.TotalUnread != 0 || done.UsedPosts != 5 || done.Truncated {
+			t.Fatalf("counts = %+v, want total_posts=5 total_unread=0 used=5 truncated=false", done)
+		}
+		sum.mu.Lock()
+		defer sum.mu.Unlock()
+		if len(sum.inputs) != 1 || sum.inputs[0].Mode != llm.SummarizeModeAll {
+			t.Fatalf("llm inputs = %+v", sum.inputs)
+		}
+		if len(sum.inputs[0].Posts) != 5 || sum.inputs[0].Posts[0].Number != 1 || sum.inputs[0].Posts[4].Number != 5 {
+			t.Fatalf("sent posts = %+v, want 1..5", sum.inputs[0].Posts)
+		}
+	})
+
+	t.Run("truncates to newest 200 and separates status JSON keys", func(t *testing.T) {
+		posts := make([]dat.Post, 0, 260)
+		for i := 1; i <= 260; i++ {
+			posts = append(posts, dat.Post{Number: i, Name: "名無しさん", Body: fmt.Sprintf("レス%d", i)})
+		}
+		sum := &stubSummarizer{}
+		st := openAppTestStore(t)
+		t.Cleanup(func() { _ = st.Close() })
+		srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+		srv.dat = stubDatFetcher{result: &dat.Result{Thread: &dat.Thread{Title: "大スレ", Posts: posts}, Source: dat.SourceDat}}
+		srv.llm = sum
+		seedViewerThreadRead(t, srv, 260, 260) // 全既読スレ
+
+		rec := postSummarizeCSRF(t, srv.handler(), "user", "pass", url.Values{"url": {viewerThreadURL}, "mode": {"all"}}, "same-origin")
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202: %s", rec.Code, rec.Body.String())
+		}
+		var started struct {
+			JobID string `json:"job_id"`
+		}
+		_ = json.NewDecoder(rec.Body).Decode(&started)
+		done := waitSummarizeDone(t, srv, "user", "pass", started.JobID)
+		if !done.Truncated || done.Mode != summarizeModeAll || done.TotalPosts != 260 || done.TotalUnread != 0 || done.UsedPosts != 200 {
+			t.Fatalf("done = %+v, want mode=all truncated=true total_posts=260 total_unread=0 used=200", done)
+		}
+		// 生 JSON で total_unread が含まれず total_posts が含まれることを確認するで。
+		statusReq := httptest.NewRequest(http.MethodGet, "/threads/summarize/status?job_id="+url.QueryEscape(started.JobID), nil)
+		statusReq.Header.Set("Authorization", basicAuth("user", "pass"))
+		statusRec := httptest.NewRecorder()
+		srv.handleSummarizeStatus(statusRec, statusReq)
+		raw := statusRec.Body.String()
+		if strings.Contains(raw, `"total_unread"`) || !strings.Contains(raw, `"total_posts":260`) {
+			t.Errorf("all mode JSON should separate count keys, got %s", raw)
+		}
+
+		sum.mu.Lock()
+		defer sum.mu.Unlock()
+		if got := sum.inputs[0].Posts[0].Number; got != 61 {
+			t.Errorf("first sent post = %d, want 61 (newest 200 of 1..260)", got)
+		}
+		if got := sum.inputs[0].Posts[199].Number; got != 260 {
+			t.Errorf("last sent post = %d, want 260", got)
+		}
+	})
 }

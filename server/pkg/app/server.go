@@ -154,6 +154,11 @@ type Server struct {
 	// authFailMu / authFails は Basic 認証失敗の IP 別レート制限や。
 	authFailMu sync.Mutex
 	authFails  map[string][]time.Time
+
+	// linkSecretOnce / linkSecret はレス内リンク経由の未登録スレ表示を
+	// サーバー発行リンクのみに限定するためのプロセス内 HMAC 秘密鍵や。
+	linkSecretOnce sync.Once
+	linkSecret     []byte
 }
 
 func New(cfg config.Config, store *store.Store) *Server {

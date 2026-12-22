@@ -186,6 +186,7 @@ var usersPageTmpl = template.Must(template.New("users-page").Parse(`<!DOCTYPE ht
     // おんなじ扱いや。失敗文言（.notice-state、?error=）は
     // 対象にせえへん（§2.3）。
     (() => {
+      ` + stripMessageQueryJS + `
       const dismiss = (el) => {
         if (!el) { return; }
         if (el._dismissTimer) { clearTimeout(el._dismissTimer); }

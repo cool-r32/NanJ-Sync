@@ -1,6 +1,11 @@
 package app
 
 import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"html"
 	"html/template"
@@ -9,11 +14,56 @@ import (
 	neturl "net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/romtenma/monasync/pkg/dat"
 	"github.com/romtenma/monasync/pkg/post"
 	"github.com/romtenma/monasync/pkg/store"
 )
+
+func (s *Server) threadLinkSecret() []byte {
+	s.linkSecretOnce.Do(func() {
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			log.Printf("viewer: リンク署名鍵の生成失敗: %v", err)
+			return
+		}
+		s.linkSecret = key
+	})
+	return s.linkSecret
+}
+
+// signThreadLink はレス内リンク経由の未登録スレ表示を許可するための
+// ユーザー＋スレ URL 紐付け HMAC-SHA256 署名（先頭 16 バイトの hex）を返すで。
+func (s *Server) signThreadLink(username, threadURL string) string {
+	secret := s.threadLinkSecret()
+	if len(secret) == 0 {
+		return ""
+	}
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(username))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(threadURL))
+	return hex.EncodeToString(mac.Sum(nil)[:16])
+}
+
+func (s *Server) verifyThreadLinkSig(username, threadURL, sig string) bool {
+	sig = strings.TrimSpace(sig)
+	if sig == "" {
+		return false
+	}
+	expected := s.signThreadLink(username, threadURL)
+	if expected == "" {
+		return false
+	}
+	return hmac.Equal([]byte(sig), []byte(expected))
+}
+
+// menuBoardSetProvider は Fetcher の既存 BBS MENU キャッシュから板集合を
+// 取得するためのオプショナルインターフェースや（テストスタブ互換のため分離）。
+type menuBoardSetProvider interface {
+	MenuBoardSet(ctx context.Context, configuredRaw string) map[string]bool
+}
 
 type viewerPost struct {
 	Number   int
@@ -112,10 +162,19 @@ type viewerPageData struct {
 	// CSRFToken は返信ポップアップからの NG 追加フォーム
 	// (WishList 25) 用のトークンや
 	CSRFToken string
-	// CanSummarize / SummarizeStart は AI 要約（未読分）用の導線制御や。
-	// LLM 未設定・全既読・抽出表示では CanSummarize が false で導線なし。
-	CanSummarize   bool
-	SummarizeStart int
+	// IsFavorite はお気に入り登録済みスレのとき true や。
+	// レス内リンク経由で開いた未登録スレでは false になり、既読追跡・
+	// 書き込み・AI 要約等の登録済み専用導線を出さへんで。
+	IsFavorite bool
+	// LinkSig は未登録スレの表示モード切替リンクへ引き継ぐ署名トークン本体や。
+	// お気に入り登録済みスレでは空やで。
+	LinkSig string
+	// CanSummarizeUnread / CanSummarizeAll / SummarizeStart は AI 要約の導線制御や。
+	// 未読分のボタンは未読あり・抽出なし・LLM 設定済み・お気に入りのときだけ出す。
+	// 全体のボタンは全既読や抽出表示でも（LLM 設定済み・お気に入り・レスありなら）出すで。
+	CanSummarizeUnread bool
+	CanSummarizeAll    bool
+	SummarizeStart     int
 	// FontStyle は全体のフォントサイズの断片や (WishList 02)
 	FontStyle template.HTML
 	Theme     string
@@ -170,7 +229,7 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     nav.floatbar a { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; text-align: center; overflow: hidden; color: var(--accent-strong); font-weight: 700; text-decoration: none; white-space: nowrap; padding: 10px 0; }
     nav.floatbar a + a { border-left: 1px solid var(--line); }
     nav.floatbar a:active { background: var(--bar-pressed); }
-    article.post { border: 1px solid var(--line); padding: 10px 14px; margin-bottom: 8px; }
+    article.post { border: 1px solid var(--line); padding: 10px 14px; margin-bottom: 8px; scroll-margin-top: calc(var(--toolbar-height, 0px) + 8px); }
     article.post.new { background: #fff6d8; border-color: rgba(180, 120, 20, 0.45); }
     /* ツリー表示で新しいレスに付くグレー表示のアンカー先コピー
        や (ChMate の配置): 見て分かる文脈であって、この位置の
@@ -191,14 +250,18 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     /* スレ内検索や (WishList 23): タイトル下の検索バーと
        ヒット箇所のハイライトや。mark はライト/ダーク両方で
        読めるよう色を直書きするで */
-    .search-bar { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
+    /* 検索バーと AI 要約バーの上部固定帯や。本文幅 (.shell) に収めて、
+       不透明なテーマ変数 (--bar-bg) で塗ることでスクロールした本文が
+       透けて見えへんようにしとる。要約パネルは帯の外（通常フロー）に開くで。 */
+    .thread-toolbar { position: sticky; top: 0; z-index: 5; background: var(--bar-bg, var(--panel, #fffbf5)); border-bottom: 1px solid var(--line); padding: 6px 8px; margin-bottom: 10px; }
+    .search-bar { display: flex; gap: 8px; align-items: center; margin: 0; }
     .search-bar input[type="search"] { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper, #fff); color: inherit; }
     .search-bar button { border: 1px solid var(--line); padding: 8px 10px; font: inherit; background: var(--paper, #fff); color: var(--accent); font-weight: 700; cursor: pointer; white-space: nowrap; }
     .search-count { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
-    .summarize-bar { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; flex-wrap: wrap; }
+    .summarize-bar { display: flex; gap: 8px; align-items: center; margin: 6px 0 0; flex-wrap: wrap; }
     .summarize-bar button { border: 1px solid var(--line); padding: 6px 12px; font: inherit; font-weight: 700; background: var(--input-bg); color: var(--ink); cursor: pointer; }
     .summarize-bar button:disabled { opacity: 0.6; cursor: default; }
-    .summarize-panel { border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 10px 12px; margin: 0 0 12px; background: var(--panel); }
+    .summarize-panel { border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 10px 12px; margin: 0 0 12px; background: var(--panel); scroll-margin-top: calc(var(--toolbar-height, 0px) + 8px); }
     .summarize-panel[hidden] { display: none; }
     .summarize-panel-head { display: flex; align-items: center; gap: 8px; border-bottom: 1px dashed var(--line); padding-bottom: 6px; margin-bottom: 6px; }
     .summarize-panel-title { font-weight: 700; color: var(--ink); }
@@ -207,7 +270,7 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     .summarize-note[hidden] { display: none; }
     .summarize-body { white-space: pre-wrap; line-height: 1.6; color: var(--ink); }
     .summarize-body.is-error { color: var(--danger); }
-    mark { background: #fde047; color: #1d1a17; }
+    mark { background: #fde047; color: #1d1a17; scroll-margin-top: calc(var(--toolbar-height, 0px) + 8px); }
     mark.current { background: #f97316; color: #fff; }
     article.post.context .post-head, article.post.context .post-head .num, article.post.context .post-head .name { color: var(--muted); }
     article.post:target { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(15,118,110,0.35); }
@@ -309,19 +372,47 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     {{if .Message}}<p class="notice" id="thread-message">{{.Message}}</p>{{end}}
     {{if .Filter}}<p class="notice notice-state">{{.Filter.Label}} のレスだけ出してるで（{{.Filter.Count}}件） <a href="{{.Filter.ClearURL}}">抽出やめる</a></p>{{end}}
     {{if .NG}}<p class="notice notice-state">{{.NG.Count}}件あぼーんしたで</p>{{end}}
-    <div class="search-bar">
-      <input type="search" id="thread-search" placeholder="スレ内検索やで" aria-label="スレ内検索">
-      <span class="search-count" id="thread-search-count"></span>
-      <button type="button" id="thread-search-prev">前へ</button>
-      <button type="button" id="thread-search-next">次へ</button>
+    <div class="thread-toolbar" id="thread-toolbar">
+      <div class="search-bar">
+        <input type="search" id="thread-search" placeholder="スレ内検索やで" aria-label="スレ内検索">
+        <span class="search-count" id="thread-search-count"></span>
+        <button type="button" id="thread-search-prev">前へ</button>
+        <button type="button" id="thread-search-next">次へ</button>
+      </div>
+      {{if or .CanSummarizeUnread .CanSummarizeAll}}
+      <div class="summarize-bar">
+        {{if .CanSummarizeUnread}}<button type="button" id="summarize-btn" class="summarize-trigger" data-mode="unread" data-url="{{.URL}}" data-start="{{.SummarizeStart}}">未読分を AI 要約するで</button>{{end}}
+        {{if .CanSummarizeAll}}<button type="button" id="summarize-all-btn" class="summarize-trigger" data-mode="all" data-url="{{.URL}}">スレ全体を AI 要約するで</button>{{end}}
+      </div>
+      {{end}}
     </div>
-    {{if .CanSummarize}}
-    <div class="summarize-bar">
-      <button type="button" id="summarize-btn" data-url="{{.URL}}" data-start="{{.SummarizeStart}}">未読分を AI 要約するで</button>
-    </div>
+    <script>
+      // 固定帯の実高さを --toolbar-height に入れて、初期ジャンプ・#resN 着地・
+      // ツリー表示の既読追跡（IntersectionObserver）の余白に使うで。
+      (() => {
+        const toolbar = document.getElementById('thread-toolbar');
+        if (!toolbar) { return; }
+        let lastHeight = -1;
+        const syncHeight = () => {
+          const h = Math.ceil(toolbar.getBoundingClientRect().height);
+          if (h === lastHeight) { return; }
+          lastHeight = h;
+          document.documentElement.style.setProperty('--toolbar-height', h + 'px');
+          window.dispatchEvent(new CustomEvent('nanjsync:toolbar-resize', { detail: { height: h } }));
+        };
+        syncHeight();
+        if ('ResizeObserver' in window) {
+          new ResizeObserver(syncHeight).observe(toolbar);
+        }
+        window.addEventListener('resize', syncHeight);
+        window.addEventListener('load', syncHeight);
+        window.addEventListener('pageshow', syncHeight);
+      })();
+    </script>
+    {{if or .CanSummarizeUnread .CanSummarizeAll}}
     <section id="summarize-panel" class="panel summarize-panel" hidden aria-live="polite">
       <div class="summarize-panel-head">
-        <span class="summarize-panel-title">未読分の AI 要約</span>
+        <span id="summarize-panel-title" class="summarize-panel-title">AI 要約</span>
         <button type="button" id="summarize-close" aria-label="閉じる">✕</button>
       </div>
       <p id="summarize-note" class="summarize-note" hidden></p>
@@ -349,7 +440,7 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
          なったんや) -->
     <span id="bottom"></span>
   </main>
-  <nav class="floatbar"><a href="/">← 一覧やで</a>{{if .PrevUnread}}<a href="/thread?url={{urlquery .PrevUnread.URL}}" title="{{.PrevUnread.Title}}">← 前の未読や</a>{{end}}{{if .Tree}}<a href="/thread?url={{urlquery .URL}}&view=normal{{.JumpFragment}}">通常表示やで</a>{{else}}<a href="/thread?url={{urlquery .URL}}&view=tree{{.JumpFragment}}">ツリー表示やで</a>{{end}}{{if .NextUnread}}<a href="/thread?url={{urlquery .NextUnread.URL}}" title="{{.NextUnread.Title}}">次の未読や →</a>{{end}}{{if .CanPost}}<a href="/threads/post?url={{urlquery .URL}}">書き込みや</a>{{end}}{{if .CanNextThread}}<a href="/threads/new?board={{urlquery .BoardURL}}&next={{urlquery .URL}}">次スレや</a>{{end}}<a href="#top">↑ 先頭や</a><a href="#bottom">↓ 末尾や</a></nav>
+  <nav class="floatbar"><a href="/">← 一覧やで</a>{{if .PrevUnread}}<a href="/thread?url={{urlquery .PrevUnread.URL}}" title="{{.PrevUnread.Title}}">← 前の未読や</a>{{end}}{{if .Tree}}<a href="/thread?url={{urlquery .URL}}&view=normal{{if .LinkSig}}&sig={{urlquery .LinkSig}}{{end}}{{.JumpFragment}}">通常表示やで</a>{{else}}<a href="/thread?url={{urlquery .URL}}&view=tree{{if .LinkSig}}&sig={{urlquery .LinkSig}}{{end}}{{.JumpFragment}}">ツリー表示やで</a>{{end}}{{if .NextUnread}}<a href="/thread?url={{urlquery .NextUnread.URL}}" title="{{.NextUnread.Title}}">次の未読や →</a>{{end}}{{if .CanPost}}<a href="/threads/post?url={{urlquery .URL}}">書き込みや</a>{{end}}{{if .CanNextThread}}<a href="/threads/new?board={{urlquery .BoardURL}}&next={{urlquery .URL}}">次スレや</a>{{end}}<a href="#top">↑ 先頭や</a><a href="#bottom">↓ 末尾や</a></nav>
   <script>
     // 画像サムネイルのクリックや (WishList 13): モザイク中は
     // 鮮明化、鮮明化後は原寸を新規タブで開くんや。取得に
@@ -547,7 +638,7 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       }
     })();
   </script>
-  {{if .Tree}}
+  {{if and .Tree .IsFavorite}}
   <script>
     // ツリー表示: 実際に画面に届いたレスを覚えて一番大きい
     // やつを報告する。そうしたら表示された分ちょうどが既読に
@@ -594,13 +685,30 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
           schedule();
         }
       };
-      const observer = new IntersectionObserver((entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) { noteSeen(entry.target); }
-        }
-      });
+      const readToolbarHeight = () => {
+        const raw = window.getComputedStyle(document.documentElement).getPropertyValue('--toolbar-height');
+        const parsed = parseFloat(raw);
+        return Number.isFinite(parsed) && parsed > 0 ? Math.ceil(parsed) : 0;
+      };
       const posts = document.querySelectorAll('article.post[id^="res"]');
-      posts.forEach((el) => observer.observe(el));
+      let observer = null;
+      let observedTopMargin = -1;
+      // 固定帯の下に隠れただけのレスを既読に数えへんよう、観測範囲の
+      // 上端から --toolbar-height を差し引いて observer を組むで。
+      const rebuildObserver = () => {
+        const topMargin = readToolbarHeight();
+        if (observer && topMargin === observedTopMargin) { return; }
+        if (observer) { observer.disconnect(); }
+        observedTopMargin = topMargin;
+        observer = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) { noteSeen(entry.target); }
+          }
+        }, { rootMargin: (-topMargin) + 'px 0px 0px 0px' });
+        posts.forEach((el) => observer.observe(el));
+      };
+      rebuildObserver();
+      window.addEventListener('nanjsync:toolbar-resize', rebuildObserver);
       // 戻るボタン (や任意の遷移) で離れると pagehide が発火
       // して、sendBeacon はページのアンロード中でも届く —
       // その時点までの読みが報告されるで
@@ -617,9 +725,10 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       // もんを全部流すで
       window.addEventListener('pageshow', (event) => {
         if (!event.persisted) { return; }
+        const topOffset = readToolbarHeight();
         posts.forEach((el) => {
           const rect = el.getBoundingClientRect();
-          if (rect.bottom > 0 && rect.top < window.innerHeight) { noteSeen(el); }
+          if (rect.bottom > topOffset && rect.top < window.innerHeight) { noteSeen(el); }
         });
         if (timer !== null) { window.clearTimeout(timer); timer = null; }
         report();
@@ -815,6 +924,7 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     // もんやから、8秒たったらフェードして消えるで。DAT落ち・1000件・
     // 抽出中・あぼーん件数などの状態バナーは消えへん。
     (() => {
+      ` + stripMessageQueryJS + `
       const el = document.getElementById('thread-message');
       if (!el) { return; }
       setTimeout(() => {
@@ -849,17 +959,23 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       });
     })();
   </script>
-  {{if .CanSummarize}}
+  {{if or .CanSummarizeUnread .CanSummarizeAll}}
   <script>
     (() => {
-      const btn = document.getElementById('summarize-btn');
+      const triggers = Array.from(document.querySelectorAll('.summarize-trigger'));
       const panel = document.getElementById('summarize-panel');
+      const titleEl = document.getElementById('summarize-panel-title');
       const closeBtn = document.getElementById('summarize-close');
       const noteEl = document.getElementById('summarize-note');
       const bodyEl = document.getElementById('summarize-body');
-      if (!btn || !panel || !closeBtn || !noteEl || !bodyEl) { return; }
+      if (triggers.length === 0 || !panel || !titleEl || !closeBtn || !noteEl || !bodyEl) { return; }
 
       let pollTimer = null;
+      let activeSeq = 0;
+      const setDisabled = (disabled) => {
+        for (const b of triggers) { b.disabled = disabled; }
+      };
+      const modeTitle = (mode) => (mode === 'all' ? 'スレ全体の AI 要約' : '未読分の AI 要約');
       const stopPoll = () => {
         if (pollTimer !== null) {
           window.clearTimeout(pollTimer);
@@ -868,7 +984,7 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       };
       const showError = (message) => {
         stopPoll();
-        btn.disabled = false;
+        setDisabled(false);
         noteEl.hidden = true;
         noteEl.textContent = '';
         bodyEl.classList.add('is-error');
@@ -880,18 +996,25 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
         return m ? decodeURIComponent(m[1]) : '{{.CSRFToken}}';
       };
 
-      const poll = (jobID) => {
+      const poll = (jobID, fallbackMode, seq) => {
         window.fetch('/threads/summarize/status?job_id=' + encodeURIComponent(jobID), {
           credentials: 'same-origin',
           cache: 'no-store',
         }).then((res) => res.json().then((data) => ({ ok: res.ok, data }))).then(({ ok, data }) => {
+          if (seq !== activeSeq) { return; }
           if (!ok || !data) {
             showError((data && data.error) ? data.error : '要約状態の取得に失敗したわ');
             return;
           }
+          const mode = data.mode || fallbackMode;
+          titleEl.textContent = modeTitle(mode);
           if (data.truncated) {
             noteEl.hidden = false;
-            noteEl.textContent = '未読 ' + data.total_unread + ' 件のうち、新しい ' + data.used_posts + ' 件が対象やで';
+            if (mode === 'all') {
+              noteEl.textContent = '全 ' + (data.total_posts || 0) + ' 件のうち、新しい ' + (data.used_posts || 0) + ' 件が対象やで';
+            } else {
+              noteEl.textContent = '未読 ' + (data.total_unread || 0) + ' 件のうち、新しい ' + (data.used_posts || 0) + ' 件が対象やで';
+            }
           } else {
             noteEl.hidden = true;
             noteEl.textContent = '';
@@ -899,11 +1022,11 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
           if (data.status === 'running') {
             bodyEl.classList.remove('is-error');
             bodyEl.textContent = '要約を生成中やで…';
-            pollTimer = window.setTimeout(() => poll(jobID), 2000);
+            pollTimer = window.setTimeout(() => poll(jobID, mode, seq), 2000);
             return;
           }
           stopPoll();
-          btn.disabled = false;
+          setDisabled(false);
           if (data.status === 'done') {
             bodyEl.classList.remove('is-error');
             bodyEl.textContent = data.summary || '';
@@ -912,48 +1035,61 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
             bodyEl.textContent = data.error || 'AI 要約に失敗したわ';
           }
         }).catch(() => {
+          if (seq !== activeSeq) { return; }
           showError('要約状態の取得に失敗したわ');
         });
       };
 
-      btn.addEventListener('click', () => {
-        stopPoll();
-        btn.disabled = true;
-        panel.hidden = false;
-        noteEl.hidden = true;
-        noteEl.textContent = '';
-        bodyEl.classList.remove('is-error');
-        bodyEl.textContent = '要約ジョブを開始しとるで…';
+      for (const btn of triggers) {
+        btn.addEventListener('click', () => {
+          const seq = ++activeSeq;
+          const mode = btn.dataset.mode === 'all' ? 'all' : 'unread';
+          stopPoll();
+          setDisabled(true);
+          titleEl.textContent = modeTitle(mode);
+          panel.hidden = false;
+          noteEl.hidden = true;
+          noteEl.textContent = '';
+          bodyEl.classList.remove('is-error');
+          bodyEl.textContent = '要約ジョブを開始しとるで…';
+          panel.scrollIntoView({ block: 'start' });
 
-        const csrf = readCSRF();
-        const params = new URLSearchParams({
-          url: btn.dataset.url || '',
-          start: btn.dataset.start || '',
-          csrf,
-        });
-        window.fetch('/threads/summarize', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'X-CSRF-Token': csrf,
-          },
-          body: params.toString(),
-        }).then((res) => res.json().then((data) => ({ ok: res.ok, data }))).then(({ ok, data }) => {
-          if (!ok || !data || !data.job_id) {
-            showError((data && data.error) ? data.error : '要約ジョブの開始に失敗したわ');
-            return;
+          const csrf = readCSRF();
+          const params = new URLSearchParams({
+            url: btn.dataset.url || '',
+            mode,
+            csrf,
+          });
+          if (mode === 'unread') {
+            params.set('start', btn.dataset.start || '');
           }
-          bodyEl.textContent = '要約を生成中やで…';
-          poll(data.job_id);
-        }).catch(() => {
-          showError('要約ジョブの開始に失敗したわ');
+          window.fetch('/threads/summarize', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'X-CSRF-Token': csrf,
+            },
+            body: params.toString(),
+          }).then((res) => res.json().then((data) => ({ ok: res.ok, data }))).then(({ ok, data }) => {
+            if (seq !== activeSeq) { return; }
+            if (!ok || !data || !data.job_id) {
+              showError((data && data.error) ? data.error : '要約ジョブの開始に失敗したわ');
+              return;
+            }
+            bodyEl.textContent = '要約を生成中やで…';
+            poll(data.job_id, data.mode || mode, seq);
+          }).catch(() => {
+            if (seq !== activeSeq) { return; }
+            showError('要約ジョブの開始に失敗したわ');
+          });
         });
-      });
+      }
 
       closeBtn.addEventListener('click', () => {
+        activeSeq++;
         stopPoll();
-        btn.disabled = false;
+        setDisabled(false);
         panel.hidden = true;
       });
     })();
@@ -1019,19 +1155,65 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 見られるのは保存済みお気に入りだけや: viewer が任意の DAT
-	// URL へのオープンプロキシになったらあかんで
-	record, found, err := s.store.GetThread(r.Context(), username, threadURL)
+	// 保存済みお気に入り、またはレス本文リンク経由の未登録スレを表示するで。
+	// 未登録スレはオープンプロキシ化と直打ち閲覧を防ぐため、
+	// (1) 認証済み、(2) サーバーがレス本文の内部リンク生成時に発行した HMAC 署名 (sig) 一致、
+	// (3) 同一オリジン遷移（Sec-Fetch-Site があれば same-origin のみ・none/cross-site 拒否、先読み拒否）、
+	// (4) 5ch 系ホストまたは設定済み BBS MENU に含まれる板の read.cgi URL（したらば対象外）
+	// のすべてを満たす場合のみ許可し、お気に入りへの自動追加はせえへん。
+	record, isFavorite, err := s.store.GetThread(r.Context(), username, threadURL)
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		log.Printf("viewer: スレ取れんかったわ: %v", err)
 		return
 	}
-	if !found {
-		http.NotFound(w, r)
-		return
+	var allowedBoards map[string]bool
+	allowedBoardsLoaded := false
+	loadAllowedBoards := func() map[string]bool {
+		if allowedBoardsLoaded {
+			return allowedBoards
+		}
+		allowedBoardsLoaded = true
+		if provider, ok := s.menu.(menuBoardSetProvider); ok {
+			bbsMenuRaw, berr := s.store.BBSMenuURLs(r.Context(), username)
+			if berr != nil {
+				log.Printf("viewer: bbsmenu 設定取れんかったわ: %v", berr)
+			}
+			menuCtx, cancel := context.WithTimeout(r.Context(), 1*time.Second)
+			allowedBoards = provider.MenuBoardSet(menuCtx, bbsMenuRaw)
+			cancel()
+		}
+		return allowedBoards
 	}
-	oldRead := record.Read
+	linkSig := ""
+	if !isFavorite {
+		if !isStrictSameOriginNavigation(r) || isPrefetchRequest(r) || dat.IsShitarabaHost(threadURL) {
+			http.NotFound(w, r)
+			return
+		}
+		loc, ok := dat.ParseThreadURL(threadURL)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if !dat.Is5chHost(loc.Host) {
+			boards := loadAllowedBoards()
+			if !boards[dat.BoardKey(loc.Host, loc.Board)] {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		sig := strings.TrimSpace(r.URL.Query().Get("sig"))
+		if !s.verifyThreadLinkSig(username, threadURL, sig) {
+			http.NotFound(w, r)
+			return
+		}
+		linkSig = sig
+	}
+	oldRead := int64(0)
+	if isFavorite {
+		oldRead = record.Read
+	}
 
 	// 隣の未読スレは、この表示の書き戻しの「前」に保存リストから
 	// 選ぶ。せやないと隣の集合が、ユーザーがお気に入りリストで
@@ -1039,14 +1221,16 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	// リストをリストページの表示順 (星ランク、次にタイトル) で
 	// 歩くで
 	var prevUnread, nextUnread *store.ThreadRecord
-	if threads, lerr := s.store.ListThreads(r.Context(), username); lerr == nil {
-		showArchived, serr := s.store.ShowArchivedThreads(r.Context(), username)
-		if serr != nil {
-			showArchived = true
+	if isFavorite {
+		if threads, lerr := s.store.ListThreads(r.Context(), username); lerr == nil {
+			showArchived, serr := s.store.ShowArchivedThreads(r.Context(), username)
+			if serr != nil {
+				showArchived = true
+			}
+			prevUnread, nextUnread = findUnreadNeighborsFiltered(threads, threadURL, showArchived)
+		} else {
+			log.Printf("viewer: 隣接スレ用の一覧取れんかったわ: %v", lerr)
 		}
-		prevUnread, nextUnread = findUnreadNeighborsFiltered(threads, threadURL, showArchived)
-	} else {
-		log.Printf("viewer: 隣接スレ用の一覧取れんかったわ: %v", lerr)
 	}
 
 	if s.dat == nil {
@@ -1084,7 +1268,8 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	if !checkFresh {
 		if cached, found, ferr := s.dat.FetchCached(r.Context(), threadURL); ferr == nil && found {
 			result = cached
-			if record.Count > int64(cached.Thread.LastPostNumber()) &&
+			if isFavorite &&
+				record.Count > int64(cached.Thread.LastPostNumber()) &&
 				!record.IsDead() &&
 				cached.Source != dat.SourceOyster {
 				result = nil
@@ -1194,7 +1379,7 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	// したらばの DAT落ち判定になるで)。取得に失敗したときは上で
 	// 返っとるから、ここに来とるのは取れたときだけや。書き戻しと
 	// 同じく同一オリジンからの遷移のときだけやるで。
-	if sideEffects {
+	if isFavorite && sideEffects {
 		if err := s.store.SetThreadArchived(r.Context(), username, threadURL, result.Source == dat.SourceOyster || total >= 1000); err != nil {
 			log.Printf("viewer: %s DAT落ちの印付けられんかったわ: %v", threadURL, err)
 		}
@@ -1218,7 +1403,7 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if total > 0 && sideEffects {
+	if isFavorite && total > 0 && sideEffects {
 		// 書き戻しはレス番号 (位置) で定義されて、表示順では
 		// 絶対あらへん。通常表示はスレを末尾まで既読にする;
 		// ツリー表示はしたらあかん — レスが並び替わっとるから、
@@ -1254,11 +1439,19 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 		title = record.Title
 	}
 
-	// 画像サムネイルの設定や (WishList 13)。設定はユーザー別で
-	// 全スレ共通の1つだけや (表示関係は全体で1つの状態の原則)。
-	// 中継モジュールが無効なサーバーでは、設定が ON でも
-	// サムネイル要素は出さへん (壊れた画像を並べへんためや)。
-	renderOpts := dat.RenderOptions{}
+	// 画像サムネイル・レス内内部リンクの設定や。
+	renderOpts := dat.RenderOptions{
+		InternalLinks: true,
+		AllowedBoards: loadAllowedBoards(),
+		SignThreadLink: func(targetURL string) string {
+			return s.signThreadLink(username, targetURL)
+		},
+	}
+	if sloc, ok := dat.ParseShitarabaURL(threadURL); ok {
+		renderOpts.CurrentShitaraba = sloc
+	} else if loc, ok := dat.ParseThreadURL(threadURL); ok {
+		renderOpts.CurrentThread = loc
+	}
 	if s.thumbs != nil {
 		if enabled, terr := s.store.ThumbEnabled(r.Context(), username); terr != nil {
 			log.Printf("viewer: サムネイル設定取れんかったわ: %v", terr)
@@ -1284,15 +1477,15 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	case filterActive:
 		for _, post := range result.Thread.Posts {
 			if postMatchesFilter(post, filterKind, filterValue) {
-				posts = append(posts, makeViewerPost(post, oldRead, threadURL, renderOpts))
+				posts = append(posts, makeViewerPost(post, oldRead, isFavorite, threadURL, linkSig, renderOpts))
 			}
 		}
 	case treeMode:
-		posts = buildTreeViewPosts(result.Thread.Posts, oldRead, threadURL, renderOpts)
+		posts = buildTreeViewPosts(result.Thread.Posts, oldRead, isFavorite, threadURL, linkSig, renderOpts)
 	default:
 		posts = make([]viewerPost, 0, len(result.Thread.Posts))
 		for _, post := range result.Thread.Posts {
-			posts = append(posts, makeViewerPost(post, oldRead, threadURL, renderOpts))
+			posts = append(posts, makeViewerPost(post, oldRead, isFavorite, threadURL, linkSig, renderOpts))
 		}
 	}
 
@@ -1317,10 +1510,14 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 
 	var filterInfo *viewerFilterInfo
 	if filterActive {
+		clearURL := "/thread?url=" + neturl.QueryEscape(threadURL)
+		if linkSig != "" {
+			clearURL += "&sig=" + neturl.QueryEscape(linkSig)
+		}
 		filterInfo = &viewerFilterInfo{
 			Label:    filterLabel(filterKind, filterValue),
 			Count:    len(posts),
-			ClearURL: "/thread?url=" + neturl.QueryEscape(threadURL),
+			ClearURL: clearURL,
 		}
 	}
 
@@ -1331,10 +1528,11 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 
 	// AI 要約の開始レス番号は、この表示時点の既読位置（oldRead）から決める。
 	// 通常表示は上で既読位置が末尾まで書き戻されるため、クライアントから
-	// この開始番号を POST に含めて渡すで。全既読・抽出表示・LLM 未設定では
-	// 導線自体を出さへん。
+	// この開始番号を POST に含めて渡すで。未読分は未読あり・抽出なし・
+	// LLM 設定済み・お気に入りのときだけ出し、全体要約は全既読や抽出表示
+	// でも（LLM 設定済み・お気に入り・レスありなら）出すで。
 	summarizeStart := 0
-	if total > 0 && oldRead < int64(total) {
+	if isFavorite && total > 0 && oldRead < int64(total) {
 		for _, post := range result.Thread.Posts {
 			if int64(post.Number) > oldRead {
 				summarizeStart = post.Number
@@ -1344,31 +1542,36 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := viewerPageData{
-		Title:          title,
-		URL:            threadURL,
-		Posts:          posts,
-		Total:          total,
-		JumpTo:         jumpTo,
-		JumpFragment:   jumpFragment,
-		Stale:          result.Stale,
-		Archived:       result.Source == dat.SourceOyster,
-		Full:           total >= 1000,
-		Tree:           treeMode && !filterActive,
-		CanPost:        s.posterFactory != nil && post.PostableThreadURL(threadURL),
-		Filter:         filterInfo,
-		NG:             ngInfo,
-		Message:        r.URL.Query().Get("message"),
-		CSRFToken:      csrfTokenFromContext(r),
-		CanSummarize:   s.llm != nil && summarizeStart > 0 && !filterActive,
-		SummarizeStart: summarizeStart,
-		FontStyle:      s.fontStyle(r.Context()),
-		Theme:          s.themeName(r.Context()),
+		Title:              title,
+		URL:                threadURL,
+		Posts:              posts,
+		Total:              total,
+		JumpTo:             jumpTo,
+		JumpFragment:       jumpFragment,
+		Stale:              result.Stale,
+		Archived:           result.Source == dat.SourceOyster,
+		Full:               total >= 1000,
+		Tree:               treeMode && !filterActive,
+		IsFavorite:         isFavorite,
+		LinkSig:            linkSig,
+		CanPost:            isFavorite && s.posterFactory != nil && post.PostableThreadURL(threadURL),
+		Filter:             filterInfo,
+		NG:                 ngInfo,
+		Message:            r.URL.Query().Get("message"),
+		CSRFToken:          csrfTokenFromContext(r),
+		CanSummarizeUnread: isFavorite && s.llm != nil && summarizeStart > 0 && !filterActive,
+		CanSummarizeAll:    isFavorite && s.llm != nil && total > 0,
+		SummarizeStart:     summarizeStart,
+		FontStyle:          s.fontStyle(r.Context()),
+		Theme:              s.themeName(r.Context()),
 	}
 	// 次スレは 5ch の板だけや (したらばはスレ立てに対応しとらん)。
 	// スレキーの長さは関係あらへん (新しく立てるスレやからな)。
-	if loc, ok := dat.ParseThreadURL(threadURL); ok && !dat.IsShitarabaURL(threadURL) {
-		data.BoardURL = loc.BoardURL()
-		data.CanNextThread = s.posterFactory != nil
+	if isFavorite {
+		if loc, ok := dat.ParseThreadURL(threadURL); ok && !dat.IsShitarabaURL(threadURL) {
+			data.BoardURL = loc.BoardURL()
+			data.CanNextThread = s.posterFactory != nil
+		}
 	}
 	if prevUnread != nil {
 		data.PrevUnread = &viewerNavLink{URL: prevUnread.URL, Title: prevUnread.Title}
@@ -1473,18 +1676,38 @@ func (s *Server) handleThreadViewed(w http.ResponseWriter, r *http.Request) {
 // 前の位置が無い (初読) か新着が無い場合、結果は全レスへの素の
 // BuildTree で、前とまったく同じや — 初読は1つのツリーや
 // (全レスに新着マークは付くけどな)
-func buildTreeViewPosts(all []dat.Post, oldRead int64, threadURL string, renderOpts dat.RenderOptions) []viewerPost {
+// isStrictSameOriginNavigation は未登録スレのリンク経由表示で、
+// ブラウザのアドレスバー直打ち（Sec-Fetch-Site: none）や他サイト遷移
+// （cross-site / same-site）を弾き、同一オリジン内のクリック遷移だけを許可するで。
+func isStrictSameOriginNavigation(r *http.Request) bool {
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
+		return sfs == "same-origin"
+	}
+	return sameOriginRequest(r)
+}
+
+func isPrefetchRequest(r *http.Request) bool {
+	for _, h := range []string{"Sec-Purpose", "Sec-Fetch-Mode", "Purpose", "X-Purpose", "X-Moz"} {
+		v := strings.ToLower(r.Header.Get(h))
+		if strings.Contains(v, "prefetch") || strings.Contains(v, "prerender") {
+			return true
+		}
+	}
+	return false
+}
+
+func buildTreeViewPosts(all []dat.Post, oldRead int64, markNew bool, threadURL, linkSig string, renderOpts dat.RenderOptions) []viewerPost {
 	plain := func() []viewerPost {
 		entries := dat.BuildTree(all)
 		posts := make([]viewerPost, 0, len(entries))
 		for _, entry := range entries {
-			post := makeViewerPost(entry.Post, oldRead, threadURL, renderOpts)
+			post := makeViewerPost(entry.Post, oldRead, markNew, threadURL, linkSig, renderOpts)
 			post.Depth = entry.Depth
 			posts = append(posts, post)
 		}
 		return posts
 	}
-	if oldRead < 1 {
+	if !markNew || oldRead < 1 {
 		return plain()
 	}
 
@@ -1511,7 +1734,7 @@ func buildTreeViewPosts(all []dat.Post, oldRead int64, threadURL string, renderO
 
 	posts := make([]viewerPost, 0, len(all)+len(newPosts))
 	for _, entry := range dat.BuildTree(readPosts) {
-		post := makeViewerPost(entry.Post, oldRead, threadURL, renderOpts)
+		post := makeViewerPost(entry.Post, oldRead, markNew, threadURL, linkSig, renderOpts)
 		post.Depth = entry.Depth
 		posts = append(posts, post)
 	}
@@ -1530,7 +1753,7 @@ func buildTreeViewPosts(all []dat.Post, oldRead int64, threadURL string, renderO
 			shift = 0
 			if target := dat.FirstAnchor(entry.Post.Body); target >= 1 && target < entry.Post.Number && int64(target) <= oldRead {
 				if targetPost, ok := byNumber[target]; ok {
-					contextCopy := makeViewerPost(targetPost, oldRead, threadURL, renderOpts)
+					contextCopy := makeViewerPost(targetPost, oldRead, markNew, threadURL, linkSig, renderOpts)
 					contextCopy.IsNew = false
 					contextCopy.Context = true
 					posts = append(posts, contextCopy)
@@ -1538,7 +1761,7 @@ func buildTreeViewPosts(all []dat.Post, oldRead int64, threadURL string, renderO
 				}
 			}
 		}
-		post := makeViewerPost(entry.Post, oldRead, threadURL, renderOpts)
+		post := makeViewerPost(entry.Post, oldRead, markNew, threadURL, linkSig, renderOpts)
 		depth := entry.Depth + shift
 		if depth > dat.MaxTreeDepth {
 			depth = dat.MaxTreeDepth
@@ -1553,7 +1776,7 @@ func buildTreeViewPosts(all []dat.Post, oldRead int64, threadURL string, renderO
 // するやつや。oldRead はこの表示の書き戻し前の既読位置で、
 // 新着マークを決める。threadURL はスレ自身の URL で、ヘッダの
 // 抽出リンク (WishList 03) はそれに対して作られるで
-func makeViewerPost(post dat.Post, oldRead int64, threadURL string, renderOpts dat.RenderOptions) viewerPost {
+func makeViewerPost(post dat.Post, oldRead int64, markNew bool, threadURL, linkSig string, renderOpts dat.RenderOptions) viewerPost {
 	// 名前とトリップは別項目や (WishList 11)：名前部分と
 	// トリップ部分を分けて描いて、それぞれ単体の抽出リンクを
 	// 付けるで。分割は dat.SplitNameField が生フィールドで
@@ -1564,11 +1787,11 @@ func makeViewerPost(post dat.Post, oldRead int64, threadURL string, renderOpts d
 	vp := viewerPost{
 		Number:   post.Number,
 		NameHTML: template.HTML(dat.RenderName(strings.TrimRight(nameRaw, " "))),
-		NameLink: filterURL(threadURL, "name", dat.NameKey(post.Name)),
+		NameLink: filterURL(threadURL, linkSig, "name", dat.NameKey(post.Name)),
 		Mail:     post.Mail,
-		DateHTML: renderDateHeader(post.Date, threadURL),
+		DateHTML: renderDateHeader(post.Date, threadURL, linkSig),
 		BodyHTML: template.HTML(dat.RenderBodyWithOptions(post.Body, renderOpts)),
-		IsNew:    int64(post.Number) > oldRead,
+		IsNew:    markNew && int64(post.Number) > oldRead,
 		// 返信ポップアップからの NG 設定 (WishList 25) 用の値や。
 		// 名前は判定と同じ NameKey (トリップ除き) で、ID と
 		// ワッチョイは日付欄からや。
@@ -1578,7 +1801,7 @@ func makeViewerPost(post dat.Post, oldRead int64, threadURL string, renderOpts d
 	}
 	if tripRaw != "" {
 		vp.TripHTML = template.HTML(dat.RenderName(tripRaw))
-		vp.TripLink = filterURL(threadURL, "trip", dat.TripKey(post.Name))
+		vp.TripLink = filterURL(threadURL, linkSig, "trip", dat.TripKey(post.Name))
 	}
 	return vp
 }
@@ -1587,12 +1810,15 @@ func makeViewerPost(post dat.Post, oldRead int64, threadURL string, renderOpts d
 // ページを、ヘッダがこの名前 / トリップ / ID / ワッちょいを
 // 持つレスに絞ったもんや。空の値は抽出が無くて "" を生む
 // (リンクは描かれへん)
-func filterURL(threadURL, kind, value string) string {
+func filterURL(threadURL, linkSig, kind, value string) string {
 	if value == "" {
 		return ""
 	}
 	query := neturl.Values{}
 	query.Set("url", threadURL)
+	if linkSig != "" {
+		query.Set("sig", linkSig)
+	}
 	query.Set("filter", kind)
 	query.Set("fv", value)
 	return "/thread?" + query.Encode()
@@ -1605,7 +1831,7 @@ func filterURL(threadURL, kind, value string) string {
 // 場合は、行は分解された部分から再組み立てされる — 日付
 // テキスト (と他のトークン。例: BE 値。それらは主要部に
 // 残る)、次にリンクされた識別子やで
-func renderDateHeader(date, threadURL string) template.HTML {
+func renderDateHeader(date, threadURL, linkSig string) template.HTML {
 	parts := dat.SplitHeader(date)
 	if parts.ID == "" && parts.Watchoi == "" {
 		return template.HTML(html.EscapeString(date))
@@ -1614,11 +1840,11 @@ func renderDateHeader(date, threadURL string) template.HTML {
 	b.WriteString(html.EscapeString(parts.Main))
 	if parts.ID != "" {
 		b.WriteString(" ID:")
-		b.WriteString(filterLinkHTML(filterURL(threadURL, "id", parts.ID), parts.ID))
+		b.WriteString(filterLinkHTML(filterURL(threadURL, linkSig, "id", parts.ID), parts.ID))
 	}
 	if parts.Watchoi != "" {
 		b.WriteString(" ﾜｯﾁｮｲ ")
-		b.WriteString(filterLinkHTML(filterURL(threadURL, "watchoi", parts.Watchoi), parts.Watchoi))
+		b.WriteString(filterLinkHTML(filterURL(threadURL, linkSig, "watchoi", parts.Watchoi), parts.Watchoi))
 	}
 	return template.HTML(b.String())
 }

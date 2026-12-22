@@ -59,4 +59,61 @@ func TestTransientNoticesAutoDismiss(t *testing.T) {
 			t.Errorf("settings page missing %q", want)
 		}
 	}
+	if !strings.Contains(settingsBody, `history.replaceState`) {
+		t.Errorf("settings page should strip message query via history.replaceState")
+	}
+}
+
+// 表示直後に URL クエリから message だけを history.replaceState で落とし、
+// 他のクエリやハッシュを保持する仕組みが全 6 画面に入っとることを確かめるで。
+func TestMessageQueryStrippedOnAllPages(t *testing.T) {
+	check := func(t *testing.T, name, body string) {
+		t.Helper()
+		for _, want := range []string{
+			`window.history.replaceState`,
+			`u.searchParams.delete('message')`,
+			`u.hash`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s page missing %q", name, want)
+			}
+		}
+	}
+
+	t.Run("admin", func(t *testing.T) {
+		srv := newTabBarTestServer(t)
+		_, _, body := doGet(t, srv, "/?message="+url.QueryEscape("新着チェック始めたで"), srv.handleAdminPage)
+		check(t, "admin", body)
+	})
+	t.Run("board", func(t *testing.T) {
+		srv := newBoardTestServer(t)
+		_, _, body := doGet(t, srv, "/board?from="+url.QueryEscape(viewerThreadURL)+"&message="+url.QueryEscape("追加したで"), srv.handleBoardPage)
+		check(t, "board", body)
+	})
+	t.Run("settings", func(t *testing.T) {
+		srv := newTabBarTestServer(t)
+		_, _, body := doGet(t, srv, "/settings?message="+url.QueryEscape("保存したで"), srv.handleSettings)
+		check(t, "settings", body)
+	})
+	t.Run("trash", func(t *testing.T) {
+		srv := newTabBarTestServer(t)
+		_, _, body := doGet(t, srv, "/trash?message="+url.QueryEscape("戻したで"), srv.handleTrashPage)
+		check(t, "trash", body)
+	})
+	t.Run("users", func(t *testing.T) {
+		srv := multiUserServer(t)
+		req := usersAuthedRequest(http.MethodGet, "/settings/users?message="+url.QueryEscape("追加したで"), "bob", "bob-pass", nil)
+		rec := httptest.NewRecorder()
+		srv.handleUsers(rec, req)
+		check(t, "users", rec.Body.String())
+	})
+	t.Run("viewer", func(t *testing.T) {
+		st := openAppTestStore(t)
+		t.Cleanup(func() { _ = st.Close() })
+		srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+		srv.dat = stubDatFetcher{result: sampleDatResult()}
+		seedViewerThread(t, srv)
+		body := getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&message="+url.QueryEscape("NG追加できへんかったわ"))
+		check(t, "viewer", body)
+	})
 }

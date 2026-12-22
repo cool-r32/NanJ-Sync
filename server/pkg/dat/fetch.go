@@ -131,6 +131,12 @@ func (s *Service) FetchMenus(ctx context.Context, configuredRaw string) []MenuSo
 	return s.Fetcher.fetchMenus(ctx, configuredRaw)
 }
 
+// MenuBoardSet は設定済み BBS メニューに含まれる板の正規化キー集合を返すで。
+// Fetcher の既存メニューキャッシュに乗るため、TTL 内はネットワーク通信せえへん。
+func (s *Service) MenuBoardSet(ctx context.Context, configuredRaw string) map[string]bool {
+	return s.Fetcher.menuBoardSet(ctx, configuredRaw)
+}
+
 func (f *Fetcher) httpClient() *http.Client {
 	if f.Client != nil {
 		return f.Client

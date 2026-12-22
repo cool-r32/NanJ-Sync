@@ -253,7 +253,7 @@ func TestThreadViewHeaderCarriesNameAndTripLinksSeparately(t *testing.T) {
 // 部分に仕込まれたマークアップも RenderName のホワイトリスト
 // で無力化されるで。
 func TestMakeViewerPostTripOnlyAndXSS(t *testing.T) {
-	vp := makeViewerPost(dat.Post{Number: 1, Name: "◆AbCdEfGh12"}, 0, viewerThreadURL, dat.RenderOptions{})
+	vp := makeViewerPost(dat.Post{Number: 1, Name: "◆AbCdEfGh12"}, 0, true, viewerThreadURL, "", dat.RenderOptions{})
 	if vp.NameLink != "" {
 		t.Errorf("trip-only post NameLink = %q, want empty", vp.NameLink)
 	}
@@ -261,7 +261,7 @@ func TestMakeViewerPostTripOnlyAndXSS(t *testing.T) {
 		t.Errorf("trip-only post TripLink = %q, want trip filter", vp.TripLink)
 	}
 
-	vp = makeViewerPost(dat.Post{Number: 2, Name: `悪意 ◆x<img src=x onerror="alert(1)">`}, 0, viewerThreadURL, dat.RenderOptions{})
+	vp = makeViewerPost(dat.Post{Number: 2, Name: `悪意 ◆x<img src=x onerror="alert(1)">`}, 0, true, viewerThreadURL, "", dat.RenderOptions{})
 	if strings.Contains(string(vp.TripHTML), "<img") || strings.Contains(string(vp.NameHTML), "<img") {
 		t.Errorf("markup in trip part must be neutralised: name=%q trip=%q", vp.NameHTML, vp.TripHTML)
 	}

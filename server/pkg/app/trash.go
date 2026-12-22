@@ -121,6 +121,7 @@ var trashPageTmpl = template.Must(template.New("trash-page").Parse(`<!DOCTYPE ht
     // フェードして消えるで。一覧のメッセージとおんなじ扱いや。
     // 失敗文言（.notice-state、?error=）は対象にせえへん（§2.3）。
     (() => {
+      ` + stripMessageQueryJS + `
       const dismiss = (el) => {
         if (!el) { return; }
         if (el._dismissTimer) { clearTimeout(el._dismissTimer); }

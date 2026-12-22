@@ -267,12 +267,26 @@ func TestHandleThreadViewRejectsNonFavorite(t *testing.T) {
 	srv.dat = stubDatFetcher{result: sampleDatResult()}
 	seedViewerThread(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/thread?url=https://example.com/test/read.cgi/board/999/", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
-	rec := httptest.NewRecorder()
-	srv.handleThreadView(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 for a non-favorite URL", rec.Code)
+	// 未登録スレへの直打ち（sig なし・Sec-Fetch-Site: none）、対象外ホスト、
+	// cross-site はすべて 404 で拒否するで。
+	for _, tc := range []struct {
+		target       string
+		secFetchSite string
+	}{
+		{"https://example.com/not-a-thread", "same-origin"},
+		{"https://example.com/test/read.cgi/board/999/", "same-origin"},
+		{"https://egg.5ch.io/test/read.cgi/software/1740000001/", "none"},
+		{"https://egg.5ch.io/test/read.cgi/software/1740000001/", "same-origin"},
+		{"https://egg.5ch.io/test/read.cgi/software/1740000001/", "cross-site"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/thread?url="+tc.target, nil)
+		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		req.Header.Set("Sec-Fetch-Site", tc.secFetchSite)
+		rec := httptest.NewRecorder()
+		srv.handleThreadView(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("url=%q site=%q: status = %d, want 404", tc.target, tc.secFetchSite, rec.Code)
+		}
 	}
 }
 

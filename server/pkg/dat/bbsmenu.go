@@ -473,6 +473,26 @@ func (f *Fetcher) fetchMenus(ctx context.Context, configuredRaw string) []MenuSo
 	return sections
 }
 
+// menuBoardSet は設定済み BBS メニューに含まれる全板を BoardKey の集合として返すで。
+// 既存の getOrRefreshMenu キャッシュ（TTL あり）に乗るため、スレ表示のたびに
+// ネットワーク取得が走ることはあらへん。
+func (f *Fetcher) menuBoardSet(ctx context.Context, configuredRaw string) map[string]bool {
+	urls := f.menuURLs(configuredRaw)
+	set := make(map[string]bool)
+	for _, u := range urls {
+		entry := f.getOrRefreshMenu(ctx, u)
+		for _, locs := range entry.boards {
+			for _, loc := range locs {
+				set[BoardKey(loc.Host, loc.Board)] = true
+			}
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	return set
+}
+
 // hrefPattern は href 属性値にマッチするやつや。引用符付きでも
 // 裸でもやで — bbsmenu.html は板リンクを引用符無しで書くんや
 // （<A HREF=https://egg.5ch.io/software/>…</A>）。
@@ -673,6 +693,19 @@ func hostFamily(host string) string {
 	default:
 		return regDomain
 	}
+}
+
+// Is5chHost は host が 5ch 系ネットワーク（5ch.net / 5ch.io / 2ch.net / bbspink.com）
+// に属するかどうかを返すで。eTLD+1 単位で判定するため偽装ドメインは弾かれるんや。
+func Is5chHost(host string) bool {
+	fam := hostFamily(host)
+	return fam == "5ch" || fam == "bbspink.com"
+}
+
+// BoardKey はホストと板名から板集合判定用の正規化キーを作るで。
+func BoardKey(host, board string) string {
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	return h + "/" + strings.TrimSpace(board)
 }
 
 // pickBoardHome は、その板名に対するメニューの候補ホームから、
