@@ -376,6 +376,7 @@ func (s *Server) handleUsersPost(w http.ResponseWriter, r *http.Request, usernam
 		if err == nil {
 			s.forgetPoster(target)
 			s.forgetFreshStatus(target)
+			s.forgetSummarizeJobs(target)
 			if s.thumbs != nil {
 				if rerr := s.thumbs.DeleteUserThumbs(r.Context(), target); rerr != nil {
 					log.Printf("ユーザー %s のサムネイルキャッシュ消せんかったわ: %v", target, rerr)

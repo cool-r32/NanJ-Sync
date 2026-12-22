@@ -112,6 +112,10 @@ type viewerPageData struct {
 	// CSRFToken は返信ポップアップからの NG 追加フォーム
 	// (WishList 25) 用のトークンや
 	CSRFToken string
+	// CanSummarize / SummarizeStart は AI 要約（未読分）用の導線制御や。
+	// LLM 未設定・全既読・抽出表示では CanSummarize が false で導線なし。
+	CanSummarize   bool
+	SummarizeStart int
 	// FontStyle は全体のフォントサイズの断片や (WishList 02)
 	FontStyle template.HTML
 	Theme     string
@@ -191,6 +195,18 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     .search-bar input[type="search"] { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper, #fff); color: inherit; }
     .search-bar button { border: 1px solid var(--line); padding: 8px 10px; font: inherit; background: var(--paper, #fff); color: var(--accent); font-weight: 700; cursor: pointer; white-space: nowrap; }
     .search-count { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
+    .summarize-bar { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; flex-wrap: wrap; }
+    .summarize-bar button { border: 1px solid var(--line); padding: 6px 12px; font: inherit; font-weight: 700; background: var(--input-bg); color: var(--ink); cursor: pointer; }
+    .summarize-bar button:disabled { opacity: 0.6; cursor: default; }
+    .summarize-panel { border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 10px 12px; margin: 0 0 12px; background: var(--panel); }
+    .summarize-panel[hidden] { display: none; }
+    .summarize-panel-head { display: flex; align-items: center; gap: 8px; border-bottom: 1px dashed var(--line); padding-bottom: 6px; margin-bottom: 6px; }
+    .summarize-panel-title { font-weight: 700; color: var(--ink); }
+    .summarize-panel-head button { margin-left: auto; background: none; border: 0; padding: 2px 6px; font: inherit; color: var(--muted); cursor: pointer; }
+    .summarize-note { font-size: 0.85rem; color: var(--muted); margin: 0 0 6px; }
+    .summarize-note[hidden] { display: none; }
+    .summarize-body { white-space: pre-wrap; line-height: 1.6; color: var(--ink); }
+    .summarize-body.is-error { color: var(--danger); }
     mark { background: #fde047; color: #1d1a17; }
     mark.current { background: #f97316; color: #fff; }
     article.post.context .post-head, article.post.context .post-head .num, article.post.context .post-head .name { color: var(--muted); }
@@ -219,6 +235,18 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
     .reply-popup .ng-btn { color: var(--accent); font-weight: 700; text-decoration: none; padding: 6px 10px; border-radius: 0; background: rgba(15, 118, 110, 0.08); }
     .reply-popup .ng-btn:active { background: rgba(15, 118, 110, 0.16); }
     .reply-popup .ng-btn[hidden] { display: none; }
+    /* アンカー先ポップアップ: 返信ポップアップと同じ画面下部
+       （フロートバーの上）固定パネルや */
+    .anchor-popup { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 20; display: flex; flex-direction: column; gap: 8px; background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 0; padding: 10px 12px; font-size: 0.92rem; width: min(640px, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: min(55vh, 420px); }
+    .anchor-popup[hidden] { display: none; }
+    .anchor-popup-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-bottom: 1px dashed var(--line); padding-bottom: 6px; }
+    .anchor-popup-title { font-weight: 700; color: var(--ink); }
+    .anchor-popup-bar a { margin-left: auto; color: var(--accent); font-weight: 700; text-decoration: none; padding: 4px 10px; border-radius: 0; background: rgba(15, 118, 110, 0.08); white-space: nowrap; }
+    .anchor-popup-bar a:active { background: rgba(15, 118, 110, 0.16); }
+    .anchor-popup-bar button { background: none; border: 0; padding: 4px 6px; font: inherit; color: var(--muted); cursor: pointer; }
+    .anchor-popup-body { overflow-y: auto; -webkit-overflow-scrolling: touch; min-height: 0; }
+    .anchor-popup-body article.post { margin: 0; }
+    .anchor-popup-body .num, .anchor-popup-body .aboon-toggle, .anchor-popup-body a.name-link, .anchor-popup-body a.trip-link, .anchor-popup-body a.filter-link, .anchor-popup-body img.thumb { cursor: default; }
     .post-head .name { color: var(--accent); font-weight: 700; }
     /* 名前・トリップ・ID・ワッちょいは個別の抽出リンクや
        (WishList 03 / 11): 項目ごとに点線下線と余白を持たせて、
@@ -287,6 +315,19 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       <button type="button" id="thread-search-prev">前へ</button>
       <button type="button" id="thread-search-next">次へ</button>
     </div>
+    {{if .CanSummarize}}
+    <div class="summarize-bar">
+      <button type="button" id="summarize-btn" data-url="{{.URL}}" data-start="{{.SummarizeStart}}">未読分を AI 要約するで</button>
+    </div>
+    <section id="summarize-panel" class="panel summarize-panel" hidden aria-live="polite">
+      <div class="summarize-panel-head">
+        <span class="summarize-panel-title">未読分の AI 要約</span>
+        <button type="button" id="summarize-close" aria-label="閉じる">✕</button>
+      </div>
+      <p id="summarize-note" class="summarize-note" hidden></p>
+      <div id="summarize-body" class="summarize-body"></div>
+    </section>
+    {{end}}
     {{range .Posts}}
     <article class="post{{if .IsNew}} new{{end}}{{if .Context}} context{{end}}{{if .Aboon}} aboon{{end}}"{{if not .Context}} id="res{{.Number}}"{{end}} data-depth="{{.Depth}}">
       {{if .Aboon}}
@@ -319,6 +360,7 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       document.addEventListener('click', (event) => {
         const img = event.target.closest('img.thumb');
         if (!img) { return; }
+        if (img.closest('#anchor-popup-body')) { return; }
         event.preventDefault();
         if (img.classList.contains('blurred')) {
           img.classList.remove('blurred');
@@ -340,6 +382,7 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       document.addEventListener('click', (event) => {
         const btn = event.target.closest('.aboon-toggle');
         if (!btn) { return; }
+        if (btn.closest('#anchor-popup-body')) { return; }
         const article = btn.closest('article.post.aboon');
         if (!article) { return; }
         const content = article.querySelector('.aboon-content');
@@ -600,6 +643,14 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       <button type="submit" class="ng-btn" id="reply-popup-ng-watchoi" data-kind="watchoi">ワッチョイを NG</button>
     </form>
   </div>
+  <div id="anchor-popup" class="anchor-popup" hidden role="dialog" aria-label="アンカー先レス">
+    <div class="anchor-popup-bar">
+      <span class="anchor-popup-title">レス <span id="anchor-popup-num"></span></span>
+      <a id="anchor-popup-jump" href="#">そのレスへ移動</a>
+      <button type="button" id="anchor-popup-close" aria-label="閉じる">✕</button>
+    </div>
+    <div id="anchor-popup-body" class="anchor-popup-body"></div>
+  </div>
   <script>
     (() => {
       const popup = document.getElementById('reply-popup');
@@ -639,6 +690,9 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       document.addEventListener('click', (event) => {
         const btn = event.target.closest('button.num');
         if (btn) {
+          if (btn.closest('#anchor-popup-body')) { return; }
+          const ap = document.getElementById('anchor-popup');
+          if (ap) { ap.hidden = true; }
           const n = btn.dataset.res;
           if (numLabel) { numLabel.textContent = n; }
           {{if .CanPost}}if (replyLink && quoteLink) {
@@ -660,6 +714,97 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
         }
         if (!event.target.closest('#reply-popup')) { close(); }
       });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') { close(); }
+      });
+    })();
+  </script>
+  <script>
+    // アンカー先ポップアップや: 本文中の >>N をタップ/クリックしたら
+    // 参照先の article#resN を複製して画面下部に表示する。複製側では
+    // id を除去してページ内唯一性と既読追跡を保ち、対話要素も表示専用に
+    // 無効化するで（動作するのはポップアップ内の >>N と「そのレスへ移動」だけや）。
+    (() => {
+      const popup = document.getElementById('anchor-popup');
+      const numEl = document.getElementById('anchor-popup-num');
+      const jumpEl = document.getElementById('anchor-popup-jump');
+      const closeBtn = document.getElementById('anchor-popup-close');
+      const bodyEl = document.getElementById('anchor-popup-body');
+      if (!popup || !numEl || !jumpEl || !closeBtn || !bodyEl) { return; }
+
+      const close = () => {
+        popup.hidden = true;
+        bodyEl.textContent = '';
+      };
+
+      const sanitizeClone = (source) => {
+        const clone = source.cloneNode(true);
+        clone.removeAttribute('id');
+        clone.removeAttribute('data-depth');
+        clone.classList.remove('context');
+        clone.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+
+        if (clone.classList.contains('aboon')) {
+          clone.querySelectorAll('.aboon-content').forEach((el) => el.remove());
+          const toggle = clone.querySelector('.aboon-toggle');
+          if (toggle) { toggle.textContent = 'あぼーんやで'; }
+        }
+
+        clone.querySelectorAll('button').forEach((btn) => {
+          const span = document.createElement('span');
+          span.className = btn.className;
+          span.textContent = btn.textContent;
+          btn.replaceWith(span);
+        });
+
+        clone.querySelectorAll('a').forEach((a) => {
+          const href = a.getAttribute('href') || '';
+          if (/^#res\d+$/.test(href)) { return; }
+          a.removeAttribute('href');
+          a.removeAttribute('target');
+          a.removeAttribute('rel');
+          a.setAttribute('aria-disabled', 'true');
+        });
+
+        clone.querySelectorAll('img.thumb').forEach((img) => {
+          img.removeAttribute('data-full');
+        });
+
+        return clone;
+      };
+
+      const open = (num) => {
+        const source = document.querySelector('main.shell article.post#res' + num);
+        if (!source) { return false; }
+        const rp = document.getElementById('reply-popup');
+        if (rp) { rp.hidden = true; }
+        numEl.textContent = num;
+        jumpEl.setAttribute('href', '#res' + num);
+        bodyEl.textContent = '';
+        bodyEl.appendChild(sanitizeClone(source));
+        bodyEl.scrollTop = 0;
+        popup.hidden = false;
+        return true;
+      };
+
+      closeBtn.addEventListener('click', close);
+      jumpEl.addEventListener('click', close);
+
+      document.addEventListener('click', (event) => {
+        const link = event.target.closest('.post-body a[href^="#res"]');
+        if (link) {
+          const href = link.getAttribute('href') || '';
+          const m = href.match(/^#res(\d+)$/);
+          if (m && open(m[1])) {
+            event.preventDefault();
+            return;
+          }
+          close();
+          return;
+        }
+        if (!event.target.closest('#anchor-popup')) { close(); }
+      });
+
       document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') { close(); }
       });
@@ -704,6 +849,116 @@ var viewerPageTmpl = template.Must(template.New("thread-view").Parse(`<!DOCTYPE 
       });
     })();
   </script>
+  {{if .CanSummarize}}
+  <script>
+    (() => {
+      const btn = document.getElementById('summarize-btn');
+      const panel = document.getElementById('summarize-panel');
+      const closeBtn = document.getElementById('summarize-close');
+      const noteEl = document.getElementById('summarize-note');
+      const bodyEl = document.getElementById('summarize-body');
+      if (!btn || !panel || !closeBtn || !noteEl || !bodyEl) { return; }
+
+      let pollTimer = null;
+      const stopPoll = () => {
+        if (pollTimer !== null) {
+          window.clearTimeout(pollTimer);
+          pollTimer = null;
+        }
+      };
+      const showError = (message) => {
+        stopPoll();
+        btn.disabled = false;
+        noteEl.hidden = true;
+        noteEl.textContent = '';
+        bodyEl.classList.add('is-error');
+        bodyEl.textContent = message;
+        panel.hidden = false;
+      };
+      const readCSRF = () => {
+        const m = document.cookie.match(/(?:^|; )nanjsync_csrf=([^;]*)/);
+        return m ? decodeURIComponent(m[1]) : '{{.CSRFToken}}';
+      };
+
+      const poll = (jobID) => {
+        window.fetch('/threads/summarize/status?job_id=' + encodeURIComponent(jobID), {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }).then((res) => res.json().then((data) => ({ ok: res.ok, data }))).then(({ ok, data }) => {
+          if (!ok || !data) {
+            showError((data && data.error) ? data.error : '要約状態の取得に失敗したわ');
+            return;
+          }
+          if (data.truncated) {
+            noteEl.hidden = false;
+            noteEl.textContent = '未読 ' + data.total_unread + ' 件のうち、新しい ' + data.used_posts + ' 件が対象やで';
+          } else {
+            noteEl.hidden = true;
+            noteEl.textContent = '';
+          }
+          if (data.status === 'running') {
+            bodyEl.classList.remove('is-error');
+            bodyEl.textContent = '要約を生成中やで…';
+            pollTimer = window.setTimeout(() => poll(jobID), 2000);
+            return;
+          }
+          stopPoll();
+          btn.disabled = false;
+          if (data.status === 'done') {
+            bodyEl.classList.remove('is-error');
+            bodyEl.textContent = data.summary || '';
+          } else {
+            bodyEl.classList.add('is-error');
+            bodyEl.textContent = data.error || 'AI 要約に失敗したわ';
+          }
+        }).catch(() => {
+          showError('要約状態の取得に失敗したわ');
+        });
+      };
+
+      btn.addEventListener('click', () => {
+        stopPoll();
+        btn.disabled = true;
+        panel.hidden = false;
+        noteEl.hidden = true;
+        noteEl.textContent = '';
+        bodyEl.classList.remove('is-error');
+        bodyEl.textContent = '要約ジョブを開始しとるで…';
+
+        const csrf = readCSRF();
+        const params = new URLSearchParams({
+          url: btn.dataset.url || '',
+          start: btn.dataset.start || '',
+          csrf,
+        });
+        window.fetch('/threads/summarize', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'X-CSRF-Token': csrf,
+          },
+          body: params.toString(),
+        }).then((res) => res.json().then((data) => ({ ok: res.ok, data }))).then(({ ok, data }) => {
+          if (!ok || !data || !data.job_id) {
+            showError((data && data.error) ? data.error : '要約ジョブの開始に失敗したわ');
+            return;
+          }
+          bodyEl.textContent = '要約を生成中やで…';
+          poll(data.job_id);
+        }).catch(() => {
+          showError('要約ジョブの開始に失敗したわ');
+        });
+      });
+
+      closeBtn.addEventListener('click', () => {
+        stopPoll();
+        btn.disabled = false;
+        panel.hidden = true;
+      });
+    })();
+  </script>
+  {{end}}
 </body>
 </html>`))
 
@@ -1074,24 +1329,40 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 		jumpFragment = template.URL("#res" + strconv.Itoa(jumpTo))
 	}
 
+	// AI 要約の開始レス番号は、この表示時点の既読位置（oldRead）から決める。
+	// 通常表示は上で既読位置が末尾まで書き戻されるため、クライアントから
+	// この開始番号を POST に含めて渡すで。全既読・抽出表示・LLM 未設定では
+	// 導線自体を出さへん。
+	summarizeStart := 0
+	if total > 0 && oldRead < int64(total) {
+		for _, post := range result.Thread.Posts {
+			if int64(post.Number) > oldRead {
+				summarizeStart = post.Number
+				break
+			}
+		}
+	}
+
 	data := viewerPageData{
-		Title:        title,
-		URL:          threadURL,
-		Posts:        posts,
-		Total:        total,
-		JumpTo:       jumpTo,
-		JumpFragment: jumpFragment,
-		Stale:        result.Stale,
-		Archived:     result.Source == dat.SourceOyster,
-		Full:         total >= 1000,
-		Tree:         treeMode && !filterActive,
-		CanPost:      s.posterFactory != nil && post.PostableThreadURL(threadURL),
-		Filter:       filterInfo,
-		NG:           ngInfo,
-		Message:      r.URL.Query().Get("message"),
-		CSRFToken:    csrfTokenFromContext(r),
-		FontStyle:    s.fontStyle(r.Context()),
-		Theme:        s.themeName(r.Context()),
+		Title:          title,
+		URL:            threadURL,
+		Posts:          posts,
+		Total:          total,
+		JumpTo:         jumpTo,
+		JumpFragment:   jumpFragment,
+		Stale:          result.Stale,
+		Archived:       result.Source == dat.SourceOyster,
+		Full:           total >= 1000,
+		Tree:           treeMode && !filterActive,
+		CanPost:        s.posterFactory != nil && post.PostableThreadURL(threadURL),
+		Filter:         filterInfo,
+		NG:             ngInfo,
+		Message:        r.URL.Query().Get("message"),
+		CSRFToken:      csrfTokenFromContext(r),
+		CanSummarize:   s.llm != nil && summarizeStart > 0 && !filterActive,
+		SummarizeStart: summarizeStart,
+		FontStyle:      s.fontStyle(r.Context()),
+		Theme:          s.themeName(r.Context()),
 	}
 	// 次スレは 5ch の板だけや (したらばはスレ立てに対応しとらん)。
 	// スレキーの長さは関係あらへん (新しく立てるスレやからな)。

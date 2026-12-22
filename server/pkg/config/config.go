@@ -54,6 +54,13 @@ type Config struct {
 	DonguriPassword string // DONGURI_PASSWORD: 警備員●のパスワードや
 	DonguriAcorn    string // DONGURI_ACORN: ブラウザからコピーした acorn 値や (手動ログイン、ログインなしや)
 	DonguriLoginURL string // DONGURI_LOGIN_URL: ログインエンドポイントを上書きするんや
+	// LLM* は AI 要約（未読分）向けの OpenAI 互換 LLM 接続設定や。
+	// UPLIFT / どんぐりと同じく環境だけが唯一の読み取り元や:
+	// API キーは設定 DB にも設定画面にも絶対届いたらあかんで。
+	// LLM_BASE_URL が空やったら要約機能自体が無効（導線なし）になるで。
+	LLMBaseURL string // LLM_BASE_URL: OpenAI 互換 API のベース URL や（例: http://localhost:8080/v1）
+	LLMAPIKey  string // LLM_API_KEY: API キーや（不要なローカル LLM では空でよい）
+	LLMModel   string // LLM_MODEL: 使用するモデル名や
 }
 
 // UpliftSettings はユーザー1人分の UPLIFT 設定や (WishList 06)。
@@ -189,6 +196,10 @@ func Load() (Config, error) {
 	cfg.DonguriPassword = os.Getenv("DONGURI_PASSWORD")
 	cfg.DonguriAcorn = os.Getenv("DONGURI_ACORN")
 	cfg.DonguriLoginURL = os.Getenv("DONGURI_LOGIN_URL")
+
+	cfg.LLMBaseURL = strings.TrimSpace(os.Getenv("LLM_BASE_URL"))
+	cfg.LLMAPIKey = strings.TrimSpace(os.Getenv("LLM_API_KEY"))
+	cfg.LLMModel = strings.TrimSpace(os.Getenv("LLM_MODEL"))
 
 	limitValue := os.Getenv("MONASYNC_DAILY_LIMIT")
 	if limitValue != "" {

@@ -22,10 +22,17 @@ import (
 
 	"github.com/romtenma/monasync/pkg/config"
 	"github.com/romtenma/monasync/pkg/dat"
+	"github.com/romtenma/monasync/pkg/llm"
 	"github.com/romtenma/monasync/pkg/post"
 	"github.com/romtenma/monasync/pkg/store"
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
+
+// threadSummarizer は AI 要約機能が使う llm.Client の部分や。
+// テストでスタブに差し替えられるようインターフェースにしとるで。
+type threadSummarizer interface {
+	Summarize(ctx context.Context, input llm.SummarizeInput) (string, error)
+}
 
 // datFetcher は viewer が使う dat.Service の部分や。テストが
 // スタブに差し替えられるようインターフェースにしとるで
@@ -106,6 +113,13 @@ type Server struct {
 	// (WishList 13); nil → サムネイル無効。SetThumbService
 	// 経由でセットするで
 	thumbs thumbService
+
+	// llm は AI 要約（未読分）の裏側や; nil → 機能無効（導線なし）。
+	// SetLLMService 経由でセットするで。
+	llm            threadSummarizer
+	summarizeMu    sync.Mutex
+	summarizeJobs  map[string]*summarizeJob
+	summarizeEpoch map[string]int64
 
 	// posters はユーザーごとの書き込みサービスや (WishList 06)。
 	// posterFactory が nil やったら書き込み全体が無効や。
@@ -242,6 +256,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/settings/ng/delete", s.handleNGDelete)
 	mux.HandleFunc("/threads/check-fresh", s.handleFreshCheckStart)
 	mux.HandleFunc("/threads/check-fresh/status", s.handleFreshCheckStatus)
+	mux.HandleFunc("/threads/summarize", s.handleSummarizeStart)
+	mux.HandleFunc("/threads/summarize/status", s.handleSummarizeStatus)
 	mux.HandleFunc("/threads/viewed", s.handleThreadViewed)
 	mux.HandleFunc("/threads/post", s.handlePost)
 	mux.HandleFunc("/threads/post/confirm", s.handlePostConfirm)

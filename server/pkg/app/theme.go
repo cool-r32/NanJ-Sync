@@ -154,6 +154,8 @@ func haiThemeRules(sel string) string {
 	// 角はベースが 0 にするで。
 	b.WriteString(sel + " .reply-popup a, " + sel + " .reply-popup .ng-btn { color: #000000; background: #888888; }\n")
 	b.WriteString(sel + " .reply-popup a:active, " + sel + " .reply-popup .ng-btn:active { background: #888888; }\n")
+	b.WriteString(sel + " .anchor-popup-bar a { color: #000000; background: #888888; }\n")
+	b.WriteString(sel + " .anchor-popup-bar a:active { background: #888888; }\n")
 	// スレ内検索のボタンも灰色地に黒文字や (入力欄の方は
 	// ベースの入力欄ルールが同じ色にするで)。
 	b.WriteString(sel + " .search-bar button { background: #888888; color: #000000; }\n")
@@ -360,6 +362,7 @@ func baseThemeRules() string {
 	b.WriteString(baseSel(".new-chip") + " { background: var(--accent); color: var(--on-accent); border-radius: 0; }\n")
 	b.WriteString(baseSel("article.post.new") + " { border-radius: 0; }\n")
 	b.WriteString(baseSel(".reply-popup a", ".reply-popup .ng-btn") + " { border-radius: 0; }\n")
+	b.WriteString(baseSel(".anchor-popup-bar a") + " { border-radius: 0; }\n")
 	b.WriteString(baseSel("mark") + " { border-radius: 0; }\n")
 	b.WriteString(baseSel(".thumb-wrap") + " { border-radius: 0; }\n")
 	b.WriteString(baseSel(".post-head a.name-link", ".post-head a.trip-link", ".post-head a.filter-link") + " { border-radius: 0; }\n")

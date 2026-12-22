@@ -50,7 +50,7 @@ const tabBarCSS = `
 // 断片で、それを出すテンプレートへ、tabBarCSS が各々の
 // スタイルへ連結されるのと同じ方法で連結される。色は
 // ページ自身の CSS 変数 (--muted, --accent-strong) に乗る。
-// 両ページともそれを定義しとるで。末尾にバージョン (v1.2.0
+// 両ページともそれを定義しとるで。末尾にバージョン (v1.3.0
 // みたいな) を出す — UI のバージョン表示や。
 func forkCreditHTML() string {
 	return `<footer style="margin-top: 22px; color: var(--muted); font-size: 0.85rem;">なんJ Sync やで — <a href="https://github.com/romtenma/monasync" target="_blank" rel="noopener" style="color: var(--accent-strong); font-weight: 700;">MonaSync</a> のフォークや · ソースは <a href="https://github.com/cool-r32/NanJ-Sync" target="_blank" rel="noopener" style="color: var(--accent-strong); font-weight: 700;">github.com/cool-r32/NanJ-Sync</a> やで · v` + Version + `</footer>`

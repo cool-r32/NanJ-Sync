@@ -48,12 +48,14 @@ func knownThreadForm(threadURL string) bool {
 }
 
 type boardThreadRow struct {
-	URL        string // 板スレの正規 read.cgi URL や
-	Title      string
-	Count      int64
-	Created    string // スレ開始時刻や。キーがタイムスタンプやないときは "" や
-	Momentum   string // 1日あたりのレス数や。不明なときは "" や
-	Registered bool   // もうお気に入りに入っとるかどうかや
+	URL         string // 板スレの正規 read.cgi URL や
+	Title       string
+	Count       int64
+	Created     string // スレ開始時刻や。キーがタイムスタンプやないときは "" や
+	CreatedUnix string // ソート用の Unix 秒や。不明なときは "" や
+	Momentum    string // 1日あたりのレス数や。不明なときは "" や
+	MomentumVal string // ソート用の生の勢い値や。不明なときは "" や
+	Registered  bool   // もうお気に入りに入っとるかどうかや
 }
 
 type boardPageData struct {
@@ -70,6 +72,7 @@ type boardPageData struct {
 	// 描く（§2.3）。成功文言の Message（E、?message=）とは分ける。
 	Error     string
 	Threads   []boardThreadRow
+	Username  string
 	TabBar    template.HTML
 	FontStyle template.HTML
 	Theme     string
@@ -99,6 +102,13 @@ var boardPageTmpl = template.Must(template.New("board-page").Funcs(template.Func
        統一する（viewer.go・newthread.go・posting.go・users.go の
        同規則も同時に外した）。 */
     .meta { color: var(--muted); font-size: 0.85rem; }
+    .board-filter { display: flex; gap: 8px; align-items: center; margin: 10px 0 8px; }
+    .board-filter input[type="search"] { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border: 1px solid var(--line); background: var(--input-bg); color: var(--ink); }
+    .board-filter button { border: 1px solid var(--line); padding: 8px 10px; font: inherit; background: var(--input-bg); color: var(--ink); font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .board-filter button[hidden] { display: none; }
+    .sort-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
+    .sort-bar .sort-label { color: var(--muted); font-size: 0.9rem; }
+    .sort-bar button { font: inherit; }
     table { width: 100%; border-collapse: collapse; border: 1px solid var(--line); overflow: hidden; }
     th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 0.92rem; }
     th { color: var(--muted); font-size: 0.8rem; background: rgba(255,250,244,0.9); }
@@ -113,25 +123,38 @@ var boardPageTmpl = template.Must(template.New("board-page").Funcs(template.Func
   <main class="shell">
     <nav class="links"><a href="/">← お気に入り一覧やで</a>{{if .NewThreadURL}}<a href="/threads/new?board={{urlquery .NewThreadURL}}">新規スレを立てるで</a>{{end}}</nav>
     <h1>{{.Board}} 板のスレ一覧やで</h1>
-    <div class="meta">{{.Host}} ／ {{len .Threads}} スレやで（subject.txt の順や）</div>
+    <div class="meta" id="board-meta" data-total="{{len .Threads}}" data-user="{{.Username}}">{{.Host}} ／ <span id="board-count">{{len .Threads}} スレやで</span><span id="board-order">（subject.txt の順や）</span></div>
     {{if .Message}}<p class="notice" id="board-message">{{.Message}}</p>{{end}}
     {{if .Error}}<p class="notice notice-state">{{.Error}}</p>{{end}}
+    {{if .Threads}}
+    <div class="board-filter">
+      <input type="search" id="board-filter-input" placeholder="スレタイ絞り込みやで" aria-label="スレタイ絞り込み">
+      <button type="button" id="board-filter-clear" hidden>クリア</button>
+    </div>
+    <div class="sort-bar" id="board-sort-bar" role="group" aria-label="並べ替え">
+      <span class="sort-label">並べ替え:</span>
+      <button type="button" data-sort-key="default" class="active">subject.txt 順</button>
+      <button type="button" data-sort-key="momentum">勢い</button>
+      <button type="button" data-sort-key="count">レス数</button>
+      <button type="button" data-sort-key="created">スレ立て</button>
+    </div>
+    {{end}}
     <table>
       <thead>
         <tr><th>スレ</th><th class="num">レス数</th><th class="num">勢い</th><th>スレ立て</th><th></th></tr>
       </thead>
-      <tbody>
-        {{range .Threads}}
-        <tr>
-          <td class="thread-title">{{if .Registered}}<a href="/thread?url={{urlquery .URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td>
-          <td class="num">{{.Count}}</td>
-          <td class="num">{{if .Momentum}}{{.Momentum}}/日{{end}}</td>
-          <td>{{.Created}}</td>
-          <td>{{if .Registered}}<span class="badge">登録済みやで</span>{{else}}<form class="add" method="post" action="/threads/add">
+      <tbody id="board-tbody">
+        {{range $i, $t := .Threads}}
+        <tr data-order="{{$i}}" data-title="{{$t.Title}}" data-count="{{$t.Count}}" data-momentum="{{$t.MomentumVal}}" data-created="{{$t.CreatedUnix}}">
+          <td class="thread-title">{{if $t.Registered}}<a href="/thread?url={{urlquery $t.URL}}">{{$t.Title}}</a>{{else}}{{$t.Title}}{{end}}</td>
+          <td class="num">{{$t.Count}}</td>
+          <td class="num">{{if $t.Momentum}}{{$t.Momentum}}/日{{end}}</td>
+          <td>{{$t.Created}}</td>
+          <td>{{if $t.Registered}}<span class="badge">登録済みやで</span>{{else}}<form class="add" method="post" action="/threads/add">
             <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
-            <input type="hidden" name="url" value="{{.URL}}">
-            <input type="hidden" name="title" value="{{.Title}}">
-            <input type="hidden" name="count" value="{{.Count}}">
+            <input type="hidden" name="url" value="{{$t.URL}}">
+            <input type="hidden" name="title" value="{{$t.Title}}">
+            <input type="hidden" name="count" value="{{$t.Count}}">
             <input type="hidden" name="from" value="{{$.From}}">
             <input type="hidden" name="boardurl" value="{{$.BoardURL}}">
             <button class="add" type="submit">追加するで</button>
@@ -159,6 +182,178 @@ var boardPageTmpl = template.Must(template.New("board-page").Funcs(template.Func
         }, 8000);
       };
       dismiss(document.getElementById('board-message'));
+    })();
+  </script>
+  <script>
+    // 板ページのスレタイ絞り込み・並べ替えや。行は DOM から消さず
+    // display:none で隠すから、追加フォームはそのまま残るで。
+    // 状態は sessionStorage にタブ単位・全板共通で保持する（お気に入り一覧の
+    // ソートと同じ方式や）。
+    (() => {
+      const meta = document.getElementById('board-meta');
+      const countEl = document.getElementById('board-count');
+      const orderEl = document.getElementById('board-order');
+      const filterInput = document.getElementById('board-filter-input');
+      const filterClear = document.getElementById('board-filter-clear');
+      const sortBar = document.getElementById('board-sort-bar');
+      const tbody = document.getElementById('board-tbody');
+      if (!meta || !countEl || !orderEl || !filterInput || !filterClear || !sortBar || !tbody) { return; }
+
+      const total = parseInt(meta.dataset.total || '0', 10) || 0;
+      const currentUser = meta.dataset.user || '';
+      const storageKey = 'nanjsync-board-sort-v1:board';
+      const knownKeys = ['default', 'momentum', 'count', 'created'];
+      const orderLabels = {
+        default: 'subject.txt',
+        momentum: '勢い',
+        count: 'レス数',
+        created: 'スレ立て日時',
+      };
+      const state = { key: 'default', direction: 'desc', query: '' };
+      const rows = Array.from(tbody.querySelectorAll('tr'));
+
+      const saveState = () => {
+        try {
+          window.sessionStorage.setItem(storageKey, JSON.stringify({
+            key: state.key,
+            direction: state.direction,
+            query: state.query,
+            user: currentUser,
+          }));
+        } catch (e) { /* sessionStorage が使えへんときは保持せえへんだけや */ }
+      };
+
+      const loadState = () => {
+        try {
+          const raw = window.sessionStorage.getItem(storageKey);
+          if (!raw) { return null; }
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== 'object') { return null; }
+          if (parsed.user !== currentUser) { return null; }
+          if (knownKeys.indexOf(parsed.key) === -1) { return null; }
+          if (parsed.direction !== 'asc' && parsed.direction !== 'desc') { return null; }
+          if (typeof parsed.query !== 'string') { return null; }
+          return parsed;
+        } catch (e) {
+          return null;
+        }
+      };
+
+      const rowOrder = (tr) => {
+        const n = parseInt(tr.dataset.order || '0', 10);
+        return Number.isNaN(n) ? 0 : n;
+      };
+
+      const numericValue = (tr, key) => {
+        const raw = tr.dataset[key];
+        if (raw === undefined || raw === '') { return { valid: false, value: 0 }; }
+        const n = Number(raw);
+        if (Number.isNaN(n)) { return { valid: false, value: 0 }; }
+        return { valid: true, value: n };
+      };
+
+      const updateSortUI = () => {
+        sortBar.querySelectorAll('button[data-sort-key]').forEach((btn) => {
+          btn.classList.remove('active');
+          const base = btn.dataset.baseLabel || btn.textContent.replace(/ [↑↓]$/, '');
+          btn.dataset.baseLabel = base;
+          btn.textContent = base;
+        });
+        const activeBtn = sortBar.querySelector('button[data-sort-key="' + state.key + '"]');
+        const arrow = state.direction === 'asc' ? '↑' : '↓';
+        if (activeBtn) {
+          const base = activeBtn.dataset.baseLabel || activeBtn.textContent.replace(/ [↑↓]$/, '');
+          activeBtn.dataset.baseLabel = base;
+          activeBtn.textContent = state.key === 'default' ? base : (base + ' ' + arrow);
+          activeBtn.classList.add('active');
+        }
+        if (state.key === 'default') {
+          orderEl.textContent = '（subject.txt の順や）';
+        } else {
+          orderEl.textContent = '（' + orderLabels[state.key] + 'の順や ' + arrow + '）';
+        }
+      };
+
+      const applySort = () => {
+        const sorted = rows.slice().sort((a, b) => {
+          if (state.key === 'default') {
+            return rowOrder(a) - rowOrder(b);
+          }
+          const va = numericValue(a, state.key);
+          const vb = numericValue(b, state.key);
+          if (!va.valid && !vb.valid) { return rowOrder(a) - rowOrder(b); }
+          if (!va.valid) { return 1; }
+          if (!vb.valid) { return -1; }
+          if (va.value === vb.value) { return rowOrder(a) - rowOrder(b); }
+          return state.direction === 'asc' ? (va.value - vb.value) : (vb.value - va.value);
+        });
+        for (const tr of sorted) {
+          tbody.appendChild(tr);
+        }
+        updateSortUI();
+      };
+
+      const applyFilter = () => {
+        const q = state.query.toLowerCase();
+        let visible = 0;
+        for (const tr of rows) {
+          const title = (tr.dataset.title || '').toLowerCase();
+          const matched = q === '' || title.indexOf(q) !== -1;
+          tr.style.display = matched ? '' : 'none';
+          if (matched) { visible++; }
+        }
+        filterClear.hidden = state.query === '';
+        if (state.query === '') {
+          countEl.textContent = total + ' スレやで';
+        } else {
+          countEl.textContent = '全 ' + total + ' 件中 ' + visible + ' 件やで';
+        }
+      };
+
+      sortBar.addEventListener('click', (event) => {
+        const btn = event.target.closest('button[data-sort-key]');
+        if (!btn) { return; }
+        const key = btn.dataset.sortKey;
+        if (knownKeys.indexOf(key) === -1) { return; }
+        if (key === 'default') {
+          state.key = 'default';
+          state.direction = 'desc';
+        } else if (state.key === key) {
+          state.direction = state.direction === 'desc' ? 'asc' : 'desc';
+        } else {
+          state.key = key;
+          state.direction = 'desc';
+        }
+        applySort();
+        saveState();
+      });
+
+      const onFilterChange = () => {
+        state.query = filterInput.value;
+        applyFilter();
+        saveState();
+      };
+      filterInput.addEventListener('input', (event) => {
+        if (event.isComposing) { return; }
+        onFilterChange();
+      });
+      filterInput.addEventListener('compositionend', onFilterChange);
+      filterClear.addEventListener('click', () => {
+        filterInput.value = '';
+        onFilterChange();
+        filterInput.focus();
+      });
+      window.addEventListener('beforeunload', saveState);
+
+      const saved = loadState();
+      if (saved) {
+        state.key = saved.key;
+        state.direction = saved.direction;
+        state.query = saved.query;
+        filterInput.value = state.query;
+      }
+      applySort();
+      applyFilter();
     })();
   </script>
 </body>
@@ -307,9 +502,11 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 		}
 		if created, ok := subject.CreatedAt(); ok {
 			row.Created = created.Local().Format("2006/01/02 15:04")
+			row.CreatedUnix = strconv.FormatInt(created.Unix(), 10)
 		}
 		if momentum, ok := subject.Momentum(now); ok {
 			row.Momentum = strconv.FormatFloat(momentum, 'f', 1, 64)
+			row.MomentumVal = strconv.FormatFloat(momentum, 'f', 6, 64)
 		}
 		rows = append(rows, row)
 	}
@@ -342,6 +539,7 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 		Message:      r.URL.Query().Get("message"),
 		Error:        r.URL.Query().Get("error"),
 		Threads:      rows,
+		Username:     username,
 		TabBar:       tabBarHTML(tabBoards, totalUnread(stored)),
 		FontStyle:    s.fontStyle(r.Context()),
 		Theme:        s.themeName(r.Context()),

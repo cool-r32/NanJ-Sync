@@ -170,3 +170,41 @@ func TestDonguriForSuffix(t *testing.T) {
 		t.Errorf("DonguriFor(carol) = %+v, want empty", got)
 	}
 }
+
+func TestLoadLLMFromEnv(t *testing.T) {
+	t.Setenv("MONASYNC_USER", "user")
+	t.Setenv("MONASYNC_PASSWORD", "pass")
+	t.Setenv("LLM_BASE_URL", " http://localhost:8080/v1 ")
+	t.Setenv("LLM_API_KEY", " mock-key ")
+	t.Setenv("LLM_MODEL", " mock-model ")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.LLMBaseURL != "http://localhost:8080/v1" {
+		t.Errorf("LLMBaseURL = %q, want http://localhost:8080/v1", cfg.LLMBaseURL)
+	}
+	if cfg.LLMAPIKey != "mock-key" {
+		t.Errorf("LLMAPIKey = %q, want mock-key", cfg.LLMAPIKey)
+	}
+	if cfg.LLMModel != "mock-model" {
+		t.Errorf("LLMModel = %q, want mock-model", cfg.LLMModel)
+	}
+}
+
+func TestLoadLLMUnset(t *testing.T) {
+	t.Setenv("MONASYNC_USER", "user")
+	t.Setenv("MONASYNC_PASSWORD", "pass")
+	t.Setenv("LLM_BASE_URL", "")
+	t.Setenv("LLM_API_KEY", "")
+	t.Setenv("LLM_MODEL", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.LLMBaseURL != "" || cfg.LLMAPIKey != "" || cfg.LLMModel != "" {
+		t.Errorf("LLM settings = (%q, %q, %q), want all empty", cfg.LLMBaseURL, cfg.LLMAPIKey, cfg.LLMModel)
+	}
+}

@@ -313,3 +313,83 @@ func TestAdminPageShowsBoardLinks(t *testing.T) {
 		t.Fatal("board link should be labelled with the board name")
 	}
 }
+
+func TestHandleBoardPageFilterAndSortMarkup(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	srv.subject = stubSubjectFetcher{threads: []dat.SubjectThread{
+		{Key: "1700000000", Title: "α スレ", Count: 50},
+		{Key: "nonnumeric", Title: "β スレ", Count: 10},
+	}}
+	seedViewerThread(t, srv)
+
+	for _, tc := range []struct {
+		name      string
+		path      string
+		wantExtra []string
+	}{
+		{
+			name: "5ch board",
+			path: "/board?from=" + url.QueryEscape(viewerThreadURL),
+			wantExtra: []string{
+				`data-order="1"`,
+				`data-title="β スレ"`,
+				`data-momentum="" data-created=""`,
+			},
+		},
+		{
+			name: "shitaraba board",
+			path: "/board?from=" + url.QueryEscape("https://jbbs.shitaraba.net/bbs/read.cgi/game/12345/1700000000/"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req.Header.Set("Authorization", basicAuth("user", "pass"))
+			rec := httptest.NewRecorder()
+			srv.handleBoardPage(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			body := rec.Body.String()
+			wants := append([]string{
+				`data-user="user"`,
+				`id="board-meta"`,
+				`id="board-count"`,
+				`id="board-order"`,
+				`id="board-filter-input"`,
+				`id="board-filter-clear"`,
+				`id="board-sort-bar"`,
+				`data-sort-key="default"`,
+				`data-sort-key="momentum"`,
+				`data-sort-key="count"`,
+				`data-sort-key="created"`,
+				`id="board-tbody"`,
+				`data-order="0"`,
+				`data-title="α スレ"`,
+				`data-count="50"`,
+				`data-created="1700000000"`,
+				`isComposing`,
+				`sessionStorage`,
+				`style.display`,
+				`'nanjsync-board-sort-v1:board'`,
+			}, tc.wantExtra...)
+			for _, want := range wants {
+				if !strings.Contains(body, want) {
+					t.Errorf("board page missing %q", want)
+				}
+			}
+			for _, forbid := range []string{
+				`data-board-id`,
+				`boardId`,
+				`nanjsync-board-sort-v1:' +`,
+				`nanjsync-board-sort-v1:example.com`,
+				`nanjsync-board-sort-v1:jbbs.shitaraba.net`,
+			} {
+				if strings.Contains(body, forbid) {
+					t.Errorf("board page must not include per-board storage key marker %q", forbid)
+				}
+			}
+		})
+	}
+}

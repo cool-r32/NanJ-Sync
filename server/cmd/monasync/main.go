@@ -11,6 +11,7 @@ import (
 	"github.com/romtenma/monasync/pkg/app"
 	"github.com/romtenma/monasync/pkg/config"
 	"github.com/romtenma/monasync/pkg/dat"
+	"github.com/romtenma/monasync/pkg/llm"
 	"github.com/romtenma/monasync/pkg/post"
 	"github.com/romtenma/monasync/pkg/store"
 	"github.com/romtenma/monasync/pkg/thumb"
@@ -86,6 +87,23 @@ func main() {
 	} else {
 		defer thumbService.Close()
 		server.SetThumbService(thumbService)
+	}
+
+	// AI 要約（未読分）は環境変数 LLM_BASE_URL が設定されとるときだけ
+	// 有効になるで。設定ミスでも同期サーバー本体は止めず警告止まりや
+	// （API キーや生 URL はログに出さへん）。
+	if cfg.LLMBaseURL != "" {
+		llmClient, err := llm.NewClient(llm.Config{
+			BaseURL: cfg.LLMBaseURL,
+			APIKey:  cfg.LLMAPIKey,
+			Model:   cfg.LLMModel,
+		})
+		if err != nil {
+			log.Printf("警告やで: AI 要約の LLM 設定が不正やから無効にするで")
+		} else if llmClient != nil {
+			server.SetLLMService(llmClient)
+			log.Printf("llm: AI 要約機能有効やで (設定は環境変数から来とるわ)")
+		}
 	}
 
 	// 投稿モジュールは読み取りと同期とは独立しとるんやし、
