@@ -140,30 +140,17 @@ func (j *Jar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 // 呼び出し側は、以前に自分が仕込んだ cookie ― UPLIFT の sid や ― を、
 // もう保証できんくなった時点で取り下げるために使うんや。古い値を
 // 二度と提示せんためやで。
-func (j *Jar) RemoveCookie(u *url.URL, name string) bool {
-	if u == nil {
-		return false
-	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.dead {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
+func (j *Jar) removeMatchingLocked(match func(storedCookie) bool) bool {
 	kept := j.cookies[:0]
 	removed := false
 	for _, stored := range j.cookies {
-		storedDomain := strings.ToLower(stored.Domain)
-		match := strings.EqualFold(stored.Name, name) &&
-			(storedDomain == host || (!stored.HostOnly && strings.HasSuffix(host, "."+storedDomain)))
-		if match {
+		if match(stored) {
 			removed = true
 			continue
 		}
 		kept = append(kept, stored)
 	}
-	// 末尾はゼロで埋めるんや。スライスの新しい長さより後ろの
-	// バッキング配列に、消した値が残ったらあかんからやで。
+	// 末尾はゼロで埋めるんや。バッキング配列に消した値が残ったらあかんからな。
 	for i := len(kept); i < len(j.cookies); i++ {
 		j.cookies[i] = storedCookie{}
 	}
@@ -174,6 +161,23 @@ func (j *Jar) RemoveCookie(u *url.URL, name string) bool {
 	return removed
 }
 
+func (j *Jar) RemoveCookie(u *url.URL, name string) bool {
+	if u == nil {
+		return false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.dead {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return j.removeMatchingLocked(func(stored storedCookie) bool {
+		storedDomain := strings.ToLower(stored.Domain)
+		return strings.EqualFold(stored.Name, name) &&
+			(storedDomain == host || (!stored.HostOnly && strings.HasSuffix(host, "."+storedDomain)))
+	})
+}
+
 // RemoveCookieAllHosts は全ホストから指定名（大文字小文字無視）の cookie を消すんや。
 // 旧実装が jar へ永続化した UPLIFT sid を掃除するために使うで。
 func (j *Jar) RemoveCookieAllHosts(name string) bool {
@@ -182,23 +186,9 @@ func (j *Jar) RemoveCookieAllHosts(name string) bool {
 	if j.dead {
 		return false
 	}
-	kept := j.cookies[:0]
-	removed := false
-	for _, stored := range j.cookies {
-		if strings.EqualFold(stored.Name, name) {
-			removed = true
-			continue
-		}
-		kept = append(kept, stored)
-	}
-	for i := len(kept); i < len(j.cookies); i++ {
-		j.cookies[i] = storedCookie{}
-	}
-	j.cookies = kept
-	if removed {
-		j.saveLocked()
-	}
-	return removed
+	return j.removeMatchingLocked(func(stored storedCookie) bool {
+		return strings.EqualFold(stored.Name, name)
+	})
 }
 
 // Cookies は http.CookieJar の実装やで。URL のホスト、パス、スキームに
@@ -296,12 +286,16 @@ func defaultCookiePath(requestPath string) string {
 
 func removeCookie(cookies []storedCookie, target storedCookie) []storedCookie {
 	out := cookies[:0]
+	targetDomain := strings.ToLower(target.Domain)
 	for _, cookie := range cookies {
-		if cookie.Name == target.Name && cookie.Domain == target.Domain &&
+		if cookie.Name == target.Name && strings.EqualFold(cookie.Domain, targetDomain) &&
 			cookie.HostOnly == target.HostOnly && cookie.Path == target.Path {
 			continue
 		}
 		out = append(out, cookie)
+	}
+	for i := len(out); i < len(cookies); i++ {
+		cookies[i] = storedCookie{}
 	}
 	return out
 }

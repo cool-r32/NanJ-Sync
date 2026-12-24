@@ -268,7 +268,7 @@ func TestMenuPageUsesRequesterSetting(t *testing.T) {
 func TestPosterSeparatedPerUser(t *testing.T) {
 	srv := multiUserServer(t)
 	made := map[string]*stubPoster{}
-	srv.posterFactory = func(username string) (threadPoster, error) {
+	srv.poster.factory = func(username string) (threadPoster, error) {
 		poster := &stubPoster{}
 		made[username] = poster
 		return poster, nil
@@ -287,7 +287,7 @@ func TestPosterSeparatedPerUser(t *testing.T) {
 
 	// factory が失敗したらそのユーザーの書き込みだけ無効や。
 	srv2 := multiUserServer(t)
-	srv2.posterFactory = func(username string) (threadPoster, error) {
+	srv2.poster.factory = func(username string) (threadPoster, error) {
 		if username == "alice" {
 			return nil, errors.New("jar unwritable")
 		}
@@ -528,8 +528,8 @@ func TestDeleteUserInvalidatesPoster(t *testing.T) {
 	dir := t.TempDir()
 	srv.cfg.PostCookiePath = dir + "/post_cookies.json"
 	stub := &stubPoster{}
-	srv.posters = map[string]threadPoster{"alice": stub}
-	srv.posterFactory = func(username string) (threadPoster, error) {
+	srv.poster.byUser = map[string]threadPoster{"alice": stub}
+	srv.poster.factory = func(username string) (threadPoster, error) {
 		return &stubPoster{}, nil
 	}
 

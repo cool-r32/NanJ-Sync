@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/romtenma/monasync/pkg/safehttp"
 )
 
 // 最小の PNG (マジックだけ正しい形や。中継はデコードせえへん
@@ -26,7 +28,7 @@ func openTestService(t *testing.T) *Service {
 	t.Cleanup(func() { _ = s.Close() })
 	// モックはループバックで立てるから、テストだけプライベート
 	// 接続を許すんや。本番経路の遮断は別テストで見るで。
-	s.allowPrivate = true
+	s.allowPrivate.Store(true)
 	return s
 }
 
@@ -168,8 +170,8 @@ func TestIsPublicIP(t *testing.T) {
 		"fec0::1", "2001:20::1", "3fff::1",
 	}
 	for _, raw := range blocked {
-		if isPublicIP(net.ParseIP(raw)) {
-			t.Errorf("isPublicIP(%s) = true, want false", raw)
+		if safehttp.IsPublicIP(net.ParseIP(raw)) {
+			t.Errorf("IsPublicIP(%s) = true, want false", raw)
 		}
 	}
 	public := []string{
@@ -177,8 +179,8 @@ func TestIsPublicIP(t *testing.T) {
 		"2606:4700:4700::1111", "::ffff:8.8.8.8",
 	}
 	for _, raw := range public {
-		if !isPublicIP(net.ParseIP(raw)) {
-			t.Errorf("isPublicIP(%s) = false, want true", raw)
+		if !safehttp.IsPublicIP(net.ParseIP(raw)) {
+			t.Errorf("IsPublicIP(%s) = false, want true", raw)
 		}
 	}
 }

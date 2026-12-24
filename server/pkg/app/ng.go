@@ -186,7 +186,7 @@ func (s *Server) handleNGAdd(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	http.Redirect(w, r, "/settings?message="+neturl.QueryEscape(message), http.StatusSeeOther)
+	redirectWithFlash(w, r, "/settings", "message", message)
 }
 
 // handleNGDelete は NGルールを1件消すやつや (POST /settings/ng/delete)。
@@ -210,5 +210,5 @@ func (s *Server) handleNGDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, "/settings?message="+neturl.QueryEscape("NGルールを消したで"), http.StatusSeeOther)
+	redirectWithFlash(w, r, "/settings", "message", "NGルールを消したで")
 }

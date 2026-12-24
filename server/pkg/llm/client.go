@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/romtenma/monasync/pkg/safehttp"
 )
 
 const (
@@ -153,18 +155,8 @@ func NewClient(cfg Config) (*Client, error) {
 }
 
 func validateBaseURL(u *url.URL) error {
-	if u == nil {
-		return fmt.Errorf("%w: nil url", ErrBlockedDestination)
-	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return fmt.Errorf("%w: scheme %q", ErrBlockedDestination, u.Scheme)
-	}
-	if u.Hostname() == "" {
-		return fmt.Errorf("%w: empty host", ErrBlockedDestination)
-	}
-	if u.User != nil {
-		return fmt.Errorf("%w: userinfo not allowed", ErrBlockedDestination)
+	if err := safehttp.ValidateURL(u); err != nil {
+		return fmt.Errorf("%w: %v", ErrBlockedDestination, err)
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
 		return fmt.Errorf("%w: query or fragment not allowed in base URL", ErrBlockedDestination)
@@ -176,42 +168,13 @@ func validateAllowedURL(u *url.URL, allowed *url.URL) error {
 	if u == nil || allowed == nil {
 		return fmt.Errorf("%w: nil url", ErrBlockedDestination)
 	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return fmt.Errorf("%w: scheme %q", ErrBlockedDestination, u.Scheme)
+	if err := safehttp.ValidateURL(u); err != nil {
+		return fmt.Errorf("%w: %v", ErrBlockedDestination, err)
 	}
-	if u.User != nil {
-		return fmt.Errorf("%w: userinfo not allowed", ErrBlockedDestination)
-	}
-	if !sameHostPort(u, allowed) {
+	if !safehttp.SameHostPort(u, allowed) {
 		return fmt.Errorf("%w: host mismatch", ErrBlockedDestination)
 	}
 	return nil
-}
-
-func sameHostPort(a, b *url.URL) bool {
-	if a == nil || b == nil {
-		return false
-	}
-	ha, hb := a.Hostname(), b.Hostname()
-	if ha == "" || hb == "" || !strings.EqualFold(ha, hb) {
-		return false
-	}
-	return effectivePort(a) == effectivePort(b)
-}
-
-func effectivePort(u *url.URL) string {
-	if p := u.Port(); p != "" {
-		return p
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "https":
-		return "443"
-	case "http":
-		return "80"
-	default:
-		return ""
-	}
 }
 
 type pinnedHostTransport struct {

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="{{.Theme}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Board}} 板のスレ一覧やで</title>
+  {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
+  <style>
+    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding-bottom: 88px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
+    .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
+    /* h1・.notice・nav.links・.badge のページ規則は削除した
+       （§2.6.2）：ベース（theme.go）が同じ項目を決めており、
+       ページ側は負けていた／重なっていたためや。table は
+       角・背景を削除し、罫だけ残す。button.add は角・padding・
+       サイズ・背景・文字色を削除し、ベースの B 規則に移した
+       （hover の背景もベースの B hover が決める）。
+       .notice の font-size（0.92rem）は統一性レビュー F16 で
+       削除した：メッセージの文字サイズは全ページ本文サイズに
+       統一する（viewer.go・newthread.go・posting.go・users.go の
+       同規則も同時に外した）。 */
+    .meta { color: var(--muted); font-size: 0.85rem; }
+    .board-filter { display: flex; gap: 8px; align-items: center; margin: 10px 0 8px; }
+    .board-filter input[type="search"] { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border: 1px solid var(--line); background: var(--input-bg); color: var(--ink); }
+    .board-filter button { border: 1px solid var(--line); padding: 8px 10px; font: inherit; background: var(--input-bg); color: var(--ink); font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .board-filter button[hidden] { display: none; }
+    .sort-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
+    .sort-bar .sort-label { color: var(--muted); font-size: 0.9rem; }
+    .sort-bar button { font: inherit; }
+    table { width: 100%; border-collapse: collapse; border: 1px solid var(--line); overflow: hidden; }
+    th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 0.92rem; }
+    th { color: var(--muted); font-size: 0.8rem; background: rgba(255,250,244,0.9); }
+    tr:last-child td { border-bottom: 0; }
+    td.num, th.num { text-align: right; font-feature-settings: "tnum" 1; white-space: nowrap; }
+    form.add { margin: 0; }
+    button.add { border: 0; font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .thread-title a { color: var(--accent-strong); font-weight: 700; }
+/*__TAB_BAR_CSS__*/  </style>
+</head>
+<body>
+  <main class="shell">
+    <nav class="links"><a href="/">← お気に入り一覧やで</a>{{if .NewThreadURL}}<a href="/threads/new?board={{urlquery .NewThreadURL}}">新規スレを立てるで</a>{{end}}</nav>
+    <h1>{{.Board}} 板のスレ一覧やで</h1>
+    <div class="meta" id="board-meta" data-total="{{len .Threads}}" data-user="{{.Username}}">{{.Host}} ／ <span id="board-count">{{len .Threads}} スレやで</span><span id="board-order">（subject.txt の順や）</span></div>
+    {{if .Message}}<p class="notice" id="board-message">{{.Message}}</p>{{end}}
+    {{if .Error}}<p class="notice notice-state">{{.Error}}</p>{{end}}
+    {{if .Threads}}
+    <div class="board-filter">
+      <input type="search" id="board-filter-input" placeholder="スレタイ絞り込みやで" aria-label="スレタイ絞り込み">
+      <button type="button" id="board-filter-clear" hidden>クリア</button>
+    </div>
+    <div class="sort-bar" id="board-sort-bar" role="group" aria-label="並べ替え">
+      <span class="sort-label">並べ替え:</span>
+      <button type="button" data-sort-key="default" class="active">subject.txt 順</button>
+      <button type="button" data-sort-key="momentum">勢い</button>
+      <button type="button" data-sort-key="count">レス数</button>
+      <button type="button" data-sort-key="created">スレ立て</button>
+    </div>
+    {{end}}
+    <table>
+      <thead>
+        <tr><th>スレ</th><th class="num">レス数</th><th class="num">勢い</th><th>スレ立て</th><th></th></tr>
+      </thead>
+      <tbody id="board-tbody">
+        {{range $i, $t := .Threads}}
+        <tr data-order="{{$i}}" data-title="{{$t.Title}}" data-count="{{$t.Count}}" data-momentum="{{$t.MomentumVal}}" data-created="{{$t.CreatedUnix}}">
+          <td class="thread-title">{{if $t.Registered}}<a href="/thread?url={{urlquery $t.URL}}">{{$t.Title}}</a>{{else}}{{$t.Title}}{{end}}</td>
+          <td class="num">{{$t.Count}}</td>
+          <td class="num">{{if $t.Momentum}}{{$t.Momentum}}/日{{end}}</td>
+          <td>{{$t.Created}}</td>
+          <td>{{if $t.Registered}}<span class="badge">登録済みやで</span>{{else}}<form class="add" method="post" action="/threads/add">
+            <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
+            <input type="hidden" name="url" value="{{$t.URL}}">
+            <input type="hidden" name="title" value="{{$t.Title}}">
+            <input type="hidden" name="count" value="{{$t.Count}}">
+            <input type="hidden" name="from" value="{{$.From}}">
+            <input type="hidden" name="boardurl" value="{{$.BoardURL}}">
+            <button class="add" type="submit">追加するで</button>
+          </form>{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+<!--__FORK_CREDIT_HTML__-->
+  </main>
+  {{.TabBar}}
+  <script>
+    // 一時的なお知らせ（板ページの成功メッセージ）は 8秒たったら
+    // フェードして消えるで。一覧のメッセージとおんなじ扱いや。
+    // 失敗文言（.notice-state、?error=）は対象にせえへん（§2.3）。
+    /*__BOARD_NOTICE_JS__*/
+  </script>
+  <script>
+/*__BOARD_JS__*/  </script>
+</body>
+</html>

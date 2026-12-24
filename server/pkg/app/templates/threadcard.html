@@ -1,0 +1,37 @@
+<article class="thread-card{{if gt .Thread.Unread 0}} has-unread{{end}}" data-folder="{{.Thread.Folder}}" data-url="{{.Thread.URL}}" data-title="{{.Thread.Title}}" data-dir="{{.Thread.Dir}}" data-read="{{.Thread.Read}}" data-now="{{.Thread.Now}}" data-count="{{.Thread.Count}}" data-unread="{{.Thread.Unread}}" data-updated="{{.Thread.UpdatedAt}}">
+  <div class="card-title"><a href="/thread?url={{urlquery .Thread.URL}}">{{.Thread.Title}}</a>{{if .Thread.IsDead}} <span class="archived-badge">DAT落ち</span>{{end}}</div>
+  <div class="card-meta">
+    <span class="meta-info">
+      {{with boardlink .Thread.URL}}<span class="meta-item meta-board">板やで: <a href="/board?from={{urlquery .From}}">{{.Board}}</a> <span class="meta-host">({{.Host}})</span></span>{{end}}
+      <span class="meta-item meta-dir">{{.Thread.Dir}}</span>
+      <span class="meta-item metrics">既読 <span class="edit-val" data-field="read">{{.Thread.Read}}</span><input class="edit-input" type="number" min="0" data-field="read" value="{{.Thread.Read}}"></span>
+      <span class="meta-item metrics">現在位置 <span class="edit-val" data-field="now">{{.Thread.Now}}</span><input class="edit-input" type="number" min="0" data-field="now" value="{{.Thread.Now}}"></span>
+      <span class="meta-item metrics">レス数 <span class="edit-val" data-field="count">{{.Thread.Count}}</span><input class="edit-input" type="number" min="0" data-field="count" value="{{.Thread.Count}}"></span>
+      <span class="meta-item metrics">未読 <span class="unread-value">{{if gt .Thread.Unread 0}}<span class="unread-badge">{{.Thread.Unread}}</span>{{else}}0{{end}}</span></span>
+      <span class="meta-item metrics sync-time thread-updated" data-sort-value="{{.Thread.UpdatedAt}}">{{.Thread.UpdatedAt}}</span>
+    </span>
+    <span class="meta-controls">
+    <span class="meta-item meta-folder">
+      <form class="folder-form" method="post" action="/threads/folder/move">
+        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <input type="hidden" name="return_to" value="{{if .UnreadOnly}}/?unread=1{{else}}/{{end}}">
+        <input type="hidden" name="url" value="{{.Thread.URL}}">
+        <select name="folder" aria-label="フォルダ">
+          <option value="" {{if eq .Thread.Folder ""}}selected{{end}}>未分類</option>
+          {{range $f := .Folders}}<option value="{{$f}}" {{if eq $f $.Thread.Folder}}selected{{end}}>{{$f}}</option>{{end}}
+        </select>
+        <input type="text" name="new_folder" placeholder="新しいフォルダ名" title="入力すると新しいフォルダになります">
+        <button type="submit">移動やで</button>
+      </form>
+    </span>
+    <span class="meta-item meta-actions">
+      <form class="delete-form" method="post" action="/threads/delete">
+        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <input type="hidden" name="url" value="{{.Thread.URL}}">
+        <button class="delete-button" type="button" onclick="confirmDelete(this)">消すで</button>
+      </form>
+      <button class="save-button" type="button" onclick="saveThread(this)">保存するで</button>
+    </span>
+    </span>
+  </div>
+</article>

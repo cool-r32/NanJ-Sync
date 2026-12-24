@@ -1,0 +1,280 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+)
+
+// perUserTables はユーザー削除・同名再作成時の残存データ掃除対象となる
+// 全ユーザーデータテーブルの一覧や。DDL に username カラムを持つテーブルを
+// 足したらここにも必ず追加すること (schema_guard_test.go で自動検査するで)。
+var perUserTables = []string{
+	"threads", "deleted_threads", "clients", "settings",
+	"account_extra_groups", "sync_logs",
+	"read_history", "post_history", "ng_rules",
+}
+
+type columnMigration struct {
+	table      string
+	column     string
+	definition string
+}
+
+var columnMigrations = []columnMigration{
+	{table: "clients", column: "sync_day", definition: "TEXT NOT NULL DEFAULT ''"},
+	{table: "clients", column: "sync_count", definition: "INTEGER NOT NULL DEFAULT 0"},
+	{table: "threads", column: "modified_sync", definition: "INTEGER NOT NULL DEFAULT 0"},
+	// rt_value/pt_value はクライアントの rt/pt 属性をそのまま抱えとるんや。
+	// わざわざ Nullable にしとるで: NULL は "never sent" っちゅう意味や。
+	// ensureColumn はまず PRAGMA table_info を確認するから、既存の
+	// データベースは ALTER TABLE 経由で列を手に入れるし、新しいやつは
+	// 重複の影響を受けへんのや。
+	{table: "threads", column: "rt_value", definition: "INTEGER"},
+	{table: "threads", column: "pt_value", definition: "INTEGER"},
+	// server_added はサーバー自身が登録したスレ向けの保護フラグや
+	// (板ページからの追加とゴミ箱からの復元や): 立っとる間は、削除同期が
+	// クライアントのリクエストにそのスレがおらんことを削除と解釈したら
+	// あかんのや。既存の行はデフォルト 0 (無防備) や、フラグが存在する前に
+	// 全部のスレが振る舞っとったのと一緒やで。
+	{table: "threads", column: "server_added", definition: "INTEGER NOT NULL DEFAULT 0"},
+	// folder は WebUI だけの仕分けフォルダや。
+	{table: "threads", column: "folder", definition: "TEXT NOT NULL DEFAULT ''"},
+	// archived は DAT落ちの印や (スレ一覧の表示フィルタ用)。
+	{table: "threads", column: "archived", definition: "INTEGER NOT NULL DEFAULT 0"},
+	// ゴミ箱 (deleted_threads) はスレのデータのコピーを保持しとるんや、
+	// ほしたら管理 UI が何が消されたか表示できるし復元で元に
+	// 戻せるんやで。これらの列が存在する前に書かれた墓石はデフォルト
+	// (空のタイトル、ゼロのカウンタ) で読み戻されて、復元はできんのや —
+	// 復元の元になるもんが何もあらへんのやからな。
+	{table: "deleted_threads", column: "title", definition: "TEXT NOT NULL DEFAULT ''"},
+	{table: "deleted_threads", column: "dir_name", definition: "TEXT NOT NULL DEFAULT ''"},
+	{table: "deleted_threads", column: "read_value", definition: "INTEGER NOT NULL DEFAULT 0"},
+	{table: "deleted_threads", column: "now_value", definition: "INTEGER NOT NULL DEFAULT 0"},
+	{table: "deleted_threads", column: "count_value", definition: "INTEGER NOT NULL DEFAULT 0"},
+	{table: "deleted_threads", column: "folder", definition: "TEXT NOT NULL DEFAULT ''"},
+	{table: "deleted_threads", column: "archived", definition: "INTEGER NOT NULL DEFAULT 0"},
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS clients (
+			username TEXT PRIMARY KEY,
+			client_id INTEGER NOT NULL,
+			sync_number INTEGER NOT NULL,
+			sync_day TEXT NOT NULL DEFAULT '',
+			sync_count INTEGER NOT NULL DEFAULT 0,
+			last_sync_at TEXT NOT NULL
+		);
+
+		CREATE TABLE IF NOT EXISTS threads (
+			username TEXT NOT NULL,
+			url TEXT NOT NULL,
+			title TEXT NOT NULL,
+			dir_name TEXT NOT NULL,
+			read_value INTEGER NOT NULL,
+			now_value INTEGER NOT NULL,
+			count_value INTEGER NOT NULL,
+			modified_sync INTEGER NOT NULL DEFAULT 0,
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (username, url)
+		);
+
+		CREATE TABLE IF NOT EXISTS deleted_threads (
+			username TEXT NOT NULL,
+			url TEXT NOT NULL,
+			deleted_sync INTEGER NOT NULL,
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (username, url)
+		);
+
+		CREATE TABLE IF NOT EXISTS account_extra_groups (
+			username TEXT PRIMARY KEY,
+			xml TEXT NOT NULL
+		);
+
+		CREATE TABLE IF NOT EXISTS sync_logs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			username TEXT NOT NULL,
+			client_name TEXT NOT NULL,
+			client_version TEXT NOT NULL,
+			os TEXT NOT NULL,
+			sync_number INTEGER NOT NULL,
+			created_at TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS sync_logs_user_created
+			ON sync_logs (username, created_at DESC);
+
+		CREATE TABLE IF NOT EXISTS settings (
+			username TEXT NOT NULL,
+			key TEXT NOT NULL,
+			value TEXT NOT NULL,
+			PRIMARY KEY (username, key)
+		);
+
+		CREATE TABLE IF NOT EXISTS users (
+			username TEXT PRIMARY KEY,
+			password_hash BLOB NOT NULL,
+			salt BLOB NOT NULL,
+			is_admin INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL
+		);
+
+		-- 履歴 (WishList 18): 読み込み履歴はスレごとに1行だけ
+		-- (見直したら最終閲覧時刻で上書き)、書き込み履歴は
+		-- 投稿ごとに1行や。どっちもユーザー別で、保持件数を
+		-- 超えた古い分は Record 時に捨てるで
+		CREATE TABLE IF NOT EXISTS read_history (
+			username TEXT NOT NULL,
+			url TEXT NOT NULL,
+			title TEXT NOT NULL,
+			viewed_at TEXT NOT NULL,
+			PRIMARY KEY (username, url)
+		);
+
+		CREATE TABLE IF NOT EXISTS post_history (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			username TEXT NOT NULL,
+			url TEXT NOT NULL,
+			title TEXT NOT NULL,
+			excerpt TEXT NOT NULL,
+			posted_at TEXT NOT NULL
+		);
+
+		-- NGルール (WishList 22): ユーザー別の NG ワード / ID / ネームや。
+		-- kind は 'word' | 'id' | 'name' | 'watchoi'、value は判定する値や。
+		-- 同じ (username, kind, value) は1行だけ (重複登録は無視するで)。
+		CREATE TABLE IF NOT EXISTS ng_rules (
+			username TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			value TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			PRIMARY KEY (username, kind, value)
+		);
+	`)
+	if err != nil {
+		return fmt.Errorf("migrate sqlite: %w", err)
+	}
+
+	for _, m := range columnMigrations {
+		if err := ensureColumn(ctx, s.db, m.table, m.column, m.definition); err != nil {
+			return err
+		}
+	}
+
+	// WishList 06: 設定はユーザー別や。複数ユーザー対応前の
+	// settings は (key, value) で全体に1つしか無かったから、
+	// 旧形式を検出したら settings_legacy へ退避して新しい
+	// (username, key, value) を作るんや。退避した行の割り当て先は
+	// ここでは決められへん (現在のユーザーは環境変数側におるからな):
+	// BootstrapLegacyAdmin が最初の管理者へ割り当てて後片付けするで。
+	// 冪等や: 新形式やったら何もせえへん。
+	if err := s.migrateSettingsToPerUser(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+// migrateSettingsToPerUser は旧形式 settings (key 主キー) を
+// settings_legacy へ退避して新形式を作るやつや。既に新形式
+// やったら何もせえへん。settings_legacy が既にある場合
+// (退避後に割り当て前に落ちた等) はそいつを残して新形式の
+// 存在だけ保証するで。
+func (s *Store) migrateSettingsToPerUser(ctx context.Context) error {
+	hasUsername, err := tableHasColumn(ctx, s.db, "settings", "username")
+	if err != nil {
+		return err
+	}
+	if hasUsername {
+		return nil
+	}
+	legacyExists, err := tableExists(ctx, s.db, "settings_legacy")
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin settings migration: %w", err)
+	}
+	defer tx.Rollback()
+	if legacyExists {
+		// 退避済みレガシーと旧形式が両方ある異常系や: 旧形式の
+		// 行をレガシーへ寄せて (先勝ち) から旧形式を落とすで。
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO settings_legacy (key, value) SELECT key, value FROM settings`); err != nil {
+			return fmt.Errorf("merge legacy settings: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DROP TABLE settings`); err != nil {
+			return fmt.Errorf("drop old settings: %w", err)
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE settings RENAME TO settings_legacy`); err != nil {
+			return fmt.Errorf("rename old settings: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TABLE settings (
+			username TEXT NOT NULL,
+			key TEXT NOT NULL,
+			value TEXT NOT NULL,
+			PRIMARY KEY (username, key)
+		)`); err != nil {
+		return fmt.Errorf("create per-user settings: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit settings migration: %w", err)
+	}
+	return nil
+}
+
+func tableExists(ctx context.Context, db *sql.DB, table string) (bool, error) {
+	var name string
+	err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check table %s: %w", table, err)
+	}
+	return true, nil
+}
+
+func tableHasColumn(ctx context.Context, db *sql.DB, table string, column string) (bool, error) {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return false, fmt.Errorf("query table info for %s: %w", table, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name string
+		var columnType string
+		var notNull int
+		var defaultValue any
+		var pk int
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
+			return false, fmt.Errorf("scan table info for %s: %w", table, err)
+		}
+		if strings.EqualFold(name, column) {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("iterate table info for %s: %w", table, err)
+	}
+	return false, nil
+}
+
+func ensureColumn(ctx context.Context, db *sql.DB, table string, column string, definition string) error {
+	exists, err := tableHasColumn(ctx, db, table, column)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, column, definition)); err != nil {
+		return fmt.Errorf("add column %s.%s: %w", table, column, err)
+	}
+	return nil
+}

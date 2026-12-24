@@ -185,12 +185,19 @@ func wrapBlocked(sentinel error, err error) error {
 	return fmt.Errorf("%w: %w", sentinel, err)
 }
 
-func isLoopbackHost(host string) bool {
-	if host == "localhost" {
+// IsLoopbackHost はホストがループバック（localhost または 127.0.0.0/8 / ::1）かどうかを返すんや。
+// このマシン上に留まるホストなら平文のやり取りが認証情報をネットワークへ漏らすことは
+// あらへんのや（テストがローカルモックへ正当に向ける場所でもあるんやで）。
+func IsLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
 		return true
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func isLoopbackHost(host string) bool {
+	return IsLoopbackHost(host)
 }
 
 // ValidateURL は外部取得先 URL の基本形を検証するんや:
@@ -199,7 +206,8 @@ func ValidateURL(u *url.URL) error {
 	if u == nil {
 		return fmt.Errorf("%w: nil url", ErrBlocked)
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
 		return fmt.Errorf("%w: scheme %q", ErrBlocked, u.Scheme)
 	}
 	if u.Hostname() == "" {

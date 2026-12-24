@@ -1,6 +1,7 @@
 package app
 
 import (
+	_ "embed"
 	"html/template"
 	"log"
 	"net/http"
@@ -47,68 +48,17 @@ type menuPageData struct {
 	Theme     string
 }
 
-var menuPageTmpl = template.Must(template.New("menu-page").Funcs(template.FuncMap{"urlquery": url.QueryEscape}).Parse(`<!DOCTYPE html>
-<html lang="ja" data-theme="{{.Theme}}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>なんJ Sync — メニューから板を探すで</title>
-  {{.FontStyle}}` + themeStyleHTML + `
-  <style>
-    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
-    * { box-sizing: border-box; }
-    body { margin: 0; padding-bottom: 88px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
-    .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    /* h1・nav.links・.menu-failed のページ規則は削除した
-       （§2.6.2・§2.4.4・§2.3）：h1 と nav.links はベース
-       （theme.go）が同じ項目を決めており（nav.links の色は
-       --accent から --accent-strong に揃う）、取得失敗表示は
-       .menu-failed から notice notice-state（ベースの D 規則）
-       に変えたためや。h2・h3 は色だけ削除し（ベースが本文色に
-       決める）、サイズ・margin は残す。説明文は .meta から
-       .sub に変えた（§2.4.3）ため .meta 規則も削除した。
-       ul.boards は角・背景を削除し罫だけ残す。.empty は
-       ベースの F 規則に移し、ページ規則は同一内容のため
-       削除した。h2.menu-src はベースの
-       h2 規則から除外されとるため残す。 */
-    h2 { font-size: 1.05rem; margin: 22px 0 8px; }
-    h2.menu-src { font-size: 0.95rem; margin: 26px 0 4px; color: var(--ink); word-break: break-all; }
-    h3 { font-size: 1.0rem; margin: 18px 0 8px; }
-    ul.boards { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); overflow: hidden; }
-    ul.boards li { border-bottom: 1px solid var(--line); }
-    ul.boards li:last-child { border-bottom: 0; }
-    ul.boards a { display: block; padding: 9px 12px; color: var(--accent-strong); font-weight: 700; text-decoration: none; }
-    ul.boards a:active { background: var(--bar-active); }
-    .host { color: var(--muted); font-size: 0.85rem; font-weight: 400; }
-` + tabBarCSS + `  </style>
-</head>
-<body>
-  <main class="shell">
-    <nav class="links"><a href="/boards">← 板一覧やで</a></nav>
-    <h1>メニューから板を探すで</h1>
-    <div class="sub">bbsmenu の板一覧やで。板を選んだらスレ一覧が開いて、そのままお気に入りに追加できるで</div>
-    {{range .Menus}}
-    <h2 class="menu-src">{{.URL}}</h2>
-    {{if .Failed}}
-    <div class="notice notice-state">このメニュー取れんかったわ…</div>
-    {{else}}
-    {{range .Categories}}
-    {{if .Name}}<h3>{{.Name}}</h3>{{end}}
-    <ul class="boards">
-      {{range .Boards}}
-      <li><a href="{{.URL}}">{{.Name}} <span class="host">({{.Host}})</span></a></li>
-      {{end}}
-    </ul>
-    {{else}}
-    <div class="empty">板あらへんわ</div>
-    {{end}}
-    {{end}}
-    {{end}}
-` + forkCreditHTML() + `
-  </main>
-  {{.TabBar}}
-</body>
-</html>`))
+//go:embed templates/menu.html
+var rawMenuPageTmpl string
+
+var menuPageTmpl = template.Must(template.New("menu-page").Funcs(template.FuncMap{"urlquery": url.QueryEscape}).Parse(buildMenuPageTemplate()))
+
+func buildMenuPageTemplate() string {
+	tmpl := normalizeLF(rawMenuPageTmpl)
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
+	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
+}
 
 // handleMenuPage は BBS メニューブラウザを出すやつや (GET /boards/menu)。
 func (s *Server) handleMenuPage(w http.ResponseWriter, r *http.Request) {
@@ -167,16 +117,12 @@ func (s *Server) handleMenuPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := menuPageTmpl.Execute(w, menuPageData{
+	renderHTML(w, http.StatusOK, true, menuPageTmpl, menuPageData{
 		Menus:     sections,
 		TabBar:    tabBarHTML(tabBoards, s.unreadTotal(r.Context(), username)),
 		FontStyle: s.fontStyle(r.Context()),
 		Theme:     s.themeName(r.Context()),
-	}); err != nil {
-		log.Printf("メニュー画面描けんかったわ: %v", err)
-	}
+	}, "メニュー画面描けんかったわ")
 }
 
 // コンパイル時チェックや: dat.Service が menu インターフェースを満たしとること。

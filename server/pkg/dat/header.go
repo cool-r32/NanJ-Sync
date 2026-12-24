@@ -92,7 +92,7 @@ func SplitNameField(name string) (nameRaw, tripRaw string) {
 // が通すホワイトリスト入りの <b>/<span> バッジ）は剥がして、
 // エンティティはアンエスケープして、両端はトリムするで。
 func plainNameText(raw string) string {
-	return strings.TrimSpace(html.UnescapeString(nameTagPattern.ReplaceAllString(raw, "")))
+	return strings.TrimSpace(html.UnescapeString(htmlTagPattern.ReplaceAllString(raw, "")))
 }
 
 // NameKey は名前フィルタがマッチさせる同一性キーや：名前

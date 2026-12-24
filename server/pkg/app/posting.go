@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	_ "embed"
 	"html/template"
 	"log"
 	"net/http"
@@ -51,64 +52,15 @@ type postFormData struct {
 	CSRFToken   string
 }
 
-var postFormTmpl = template.Must(template.New("post-form").Parse(`<!DOCTYPE html>
-<html lang="ja" data-theme="{{.Theme}}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>書き込みやで — {{.Title}}</title>
-  {{.FontStyle}}` + themeStyleHTML + `
-  <style>
-    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
-    .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    /* h1・.warn の直書き色・nav.links のページ規則は削除した
-       （§2.6.2）：ベース（theme.go）が同じ項目を決めており、
-       ページ側は負けていた／重なっていたためや。.notice の
-       font-size（0.92rem）は統一性レビュー F16 で削除した：
-       メッセージの文字サイズは全ページ本文サイズに統一する
-       （viewer.go・board.go・newthread.go・users.go の同規則と
-       確認画面側の同規則も同時に外した）。form.post は角・背景を
-       削除し、罫・padding だけ残す（背景・角はベースの
-       form.post 規則が決める）。form.post button は背景・
-       文字色・角・padding を削除し、ベースの B 規則に移した
-       （hover もベースの B hover が決める）。 */
-    .meta { color: var(--muted); font-size: 0.85rem; word-break: break-all; }
-    .detail { white-space: pre-wrap; word-break: break-word; font-size: 0.85rem; color: var(--muted); }
-    form.post { border: 1px solid var(--line); padding: 14px; }
-    form.post label { display: block; font-size: 0.85rem; font-weight: 700; color: var(--muted); margin: 10px 0 4px; }
-    form.post label:first-child { margin-top: 0; }
-    form.post input[type="text"], form.post textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: #fff; color: var(--ink); }
-    form.post textarea { line-height: 1.6; }
-    form.post label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; color: var(--ink); margin-top: 14px; }
-    form.post label.check input { width: 1.1rem; height: 1.1rem; margin: 0; }
-    form.post button { margin-top: 14px; border: 0; font: inherit; font-weight: 700; cursor: pointer; }
-  </style>
-</head>
-<body>
-  <main class="shell">
-    <nav class="links"><a href="/thread?url={{urlquery .URL}}">← スレに戻るで</a><a href="/">お気に入り一覧やで</a></nav>
-    <h1>書き込みやで</h1>
-    <div class="meta">{{.Title}}<br>{{.URL}}</div>
-    {{if .Notice}}<div class="notice warn"><p><strong>{{.Notice}}</strong></p>{{if .Detail}}<p class="detail">{{.Detail}}</p>{{end}}</div>{{end}}
-    <form class="post" method="post" action="/threads/post">
-      <input type="hidden" name="csrf" value="{{.CSRFToken}}">
-      <input type="hidden" name="url" value="{{.URL}}">
-      <label for="f-name">名前やで</label>
-      <input type="text" id="f-name" name="name" value="{{.Name}}" autocomplete="off">
-      <label for="f-mail">メールやで（sage 等）</label>
-      <input type="text" id="f-mail" name="mail" value="{{.Mail}}" autocomplete="off">
-      <label for="f-message">本文やで</label>
-      <textarea id="f-message" name="message" rows="8">{{.Message}}</textarea>
-      {{if .ShowUplift}}<label class="check"><input type="checkbox" name="uplift" value="1"{{if .UseUplift}} checked{{end}}>UPLIFT で書き込むで</label>{{end}}
-      {{if .ShowDonguri}}<label class="check"><input type="checkbox" name="donguri" value="1"{{if .UseDonguri}} checked{{end}}>どんぐりで書き込むで</label>{{end}}
-      <button type="submit">書き込むで</button>
-    </form>
-    <p class="meta">送信はサーバー経由で掲示板に送られるで。掲示板側の確認画面が出たら、その内容がそのまま出るから、ボタンはこの画面から押す形になるで</p>
-  </main>
-</body>
-</html>`))
+//go:embed templates/post_form.html
+var rawPostFormTmpl string
+
+var postFormTmpl = template.Must(template.New("post-form").Parse(buildPostFormTemplate()))
+
+func buildPostFormTemplate() string {
+	tmpl := normalizeLF(rawPostFormTmpl)
+	return replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+}
 
 type postConfirmData struct {
 	Title       string
@@ -122,43 +74,15 @@ type postConfirmData struct {
 	CSRFToken   string
 }
 
-var postConfirmTmpl = template.Must(template.New("post-confirm").Parse(`<!DOCTYPE html>
-<html lang="ja" data-theme="{{.Theme}}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>書き込み確認やで — {{.Title}}</title>
-  {{.FontStyle}}` + themeStyleHTML + `
-  <style>
-    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
-    .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    /* h1・nav.links のページ規則は削除した（§2.6.2）：
-       フォーム画面と同じ扱いや。.notice の font-size
-       （0.92rem）は統一性レビュー F16 で削除した（フォーム
-       画面側と同じ）。relay は角・背景を削除し
-       （ベースの .relay 規則が決める）、罫・padding 等だけ
-       残す。form.confirm button は背景・文字色・角・padding
-       を削除し、ベースの B 規則に移した（hover も同じ）。 */
-    .relay { border: 1px solid var(--line); padding: 14px; line-height: 1.65; word-break: break-word; overflow-wrap: anywhere; }
-    form.confirm button { margin-top: 14px; border: 0; font: inherit; font-weight: 700; cursor: pointer; }
-  </style>
-</head>
-<body>
-  <main class="shell">
-    <nav class="links"><a href="/thread?url={{urlquery .URL}}">← スレに戻るで（まだ書き込まれてへんで）</a></nav>
-    <h1>書き込み確認やで</h1>
-    <p class="notice notice-state">{{.Message}}下の枠ん中は掲示板の確認画面の内容をそのまま出しとるで</p>
-    <div class="relay">{{.BodyHTML}}</div>
-    <form class="confirm" method="post" action="/threads/post/confirm">
-      <input type="hidden" name="csrf" value="{{.CSRFToken}}">
-      <input type="hidden" name="token" value="{{.Token}}">
-      <button type="submit">{{.SubmitLabel}}</button>
-    </form>
-  </main>
-</body>
-</html>`))
+//go:embed templates/post_confirm.html
+var rawPostConfirmTmpl string
+
+var postConfirmTmpl = template.Must(template.New("post-confirm").Parse(buildPostConfirmTemplate()))
+
+func buildPostConfirmTemplate() string {
+	tmpl := normalizeLF(rawPostConfirmTmpl)
+	return replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+}
 
 type postResultData struct {
 	URL       string // スレ URL や。不明なとき (トークン期限切れ) は "" や
@@ -168,38 +92,15 @@ type postResultData struct {
 	Theme     string
 }
 
-var postResultTmpl = template.Must(template.New("post-result").Parse(`<!DOCTYPE html>
-<html lang="ja" data-theme="{{.Theme}}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>書き込めんかったわ</title>
-  {{.FontStyle}}` + themeStyleHTML + `
-  <style>
-    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; }
-    .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
-    /* .warn の直書き色と nav.links は削除した（§3.11）：
-       このテンプレートは themeStyleHTML を含むため、ベースの
-       .warn・nav.links 規則が効く。ベースの .warn は padding を
-       決めないため、padding だけ残す。:root への
-       --accent-strong 追加はしない（themeStyleHTML の :root が
-       供給するため。§2.4.7）。 */
-    .warn { padding: 12px 16px; }
-    .detail { white-space: pre-wrap; word-break: break-word; font-size: 0.85rem; color: var(--muted); }
-  </style>
-</head>
-<body>
-  <main class="shell">
-    <nav class="links">{{if .URL}}<a href="/thread?url={{urlquery .URL}}">← スレに戻るで</a>{{end}}<a href="/">お気に入り一覧やで</a></nav>
-    <div class="warn">
-      <p><strong>{{.Message}}</strong></p>
-      {{if .Detail}}<p class="detail">{{.Detail}}</p>{{end}}
-    </div>
-  </main>
-</body>
-</html>`))
+//go:embed templates/post_result.html
+var rawPostResultTmpl string
+
+var postResultTmpl = template.Must(template.New("post-result").Parse(buildPostResultTemplate()))
+
+func buildPostResultTemplate() string {
+	tmpl := normalizeLF(rawPostResultTmpl)
+	return replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+}
 
 // handlePost はお気に入りスレ1件の書き込みフォーム (GET) と
 // 送信 (POST) を担当するやつや
@@ -317,6 +218,18 @@ type newThreadConfirmer interface {
 	ConfirmNewThread(ctx context.Context, token string) (*post.Result, error)
 }
 
+func (s *Server) resolvePostOptions(r *http.Request, username, targetURL string) (useUplift, useDonguri bool) {
+	useUplift = true
+	if s.upliftCheckboxOffered(username, targetURL) {
+		useUplift = r.FormValue("uplift") == "1"
+	}
+	useDonguri = true
+	if s.donguriCheckboxOffered(username, targetURL) {
+		useDonguri = r.FormValue("donguri") == "1"
+	}
+	return useUplift, useDonguri
+}
+
 func (s *Server) handlePostSubmit(w http.ResponseWriter, r *http.Request) {
 	username, ok := s.authenticate(w, r)
 	if !ok {
@@ -338,23 +251,11 @@ func (s *Server) handlePostSubmit(w http.ResponseWriter, r *http.Request) {
 		Mail:    r.FormValue("mail"),
 		Message: r.FormValue("message"),
 	}
-	// UPLIFT チェックボックス (WishList 08) はフォームが出した
-	// ときだけ存在する; 出したのに欄が無いのは、読み手が
-	// チェックを外したということや。出されたことが無い場合は、
-	// リクエストが何を持っとっても、送信は歴史的な振る舞いを
-	// そのまま保つで
-	useUplift := true
-	if s.upliftCheckboxOffered(username, threadURL) {
-		useUplift = r.FormValue("uplift") == "1"
-	}
+	useUplift, useDonguri := s.resolvePostOptions(r, username, threadURL)
 	form.UseUplift = useUplift
 	// どんぐりチェックボックス (WishList 12) も同じ扱いや:
 	// フォームが出したときだけ存在して、出したのに欄が無いのは
 	// 読み手がチェックを外したということや
-	useDonguri := true
-	if s.donguriCheckboxOffered(username, threadURL) {
-		useDonguri = r.FormValue("donguri") == "1"
-	}
 	form.UseDonguri = useDonguri
 	if strings.TrimSpace(form.Message) == "" {
 		form.Notice = "本文入れてや"
@@ -432,7 +333,6 @@ func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, usern
 			title = form.Title
 		}
 		w.Header().Set("Content-Security-Policy", confirmPageCSP)
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		data := postConfirmData{
 			Title:     title,
 			URL:       result.ThreadURL,
@@ -446,9 +346,7 @@ func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, usern
 			data.Token = result.Confirmation.Token
 			data.SubmitLabel = result.Confirmation.SubmitLabel
 		}
-		if err := postConfirmTmpl.Execute(w, data); err != nil {
-			log.Printf("書き込み確認画面描けんかったわ: %v", err)
-		}
+		renderHTML(w, http.StatusOK, false, postConfirmTmpl, data, "書き込み確認画面描けんかったわ")
 	default:
 		if form != nil {
 			form.Notice = result.Message
@@ -528,41 +426,27 @@ func (s *Server) renderPostForm(w http.ResponseWriter, r *http.Request, data pos
 	data.FontStyle = s.fontStyle(r.Context())
 	data.Theme = s.themeName(r.Context())
 	data.CSRFToken = csrfTokenFromContext(r)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := postFormTmpl.Execute(w, data); err != nil {
-		log.Printf("書き込みフォーム描けんかったわ: %v", err)
-	}
+	renderHTML(w, http.StatusOK, false, postFormTmpl, data, "書き込みフォーム描けんかったわ")
 }
 
 func (s *Server) renderPostResult(w http.ResponseWriter, r *http.Request, data postResultData) {
 	data.FontStyle = s.fontStyle(r.Context())
 	data.Theme = s.themeName(r.Context())
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := postResultTmpl.Execute(w, data); err != nil {
-		log.Printf("書き込み結果画面描けんかったわ: %v", err)
-	}
+	renderHTML(w, http.StatusOK, false, postResultTmpl, data, "書き込み結果画面描けんかったわ")
 }
 
 func (s *Server) renderPostUnsupported(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusBadRequest)
-	if err := postResultTmpl.Execute(w, postResultData{
+	renderHTML(w, http.StatusBadRequest, false, postResultTmpl, postResultData{
 		Message:   "この掲示板の形式には書き込み対応しとらんのや",
 		FontStyle: s.fontStyle(r.Context()),
 		Theme:     s.themeName(r.Context()),
-	}); err != nil {
-		log.Printf("書き込み非対応画面描けんかったわ: %v", err)
-	}
+	}, "書き込み非対応画面描けんかったわ")
 }
 
 func (s *Server) renderPostUnavailable(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusServiceUnavailable)
-	if err := postResultTmpl.Execute(w, postResultData{
+	renderHTML(w, http.StatusServiceUnavailable, false, postResultTmpl, postResultData{
 		Message:   "書き込みはこのサーバーでは使えんのや",
 		FontStyle: s.fontStyle(r.Context()),
 		Theme:     s.themeName(r.Context()),
-	}); err != nil {
-		log.Printf("書き込み無効画面描けんかったわ: %v", err)
-	}
+	}, "書き込み無効画面描けんかったわ")
 }

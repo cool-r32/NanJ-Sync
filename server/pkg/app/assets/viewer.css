@@ -1,0 +1,141 @@
+    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; padding-bottom: 84px; }
+    .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
+    /* h1・.notice・.warn のページ規則は削除した（§2.6.2）：
+       ベース（theme.go）が同じ項目を決めており、ページ側は
+       負けていたためや。.notice の font-size（0.92rem）は
+       統一性レビュー F16 で削除した：メッセージの文字サイズは
+       全ページ本文サイズに統一する（board.go・newthread.go・
+       posting.go・users.go の同規則も同時に外した）。 */
+    /* タイトル見出し自体が「5chで開く」リンクや; リンク色やなく
+       見出し自身の見た目を保つで。統一性レビュー F10：素の
+       h1 a やとベースの a:link（詳細度で勝つ）に負けて題字まで
+       リンク色になっとったため、:link／:visited 付きで本文色
+       （--ink と同じ inherit）に固定する。リンクらしさは
+       hover の下線で示す（ベースの a:hover の地色も効く）。 */
+    h1 a, h1 a:link, h1 a:visited { color: inherit; text-decoration: none; }
+    h1 a:hover { text-decoration: underline; }
+    /* バーのレイアウトはトップレベル画面のタブバーと同じや:
+       全リンクが等幅セグメント (flex: 1 1 0) で、存在する
+       セグメントが全幅を分け合って、細線で区切られて、横
+       スクロールはあらへん。フォントサイズはタブバーと同じ
+       0.92rem 固定や（§2.4.7） */
+    nav.floatbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: nowrap; background: var(--bar-bg); -webkit-transform: translateZ(0); transform: translateZ(0); padding: 5px; padding-bottom: env(safe-area-inset-bottom); font-size: 0.92rem; }
+    nav.floatbar a { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; text-align: center; overflow: hidden; color: var(--accent-strong); font-weight: 700; text-decoration: none; white-space: nowrap; padding: 10px 0; }
+    nav.floatbar a + a { border-left: 1px solid var(--line); }
+    nav.floatbar a:active { background: var(--bar-pressed); }
+    article.post { border: 1px solid var(--line); padding: 10px 14px; margin-bottom: 8px; scroll-margin-top: calc(var(--toolbar-height, 0px) + 8px); }
+    article.post.new { background: #fff6d8; border-color: rgba(180, 120, 20, 0.45); }
+    /* ツリー表示で新しいレスに付くグレー表示のアンカー先コピー
+       や (ChMate の配置): 見て分かる文脈であって、この位置の
+       レスやない — フラットなグレー地に muted なテキストと
+       破線の縁で、ヘッダの番号/名前もアクセントを失うで */
+    article.post.context { background: rgba(107, 98, 88, 0.10); color: var(--muted); border-style: dashed; }
+    /* あぼーん表示や (WishList 22): 内容を隠したレスは番号だけ
+       残して「あぼーんやで」と出す。文脈コピーと同じく muted な
+       見た目やけど、実在のレスやから破線にはせえへん */
+    article.post.aboon { background: rgba(107, 98, 88, 0.08); }
+    article.post.aboon .post-body { color: var(--muted); }
+    /* あぼーんの表示/非表示トグルや: ボタン地を消して点線下線だけ
+       の見た目にして、タップできる印にする (返信ポップアップの
+       番号ボタンと同じ形や) */
+    .aboon-toggle { background: none; border: 0; padding: 0; font: inherit; color: var(--muted); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+    .aboon-content[hidden] { display: none; }
+    .aboon-content { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+    /* スレ内検索や (WishList 23): タイトル下の検索バーと
+       ヒット箇所のハイライトや。mark はライト/ダーク両方で
+       読めるよう色を直書きするで */
+    /* 検索バーと AI 要約バーの上部固定帯や。本文幅 (.shell) に収めて、
+       不透明なテーマ変数 (--bar-bg) で塗ることでスクロールした本文が
+       透けて見えへんようにしとる。要約パネルは帯の外（通常フロー）に開くで。 */
+    .thread-toolbar { position: sticky; top: 0; z-index: 5; background: var(--bar-bg, var(--panel, #fffbf5)); border-bottom: 1px solid var(--line); padding: 6px 8px; margin-bottom: 10px; }
+    .thread-toolbar-title { font-size: 0.9rem; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 0 6px; }
+    .search-bar { display: flex; gap: 8px; align-items: center; margin: 0; }
+    .search-bar input[type="search"] { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper, #fff); color: inherit; }
+    .search-bar button { border: 1px solid var(--line); padding: 8px 10px; font: inherit; background: var(--paper, #fff); color: var(--accent); font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .search-count { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
+    .summarize-bar { display: flex; gap: 8px; align-items: center; margin: 6px 0 0; flex-wrap: wrap; }
+    .summarize-bar button { border: 1px solid var(--line); padding: 6px 12px; font: inherit; font-weight: 700; background: var(--input-bg); color: var(--ink); cursor: pointer; }
+    .summarize-bar button:disabled { opacity: 0.6; cursor: default; }
+    .summarize-panel { border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 10px 12px; margin: 0 0 12px; background: var(--panel); scroll-margin-top: calc(var(--toolbar-height, 0px) + 8px); }
+    .summarize-panel[hidden] { display: none; }
+    .summarize-panel-head { display: flex; align-items: center; gap: 8px; border-bottom: 1px dashed var(--line); padding-bottom: 6px; margin-bottom: 6px; }
+    .summarize-panel-title { font-weight: 700; color: var(--ink); }
+    .summarize-panel-head button { margin-left: auto; background: none; border: 0; padding: 2px 6px; font: inherit; color: var(--muted); cursor: pointer; }
+    .summarize-note { font-size: 0.85rem; color: var(--muted); margin: 0 0 6px; }
+    .summarize-note[hidden] { display: none; }
+    .summarize-body { white-space: pre-wrap; line-height: 1.6; color: var(--ink); }
+    .summarize-body.is-error { color: var(--danger); }
+    mark { background: #fde047; color: #1d1a17; scroll-margin-top: calc(var(--toolbar-height, 0px) + 8px); }
+    mark.current { background: #f97316; color: #fff; }
+    article.post.context .post-head, article.post.context .post-head .num, article.post.context .post-head .name { color: var(--muted); }
+    article.post:target { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(15,118,110,0.35); }
+    .new-chip { display: inline-block; padding: 0 6px; font-size: 0.72rem; font-weight: 700; vertical-align: 1px; }
+    .post-head { font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; word-break: break-all; }
+    .post-head .num { font-weight: 700; color: var(--ink); }
+    /* レス番号は書き込み有効時は返信ポップアップを開くボタンや
+       (WishList 14)。ボタン地を消して span と同じ見た目にし、
+       点線下線だけがクリックできる印や。書き込み無効時は
+       span のままで、ポップアップもスクリプトも出えへん。
+       本文中の >>N リンクは別もんで、#resN へのジャンプの
+       ままや (ここは触らへん) */
+    .post-head button.num { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+    .post-head button.num:active { background: rgba(15, 118, 110, 0.16); }
+    /* 返信ポップアップ (WishList 14): クリックしたレスの直下に
+       通常フローで出す。背景は --paper (ライトでは白) で、ダーク
+       でもそのまま読めるで */
+    .reply-popup { display: flex; gap: 8px; align-items: center; background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 0; padding: 10px 12px; margin: 0 0 8px; font-size: 0.92rem; max-width: 100%; flex-wrap: wrap; justify-content: center; }
+    .reply-popup[hidden] { display: none; }
+    .reply-popup a { color: var(--accent); font-weight: 700; text-decoration: none; padding: 6px 10px; border-radius: 0; background: rgba(15, 118, 110, 0.08); }
+    .reply-popup a:active { background: rgba(15, 118, 110, 0.16); }
+    .reply-popup button { background: none; border: 0; padding: 6px; font: inherit; color: var(--muted); cursor: pointer; }
+    .reply-popup .ng-form { flex-basis: 100%; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: center; border-top: 1px dashed var(--line); padding-top: 8px; }
+    .reply-popup .ng-form .ng-label { color: var(--muted); font-size: 0.88rem; }
+    .reply-popup .ng-btn { color: var(--accent); font-weight: 700; text-decoration: none; padding: 6px 10px; border-radius: 0; background: rgba(15, 118, 110, 0.08); }
+    .reply-popup .ng-btn:active { background: rgba(15, 118, 110, 0.16); }
+    .reply-popup .ng-btn[hidden] { display: none; }
+    /* アンカー先ポップアップ: 返信ポップアップと同じ画面下部
+       （フロートバーの上）固定パネルや */
+    .anchor-popup { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 20; display: flex; flex-direction: column; gap: 8px; background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 0; padding: 10px 12px; font-size: 0.92rem; width: min(640px, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: min(55vh, 420px); }
+    .anchor-popup[hidden] { display: none; }
+    .anchor-popup-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-bottom: 1px dashed var(--line); padding-bottom: 6px; }
+    .anchor-popup-title { font-weight: 700; color: var(--ink); }
+    .anchor-popup-bar a { margin-left: auto; color: var(--accent); font-weight: 700; text-decoration: none; padding: 4px 10px; border-radius: 0; background: rgba(15, 118, 110, 0.08); white-space: nowrap; }
+    .anchor-popup-bar a:active { background: rgba(15, 118, 110, 0.16); }
+    .anchor-popup-bar button { background: none; border: 0; padding: 4px 6px; font: inherit; color: var(--muted); cursor: pointer; }
+    .anchor-popup-body { overflow-y: auto; -webkit-overflow-scrolling: touch; min-height: 0; }
+    .anchor-popup-body article.post { margin: 0; }
+    .anchor-popup-body .num, .anchor-popup-body .aboon-toggle, .anchor-popup-body a.name-link, .anchor-popup-body a.trip-link, .anchor-popup-body a.filter-link, .anchor-popup-body img.thumb { cursor: default; }
+    .post-head .name { color: var(--accent); font-weight: 700; }
+    /* 名前・トリップ・ID・ワッちょいは個別の抽出リンクや
+       (WishList 03 / 11): 項目ごとに点線下線と余白を持たせて、
+       どこからどこまでが1つのクリック対象か見て分かるように
+       するんや。全部が繋がって反応して見えたらあかんで。
+       padding がタップ領域を広げて、margin が隣の項目との
+       境界を作る。ヘッダ自身の色は保つから、ヘッダはボタン
+       の列やなくヘッダとして読めるままやで */
+    .post-head a.name-link, .post-head a.trip-link, .post-head a.filter-link { text-decoration: none; border-bottom: 1px dotted var(--muted); padding: 2px 4px; margin: 0 1px; border-radius: 4px; }
+    .post-head a.filter-link, .post-head a.trip-link { color: inherit; }
+    .post-head a.name-link:active, .post-head a.trip-link:active, .post-head a.filter-link:active { background: rgba(15, 118, 110, 0.16); }
+    .post-body { line-height: 1.65; word-break: break-word; overflow-wrap: anywhere; }
+    .post-body a { color: #1d4ed8; }
+    /* 画像サムネイルや (WishList 13): 固定枠の中に原寸中継の
+       画像を CSS で縮小して入れる。枠の高さが固定やから、
+       画像が読み込まれてもレイアウトがずれてツリー表示の
+       既読追跡やジャンプ位置が狂うことはあらへんで。
+       モザイクは blur + scale (端の透け防止) で、クリックで
+       鮮明化、もう1回で原寸を開くんや */
+    .thumb-wrap { display: block; width: 160px; height: 120px; margin: 6px 0; overflow: hidden; background: rgba(107, 98, 88, 0.12); }
+    .thumb-wrap img.thumb { width: 100%; height: 100%; object-fit: cover; display: block; cursor: pointer; }
+    .thumb-wrap img.thumb.blurred { filter: blur(14px); transform: scale(1.15); }
+    .tree article.post[data-depth="1"] { margin-left: 14px; }
+    .tree article.post[data-depth="2"] { margin-left: 28px; }
+    .tree article.post[data-depth="3"] { margin-left: 42px; }
+    .tree article.post[data-depth="4"] { margin-left: 56px; }
+    .tree article.post[data-depth="5"] { margin-left: 70px; }
+    .tree article.post[data-depth="6"] { margin-left: 84px; }
+    .tree article.post[data-depth="7"] { margin-left: 98px; }
+    .tree article.post[data-depth="8"] { margin-left: 112px; }
+    .tree article.post[data-depth="9"] { margin-left: 126px; }
+    .tree article.post[data-depth="10"] { margin-left: 140px; }

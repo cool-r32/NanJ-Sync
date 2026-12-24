@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/romtenma/monasync/pkg/dat"
 )
 
 // jbbs_test.go はしたらば（JBBS）投稿経路をモックの write.cgi に対して試すんやで。ParseShitarabaURL は実際の jbbs.shitaraba.net ホストだけを受け付けるから、DAT 層のしたらばテストと同じで、リクエストはホスト書き換えトランスポートでローカルのテストサーバーへ迂回させるんやで。テストは決して実際のしたらばには届かへんのや。
@@ -145,8 +147,8 @@ func decodePostedFormEUC(raw []byte) []formField {
 			continue
 		}
 		fields = append(fields, formField{
-			Name:  decodeEUCJP([]byte(decodedName)),
-			Value: decodeEUCJP([]byte(decodedValue)),
+			Name:  dat.DecodeEUCJP([]byte(decodedName)),
+			Value: dat.DecodeEUCJP([]byte(decodedValue)),
 		})
 	}
 	return fields
@@ -471,7 +473,7 @@ func TestEncodeEUCJP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeEUCJP round trip: %v", err)
 	}
-	if got := decodeEUCJP(roundTrip); got != "テスト書き込みです。" {
+	if got := dat.DecodeEUCJP(roundTrip); got != "テスト書き込みです。" {
 		t.Fatalf("EUC-JP round trip = %q", got)
 	}
 	// EUC-JP バイト列は Shift_JIS バイト列やあらへんのやで。2つのネットワークのエンコーディングを混同したらあかんのや。

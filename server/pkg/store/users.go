@@ -22,11 +22,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/romtenma/monasync/pkg/config"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -50,12 +50,6 @@ var argonSem = func() chan struct{} {
 	return make(chan struct{}, n)
 }()
 
-var perUserTables = []string{
-	"threads", "deleted_threads", "clients", "settings",
-	"account_extra_groups", "sync_logs",
-	"read_history", "post_history", "ng_rules",
-}
-
 // Argon2id のパラメータや (OWASP 推奨値やで): メモリ 19MiB、
 // 反復 2 回、並列 1。ログインのたびに走るけど、同期も閲覧も
 // 高頻度やあらへんからこの重さでええんや。
@@ -67,17 +61,10 @@ const (
 	argonSaltLen = 16
 )
 
-// usernamePattern はユーザー名の文字種制限や。ユーザー名は
-// cookie jar のファイル名 (post_cookies_<username>.json) と
-// 環境変数接尾辞 (UPLIFT_EMAIL_<USERNAME>) に使うから、
-// パストラバーサルや環境変数名として使えん文字は最初から
-// 弾くんやで。先頭は英数字、以降は英数字と _ - 、最大 32 文字や。
-var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`)
-
 // ValidUsername はユーザー名として使える形かどうかを返すんや。
-// ユーザー作成時 (管理画面) と環境変数パース時の両方で使うで。
+// 単一定義の config.ValidUsername へ委譲するで。
 func ValidUsername(username string) bool {
-	return usernamePattern.MatchString(username)
+	return config.ValidUsername(username)
 }
 
 var (
@@ -92,6 +79,9 @@ var (
 	// 二度とできへんようになるからな (環境変数フォールバックは
 	// あるけど、それに頼る形にはせえへんのや)。
 	ErrLastAdmin = errors.New("cannot remove the last admin")
+	// errDeleteUserNoRows は条件付き DELETE が 0 行やった印や。
+	// withWriteTx の外（writeMu 解放後）で GetUser して理由を分けるで。
+	errDeleteUserNoRows = errors.New("delete user affected 0 rows")
 	// ErrUsernameCollision は、正規化 (大文字化 + "-"→"_") したら
 	// 既存ユーザーとぶつかるユーザー名のエラーや。環境変数接尾辞
 	// (UPLIFT_EMAIL_<USERNAME>) と cookie jar ファイル名
@@ -101,11 +91,10 @@ var (
 	ErrUsernameCollision = errors.New("username collides with an existing user after normalization")
 )
 
-// UsernameCollisionKey はユーザー名を衝突判定用に正規化するんや:
-// 大文字化して "-" を "_" に替える。config.EnvSuffix と同じ
-// 落とし方やで (接尾辞が同じになる組 = 衝突や)。
+// UsernameCollisionKey はユーザー名を衝突判定用に正規化するんや。
+// 単一定義の config.EnvSuffix へ委譲するで。
 func UsernameCollisionKey(username string) string {
-	return strings.ReplaceAll(strings.ToUpper(username), "-", "_")
+	return config.EnvSuffix(username)
 }
 
 // User は users テーブルの1行や。パスワードハッシュとソルトは
@@ -172,18 +161,15 @@ func (s *Store) createUser(ctx context.Context, username string, password string
 	if err != nil {
 		return err
 	}
-	admin := int64(0)
-	if isAdmin {
-		admin = 1
-	}
+	admin := boolToInt64(isAdmin)
 	hash, err := hashPasswordCtx(ctx, password, salt)
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
 	// 衝突チェックと INSERT は同じトランザクションでやるんや:
 	// a-b と a_b を同時に作りに来ても、片方だけが通るようにやで。
-	_, err = retryOnLocked(ctx, func() (struct{}, error) {
-		return struct{}{}, s.createUserTx(ctx, username, hash, salt, admin, purgeResidual)
+	err = s.withWriteTx(ctx, func(tx *sql.Tx) error {
+		return s.createUserTx(ctx, tx, username, hash, salt, admin, purgeResidual)
 	})
 	if err != nil {
 		if isUniqueConstraintError(err) {
@@ -198,14 +184,7 @@ func (s *Store) createUser(ctx context.Context, username string, password string
 	return nil
 }
 
-func (s *Store) createUserTx(ctx context.Context, username string, hash, salt []byte, admin int64, purgeResidual bool) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+func (s *Store) createUserTx(ctx context.Context, tx *sql.Tx, username string, hash, salt []byte, admin int64, purgeResidual bool) error {
 	rows, err := tx.QueryContext(ctx, `SELECT username FROM users`)
 	if err != nil {
 		return err
@@ -401,19 +380,17 @@ func (s *Store) SetUserAdmin(ctx context.Context, username string, isAdmin bool)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var affected int64
-	_, err := retryOnLocked(ctx, func() (struct{}, error) {
-		return struct{}{}, func() error {
-			result, err := s.db.ExecContext(ctx, `
-				UPDATE users SET is_admin = 0
-				WHERE username = ?
-				  AND (is_admin = 0 OR (SELECT COUNT(*) FROM users WHERE is_admin != 0) > 1)
-			`, username)
-			if err != nil {
-				return err
-			}
-			affected, err = result.RowsAffected()
+	err := retryOnLockedErr(ctx, func() error {
+		result, err := s.db.ExecContext(ctx, `
+			UPDATE users SET is_admin = 0
+			WHERE username = ?
+			  AND (is_admin = 0 OR (SELECT COUNT(*) FROM users WHERE is_admin != 0) > 1)
+		`, username)
+		if err != nil {
 			return err
-		}()
+		}
+		affected, err = result.RowsAffected()
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("update user: %w", err)
@@ -437,24 +414,24 @@ func (s *Store) SetUserAdmin(ctx context.Context, username string, isAdmin bool)
 // cookie jar ファイルは投稿モジュール側のもんやからここでは
 // 触らへん (ファイルは残るけど、ユーザーがおらん以上使われへん)。
 func (s *Store) DeleteUser(ctx context.Context, username string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err := retryOnLocked(ctx, func() (struct{}, error) {
-		return struct{}{}, s.deleteUserTx(ctx, username)
+	err := s.withWriteTx(ctx, func(tx *sql.Tx) error {
+		return s.deleteUserTx(ctx, tx, username)
 	})
+	if errors.Is(err, errDeleteUserNoRows) {
+		if _, found, ferr := s.GetUser(ctx, username); ferr != nil {
+			return ferr
+		} else if !found {
+			return ErrUserNotFound
+		}
+		return ErrLastAdmin
+	}
 	if err == nil {
 		s.invalidateAuthCache(username)
 	}
 	return err
 }
 
-func (s *Store) deleteUserTx(ctx context.Context, username string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin delete user tx: %w", err)
-	}
-	defer tx.Rollback()
-
+func (s *Store) deleteUserTx(ctx context.Context, tx *sql.Tx, username string) error {
 	for _, table := range perUserTables {
 		if _, err := tx.ExecContext(ctx,
 			fmt.Sprintf(`DELETE FROM %s WHERE username = ?`, table), username); err != nil {
@@ -479,14 +456,9 @@ func (s *Store) deleteUserTx(ctx context.Context, username string) error {
 	}
 	if affected == 0 {
 		// 巻き戻してから理由を分けるんや: おらんのか、最後の
-		// 管理者なんかやで。
-		_ = tx.Rollback()
-		if _, found, ferr := s.GetUser(ctx, username); ferr != nil {
-			return ferr
-		} else if !found {
-			return ErrUserNotFound
-		}
-		return ErrLastAdmin
+		// 管理者なんかやで (withWriteTx の defer tx.Rollback() と
+		// writeMu 解放後に DeleteUser 側で GetUser する)。
+		return errDeleteUserNoRows
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit delete user: %w", err)
@@ -498,15 +470,13 @@ func (s *Store) execUserUpdate(ctx context.Context, query string, args ...any) e
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var affected int64
-	_, err := retryOnLocked(ctx, func() (struct{}, error) {
-		return struct{}{}, func() error {
-			result, err := s.db.ExecContext(ctx, query, args...)
-			if err != nil {
-				return err
-			}
-			affected, err = result.RowsAffected()
+	err := retryOnLockedErr(ctx, func() error {
+		result, err := s.db.ExecContext(ctx, query, args...)
+		if err != nil {
 			return err
-		}()
+		}
+		affected, err = result.RowsAffected()
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("update user: %w", err)
@@ -578,29 +548,21 @@ func (s *Store) BootstrapLegacyAdmin(ctx context.Context, username string, passw
 	if !legacyExists {
 		return nil
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err = retryOnLocked(ctx, func() (struct{}, error) {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return struct{}{}, fmt.Errorf("begin legacy settings tx: %w", err)
-		}
-		defer tx.Rollback()
+	return s.withWriteTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO settings (username, key, value)
 			SELECT ?, key, value FROM settings_legacy
 		`, username); err != nil {
-			return struct{}{}, fmt.Errorf("assign legacy settings: %w", err)
+			return fmt.Errorf("assign legacy settings: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `DROP TABLE settings_legacy`); err != nil {
-			return struct{}{}, fmt.Errorf("drop legacy settings: %w", err)
+			return fmt.Errorf("drop legacy settings: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
-			return struct{}{}, fmt.Errorf("commit legacy settings: %w", err)
+			return fmt.Errorf("commit legacy settings: %w", err)
 		}
-		return struct{}{}, nil
+		return nil
 	})
-	return err
 }
 
 func isUniqueConstraintError(err error) bool {

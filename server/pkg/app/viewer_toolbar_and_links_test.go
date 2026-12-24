@@ -39,9 +39,12 @@ func TestViewerStickyToolbarAndTreeObserverMargin(t *testing.T) {
 	// 固定帯の CSS と構造（検索バーと要約バーを包み、要約パネルは外にある）
 	for _, want := range []string{
 		`.thread-toolbar { position: sticky; top: 0;`,
+		`.thread-toolbar-title {`,
+		`text-overflow: ellipsis`,
 		`background: var(--bar-bg`,
 		`scroll-margin-top: calc(var(--toolbar-height, 0px) + 8px);`,
 		`<div class="thread-toolbar" id="thread-toolbar">`,
+		`<div class="thread-toolbar-title" id="thread-toolbar-title">viewer thread</div>`,
 		`document.documentElement.style.setProperty('--toolbar-height', h + 'px');`,
 		`nanjsync:toolbar-resize`,
 		`rootMargin: (-topMargin) + 'px 0px 0px 0px'`,
@@ -53,11 +56,22 @@ func TestViewerStickyToolbarAndTreeObserverMargin(t *testing.T) {
 	}
 
 	toolbarIdx := strings.Index(body, `<div class="thread-toolbar" id="thread-toolbar">`)
+	titleIdx := strings.Index(body, `<div class="thread-toolbar-title" id="thread-toolbar-title">viewer thread</div>`)
 	searchIdx := strings.Index(body, `<div class="search-bar">`)
 	sumBarIdx := strings.Index(body, `<div class="summarize-bar">`)
 	panelIdx := strings.Index(body, `<section id="summarize-panel"`)
-	if !(toolbarIdx > 0 && toolbarIdx < searchIdx && searchIdx < sumBarIdx && sumBarIdx < panelIdx) {
-		t.Fatalf("unexpected element order: toolbar=%d search=%d sumBar=%d panel=%d", toolbarIdx, searchIdx, sumBarIdx, panelIdx)
+	if !(toolbarIdx > 0 && toolbarIdx < titleIdx && titleIdx < searchIdx && searchIdx < sumBarIdx && sumBarIdx < panelIdx) {
+		t.Fatalf("unexpected element order: toolbar=%d title=%d search=%d sumBar=%d panel=%d", toolbarIdx, titleIdx, searchIdx, sumBarIdx, panelIdx)
+	}
+	if strings.Contains(body[titleIdx:searchIdx], "<a ") {
+		t.Errorf("toolbar thread title must be plain text, not a link")
+	}
+
+	// AI 要約が無効でも固定帯のスレタイは常に出ること。
+	srv.llm = nil
+	noLLMBody := getThreadView(t, srv, "/thread?url="+viewerThreadURL)
+	if !strings.Contains(noLLMBody, `<div class="thread-toolbar-title" id="thread-toolbar-title">viewer thread</div>`) {
+		t.Errorf("toolbar thread title should render even when LLM summarize is disabled")
 	}
 	// 要約パネルは固定帯ラッパの外に置かれていること（toolbar 開始〜panel 開始の間で div が全て閉じている）
 	between := body[toolbarIdx:panelIdx]

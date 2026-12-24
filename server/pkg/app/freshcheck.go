@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"net/http"
 	"strings"
@@ -48,9 +47,9 @@ type freshCheckStatus struct {
 // freshStatusSnapshot は username の新着チェック状態を返すんや。
 // 他人の状態は見えへん (WishList 06)。
 func (s *Server) freshStatusSnapshot(username string) freshCheckStatus {
-	s.freshMu.Lock()
-	defer s.freshMu.Unlock()
-	return s.fresh[username]
+	s.fresh.mu.Lock()
+	defer s.fresh.mu.Unlock()
+	return s.fresh.status[username]
 }
 
 func (s *Server) updateFreshStatus(username string, fn func(*freshCheckStatus)) {
@@ -58,38 +57,38 @@ func (s *Server) updateFreshStatus(username string, fn func(*freshCheckStatus)) 
 }
 
 func (s *Server) freshEpochOf(username string) int64 {
-	s.freshMu.Lock()
-	defer s.freshMu.Unlock()
-	return s.freshEpoch[username]
+	s.fresh.mu.Lock()
+	defer s.fresh.mu.Unlock()
+	return s.fresh.epoch[username]
 }
 
 // updateFreshStatusEpoch は、世代が進んどったら (ユーザーが
 // 消されたら) 何も書かへんのや。
 func (s *Server) updateFreshStatusEpoch(username string, epoch int64, fn func(*freshCheckStatus)) {
-	s.freshMu.Lock()
-	defer s.freshMu.Unlock()
-	if s.freshEpoch[username] != epoch {
+	s.fresh.mu.Lock()
+	defer s.fresh.mu.Unlock()
+	if s.fresh.epoch[username] != epoch {
 		return
 	}
-	if s.fresh == nil {
-		s.fresh = make(map[string]freshCheckStatus)
+	if s.fresh.status == nil {
+		s.fresh.status = make(map[string]freshCheckStatus)
 	}
-	status := s.fresh[username]
+	status := s.fresh.status[username]
 	fn(&status)
-	s.fresh[username] = status
+	s.fresh.status[username] = status
 }
 
 // forgetFreshStatus はユーザーの新着チェック状態を消して世代を
 // 進めるんや (ユーザー削除時や)。実行中のジョブの書き戻しも
 // 世代不一致で止まるで。
 func (s *Server) forgetFreshStatus(username string) {
-	s.freshMu.Lock()
-	defer s.freshMu.Unlock()
-	delete(s.fresh, username)
-	if s.freshEpoch == nil {
-		s.freshEpoch = make(map[string]int64)
+	s.fresh.mu.Lock()
+	defer s.fresh.mu.Unlock()
+	delete(s.fresh.status, username)
+	if s.fresh.epoch == nil {
+		s.fresh.epoch = make(map[string]int64)
 	}
-	s.freshEpoch[username]++
+	s.fresh.epoch[username]++
 }
 
 // startFreshCheck は、既に走っとるか DAT サービスが使えん
@@ -107,18 +106,18 @@ func (s *Server) startFreshCheck(username string) bool {
 	// 走っとるのが他人のジョブでも、自分の開始は断られるんや —
 	// ただしステータス表示は自分のもんだけやから、他人の
 	// ジョブの中身は見えへんで (WishList 06)。
-	s.freshMu.Lock()
-	if s.freshRunning {
-		s.freshMu.Unlock()
+	s.fresh.mu.Lock()
+	if s.fresh.running {
+		s.fresh.mu.Unlock()
 		return false
 	}
-	s.freshRunning = true
-	if s.fresh == nil {
-		s.fresh = make(map[string]freshCheckStatus)
+	s.fresh.running = true
+	if s.fresh.status == nil {
+		s.fresh.status = make(map[string]freshCheckStatus)
 	}
-	s.fresh[username] = freshCheckStatus{Running: true, StartedAt: time.Now()}
-	epoch := s.freshEpoch[username]
-	s.freshMu.Unlock()
+	s.fresh.status[username] = freshCheckStatus{Running: true, StartedAt: time.Now()}
+	epoch := s.fresh.epoch[username]
+	s.fresh.mu.Unlock()
 
 	baseCtx := s.serverBaseContext()
 	go func() {
@@ -130,9 +129,9 @@ func (s *Server) startFreshCheck(username string) bool {
 }
 
 func (s *Server) serverBaseContext() context.Context {
-	s.baseCtxMu.RLock()
-	ctx := s.baseCtx
-	s.baseCtxMu.RUnlock()
+	s.lifecycle.mu.RLock()
+	ctx := s.lifecycle.ctx
+	s.lifecycle.mu.RUnlock()
 	if ctx != nil {
 		return ctx
 	}
@@ -141,16 +140,16 @@ func (s *Server) serverBaseContext() context.Context {
 
 func (s *Server) runFreshCheck(ctx context.Context, username string, epoch int64) {
 	defer func() {
-		s.freshMu.Lock()
-		s.freshRunning = false
-		if s.freshEpoch[username] == epoch && s.fresh != nil {
-			st := s.fresh[username]
+		s.fresh.mu.Lock()
+		s.fresh.running = false
+		if s.fresh.epoch[username] == epoch && s.fresh.status != nil {
+			st := s.fresh.status[username]
 			st.Running = false
 			st.FinishedAt = time.Now()
 			st.EverRan = true
-			s.fresh[username] = st
+			s.fresh.status[username] = st
 		}
-		s.freshMu.Unlock()
+		s.fresh.mu.Unlock()
 	}()
 
 	threads, err := s.store.ListThreads(ctx, username)
@@ -316,7 +315,5 @@ func (s *Server) handleFreshCheckStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.freshStatusSnapshot(username))
+	writeJSON(w, http.StatusOK, s.freshStatusSnapshot(username))
 }

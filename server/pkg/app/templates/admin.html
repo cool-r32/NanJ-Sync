@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="{{.Theme}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{if .UnreadOnly}}なんJ Sync — 未読やで{{else}}なんJ Sync{{end}}</title>
+  {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6efe3;
+      --paper: rgba(255, 251, 245, 0.92);
+      --ink: #1d1a17;
+      --muted: #6b6258;
+      --line: rgba(77, 57, 36, 0.14);
+      --accent: #0f766e;
+      --accent-strong: #115e59;
+      --danger: #b42318;
+      --danger-bg: #fff1ef;
+      --shadow: 0 24px 60px rgba(69, 44, 23, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding-bottom: 88px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at top left, rgba(15, 118, 110, 0.18), transparent 26%),
+        radial-gradient(circle at bottom right, rgba(180, 35, 24, 0.14), transparent 22%),
+        linear-gradient(160deg, #fbf6ee 0%, #f3e6d6 52%, #efe3d7 100%);
+    }
+
+    /* .shell・.hero・h1・.badge・.notice・.sub のページ規則は
+       削除した（§2.6.2）：ベース（theme.go）が同じ項目を決めて
+       おり、ページ側は負けていた／重なっていたためや。
+       ユーザー表示は .user-line（ベース）を使う。 */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 640px;
+    }
+
+    th, td {
+      padding: 14px 16px;
+      text-align: left;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+
+    th {
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      background: rgba(255, 250, 244, 0.88);
+      white-space: nowrap;
+    }
+
+    /* 960px の media query（ヒーロー・h1・右ブロックの左寄せ
+       反転）は削除した（§2.6.2）：ヒーローはベースで常に
+       縦積み・左寄せになったためや。顔文字が割れないことは
+       ベース .hero { display: block } で保たれる
+       （branding_test 参照）。760px の media query の
+       .shell は削除した（ベースが決める）。table の
+       min-width: 560px は有効な規則（760px 以下で通常規則の
+       min-width: 640px を上書きする）やから残す：消すと
+       計算スタイルが変わる（実装セルフレビュー Minor 1 で
+       計画書 §2.6.2 を訂正済み）。th, td の padding は
+       ベースにないため残す。 */
+    @media (max-width: 760px) {
+      th, td {
+        padding: 10px 12px;
+      }
+
+      table {
+        min-width: 560px;
+      }
+    }
+/*__THREAD_CARDS_CSS__*//*__TAB_BAR_CSS__*/  </style>
+  <script>/*__THREAD_CARDS_SCRIPT__*/</script>
+</head>
+<body>
+  <main class="shell">
+    <section class="hero">
+      <div>
+        {{if .UnreadOnly}}
+        <h1>未読やで</h1>
+        <p class="sub">{{len .Threads}} スレ ／ 未読は合計 {{.TotalUnread}} 件やで</p>
+        {{else}}
+        <h1>なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></h1>
+        <p class="sub">今の状態を見て、いらんもんはブラウザから消せるで</p>
+        {{end}}
+      </div>
+      <div>
+        <div class="user-line" id="list-user-badge" data-username="{{.Username}}">ユーザー: {{.Username}} / {{len .Threads}} 件やで</div>
+        {{if .Client.LastSyncAt}}
+        <div class="sub">
+          前回の同期: <span class="sync-time">{{.Client.LastSyncAt}}</span><br>
+          今日の同期: {{.Client.SyncCount}} 回やで
+        </div>
+        {{end}}
+        <div style="margin-top: 10px;">
+          <button class="edit-toggle" type="button" onclick="toggleEdit(this)">編集やで</button>
+          {{if .FreshAvailable}}
+          <form method="post" action="/threads/check-fresh" style="display: inline-block; margin: 0;">
+            <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+            <input type="hidden" name="return_to" value="{{if .UnreadOnly}}/?unread=1{{else}}/{{end}}">
+            <button class="save-button" type="submit" {{if .Fresh.Running}}disabled{{end}}>新着チェックやで</button>
+          </form>
+          {{end}}
+          <form method="post" action="/threads/show-archived" style="display: inline-block; margin: 0 0 0 8px;">
+            <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+            <input type="hidden" name="return_to" value="{{if .UnreadOnly}}/?unread=1{{else}}/{{end}}">
+            <label style="font-size: 0.9rem; white-space: nowrap;"><input type="checkbox" name="show_archived" value="1" {{if .ShowArchived}}checked{{end}} onchange="this.form.submit()"> DAT落ちも表示する</label>
+          </form>
+        </div>
+      </div>
+    </section>
+    {{if .Message}}<p class="notice" id="admin-message">{{.Message}}</p>{{end}}
+    {{if .Fresh.Running}}
+    <p class="notice notice-state">新着チェック中やで… <span id="fresh-progress">{{.Fresh.Checked}} / {{.Fresh.Total}}</span> 件見たで</p>
+    <script>
+      let freshPollFailures = 0;
+      const freshPoll = setInterval(async () => {
+        // 編集中はリロードせえへん（未読の取り直しとおんなじ配慮や）。
+        // リロードを先送りするだけで、ポーリング自体は続けるで。
+        const maybeReload = () => {
+          if (document.body.classList.contains('edit-mode')) { return false; }
+          clearInterval(freshPoll);
+          location.reload();
+          return true;
+        };
+        try {
+          const res = await fetch('/threads/check-fresh/status', { cache: 'no-store' });
+          if (!res.ok) { throw new Error('status ' + res.status); }
+          freshPollFailures = 0;
+          const st = await res.json();
+          const el = document.getElementById('fresh-progress');
+          if (el) { el.textContent = st.checked + ' / ' + st.total; }
+          if (!st.running) {
+            maybeReload();
+          }
+        } catch (e) {
+          /* 短い不調の間はポーリングを続けるけど、失敗が ~20s
+             続いたら諦めて、サーバーがおる状態へリロードする。
+             永遠にポーリングし続けるのとはちゃうで */
+          freshPollFailures++;
+          if (freshPollFailures >= 10) {
+            if (!maybeReload()) { freshPollFailures = 0; }
+          }
+        }
+      }, 2000);
+    </script>
+    {{else if .Fresh.EverRan}}
+    <p class="notice" id="fresh-result">新着チェック終わったで: 新着あったスレ {{.Fresh.WithNew}} 件（{{.Fresh.Total}} 件中 {{.Fresh.Checked}} 件見た{{if .Fresh.Failed}}、{{.Fresh.Failed}} 件は見れんかった{{if .Fresh.FailedDB}}（うち {{.Fresh.FailedDB}} 件は DB の問題やった）{{end}}{{end}}）</p>
+    {{end}}
+    <script>
+      // 一時的なお知らせ（一覧のメッセージ・新着チェックの結果）は
+      // 8秒たったらフェードして消えるで。スレ画面のメッセージとおんなじ扱いや。
+      // URL の message クエリは表示直後に落として、再読み込み時の再表示を防ぐで。
+      /*__ADMIN_NOTICE_JS__*/
+    </script>
+
+    {{if .SyncLogs}}
+    <h2 style="font-size: 1.2rem; margin-top: 0; margin-bottom: 12px;">最近の同期やで</h2>
+    <section class="table-wrap" style="margin-bottom: 24px;">
+      <table>
+        <thead>
+          <tr>
+            <th>クライアント名</th>
+            <th>バージョン</th>
+            <th>OS</th>
+            <th>同期 #</th>
+            <th>時刻</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .SyncLogs}}
+          <tr>
+            <td style="font-weight: bold;">{{.ClientName}}</td>
+            <td>{{.ClientVersion}}</td>
+            <td>{{.OS}}</td>
+            <td class="metrics">{{.SyncNumber}}</td>
+            <td class="sync-time">{{.CreatedAt}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </section>
+    {{end}}
+
+    <section>
+      {{if .Threads}}
+      <div class="sort-bar" role="group" aria-label="並べ替え">
+        <span class="sort-label">並べ替え:</span>
+        <button type="button" data-sort-key="default" onclick="sortThreadsByKey(this)" class="active">既定</button>
+        <button type="button" data-sort-key="thread" onclick="sortThreadsByKey(this)">スレ</button>
+        <button type="button" data-sort-key="dir" onclick="sortThreadsByKey(this)">★</button>
+        <button type="button" data-sort-key="read" onclick="sortThreadsByKey(this)">既読</button>
+        <button type="button" data-sort-key="now" onclick="sortThreadsByKey(this)">現在位置</button>
+        <button type="button" data-sort-key="count" onclick="sortThreadsByKey(this)">レス数</button>
+        <button type="button" data-sort-key="unread" onclick="sortThreadsByKey(this)">未読</button>
+        <button type="button" data-sort-key="updated_at" onclick="sortThreadsByKey(this)">更新</button>
+      </div>
+      <div class="thread-list" id="threads-list">
+        {{range .FolderGroups}}
+        <div class="folder-group-header"><span class="folder-name">📁 {{if .Folder}}{{.Folder}}{{else}}未分類{{end}} ({{.Count}}件)</span>{{if .Folder}}<form class="folder-delete-form" method="post" action="/threads/folder/delete" onsubmit="return confirm('このフォルダを消しますか？中のスレは未分類に戻ります。')"><input type="hidden" name="csrf" value="{{$.CSRFToken}}"><input type="hidden" name="return_to" value="{{if $.UnreadOnly}}/?unread=1{{else}}/{{end}}"><input type="hidden" name="folder" value="{{.Folder}}"><button class="folder-delete-button" type="submit">フォルダを消すで</button></form>{{end}}</div>
+        {{range .DirGroups}}
+        <div class="dir-group-header">{{.Dir}}</div>
+        {{range .Threads}}{{threadCard . $.CSRFToken $.Folders $.UnreadOnly}}{{end}}
+        {{end}}
+        {{end}}
+      </div>
+      {{else}}
+      <div class="empty">{{if .UnreadOnly}}未読のスレあらへんわ{{else}}まだスレあらへんわ{{end}}</div>
+      {{end}}
+    </section>
+<!--__FORK_CREDIT_HTML__-->
+  </main>
+  {{.TabBar}}
+  {{if not .Fresh.Running}}
+  <script>
+    (() => {
+      const current = document.querySelector('[data-total-unread]');
+      if (!current) { return; }
+      const delays = [800, 1500, 3000, 5000];
+      let running = false;
+      const check = (attempt) => {
+        if (attempt === 0) {
+          if (running) { return; }
+          running = true;
+        }
+        window.setTimeout(() => {
+          window.fetch(window.location.href, { credentials: 'same-origin', cache: 'no-store' }).then((resp) => resp.text()).then((html) => {
+            const m = html.match(/data-total-unread="(\d+)"/);
+            if (m && m[1] !== current.getAttribute('data-total-unread')) {
+              if (!document.body.classList.contains('edit-mode')) {
+                window.location.reload();
+                return;
+              }
+            }
+            if (attempt + 1 < delays.length) { check(attempt + 1); } else { running = false; }
+          }).catch(() => { running = false; });
+        }, delays[attempt]);
+      };
+      check(0);
+      window.addEventListener('pageshow', (event) => {
+        if (event.persisted) { check(0); }
+      });
+    })();
+  </script>
+  {{end}}
+</body>
+</html>

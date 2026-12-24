@@ -1031,3 +1031,16 @@ func TestDonguriInjectionPreservesOtherCookies(t *testing.T) {
 		t.Errorf("cookie = %q, want the MonaTicket preserved", cookie)
 	}
 }
+
+func TestDonguriDefaultSessionTTL(t *testing.T) {
+	d := NewDonguri(DonguriConfig{
+		Email:    mockDonguriEmail,
+		Password: mockDonguriPassword,
+	})
+	if d == nil {
+		t.Fatal("NewDonguri returned nil")
+	}
+	if d.sessionTTL != 6*time.Hour {
+		t.Fatalf("donguri default sessionTTL = %v, want 6h", d.sessionTTL)
+	}
+}

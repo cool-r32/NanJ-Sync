@@ -54,7 +54,7 @@ func TestPhase4ConfirmPageSetsCSPAndRejectsCrossSiteBoardAndMenu(t *testing.T) {
 	_, _ = st.AddThread(context.Background(), "admin", threadURL, "テストスレ", "★", 10)
 
 	srv := New(config.Config{User: "admin", Password: "secret"}, st)
-	srv.posterFactory = func(string) (threadPoster, error) {
+	srv.poster.factory = func(string) (threadPoster, error) {
 		return &stubConfirmPoster{
 			confirm: &post.Result{
 				Kind:      post.KindConfirmation,

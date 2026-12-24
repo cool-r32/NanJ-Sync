@@ -41,13 +41,13 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -113,7 +113,7 @@ type Service struct {
 	// allowPrivate を立ててループバックのモックへ繋ぐで
 	// (本番では絶対に立てへん)。
 	client       *http.Client
-	allowPrivate bool
+	allowPrivate atomic.Bool
 }
 
 // Open はキャッシュ DB を開いて Service を作るんや。ファイルが
@@ -368,7 +368,7 @@ func (s *Service) newClient() *http.Client {
 		TLSHandshakeTimeout:   5 * time.Second,
 		ResponseHeaderTimeout: 5 * time.Second,
 		MaxRedirects:          maxRedirects,
-		AllowPrivateFunc:      func() bool { return s.allowPrivate },
+		AllowPrivateFunc:      func() bool { return s.allowPrivate.Load() },
 		WrapBlocked:           ErrBlocked,
 	})
 }
@@ -404,9 +404,6 @@ func (s *Service) fetchRemote(ctx context.Context, rawURL string) (Image, error)
 	if err := validateFetchURL(u); err != nil {
 		return Image{}, err
 	}
-	// フラグメントはサーバーへ送るもんやあらへんから落とすで。
-	u.Fragment = ""
-	u.RawFragment = ""
 
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
@@ -481,8 +478,4 @@ func imageMagicMatches(contentType string, body []byte) bool {
 		return len(body) >= 12 && string(body[0:4]) == "RIFF" && string(body[8:12]) == "WEBP"
 	}
 	return false
-}
-
-func isPublicIP(ip net.IP) bool {
-	return safehttp.IsPublicIP(ip)
 }

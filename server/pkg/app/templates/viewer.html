@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="{{.Theme}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}}</title>
+  {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
+  <style>
+/*__VIEWER_CSS__*/  </style>
+  {{if .JumpTo}}
+  <script>
+    // URL のフラグメントは読み手が選んだ明示的な着地や (表示
+    // モード切替が持ち越す); 下で導くジャンプがそれを上書き
+    // したらあかんで
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.location.hash) { return; }
+      const el = document.getElementById('res{{.JumpTo}}');
+      if (el) { el.scrollIntoView(); }
+    });
+  </script>
+  {{end}}
+</head>
+<body>
+  <main class="shell{{if .Tree}} tree{{end}}">
+    <!-- ヘッダナビはあらへん: 常時表示のフロートバーが一覧 /
+         隣 / モード / 書き込みのリンクを持っとるから、ページの
+         上部はタイトルだけや。タイトル自体が「5chで開く」
+         リンクで、ヘッダのリンクと同じ target/rel を持ち、
+         h1 は id="top" を持つ — フロートバーの ↑ 先頭や の
+         ターゲットで、ページにちょうど1つやで -->
+    <h1 id="top"><a href="{{.URL}}" target="_blank" rel="noopener">{{.Title}}</a></h1>
+    {{if not .Filter}}<p class="sub">{{if .Tree}}ツリー表示やで{{else}}通常表示やで{{end}}</p>{{end}}
+    {{if .Stale}}<p class="notice warn">新しいの取れんかったから、キャッシュ出しとるで</p>{{end}}
+    {{if .Archived}}<p class="notice notice-state">このスレは DAT落ちしとるから、過去ログ倉庫から持ってきたで</p>{{end}}
+    {{if .Full}}<p class="notice notice-state">このスレは1000件いったで。もう書き込めへんわ</p>{{end}}
+    {{if .Message}}<p class="notice" id="thread-message">{{.Message}}</p>{{end}}
+    {{if .Filter}}<p class="notice notice-state">{{.Filter.Label}} のレスだけ出してるで（{{.Filter.Count}}件） <a href="{{.Filter.ClearURL}}">抽出やめる</a></p>{{end}}
+    {{if .NG}}<p class="notice notice-state">{{.NG.Count}}件あぼーんしたで</p>{{end}}
+    <div class="thread-toolbar" id="thread-toolbar">
+      <div class="thread-toolbar-title" id="thread-toolbar-title">{{.Title}}</div>
+      <div class="search-bar">
+        <input type="search" id="thread-search" placeholder="スレ内検索やで" aria-label="スレ内検索">
+        <span class="search-count" id="thread-search-count"></span>
+        <button type="button" id="thread-search-prev">前へ</button>
+        <button type="button" id="thread-search-next">次へ</button>
+      </div>
+      {{if or .CanSummarizeUnread .CanSummarizeAll}}
+      <div class="summarize-bar">
+        {{if .CanSummarizeUnread}}<button type="button" id="summarize-btn" class="summarize-trigger" data-mode="unread" data-url="{{.URL}}" data-start="{{.SummarizeStart}}">未読分を AI 要約するで</button>{{end}}
+        {{if .CanSummarizeAll}}<button type="button" id="summarize-all-btn" class="summarize-trigger" data-mode="all" data-url="{{.URL}}">スレ全体を AI 要約するで</button>{{end}}
+      </div>
+      {{end}}
+    </div>
+    <script>
+/*__VIEWER_JS_toolbar__*/    </script>
+    {{if or .CanSummarizeUnread .CanSummarizeAll}}
+    <section id="summarize-panel" class="panel summarize-panel" hidden aria-live="polite">
+      <div class="summarize-panel-head">
+        <span id="summarize-panel-title" class="summarize-panel-title">AI 要約</span>
+        <button type="button" id="summarize-close" aria-label="閉じる">✕</button>
+      </div>
+      <p id="summarize-note" class="summarize-note" hidden></p>
+      <div id="summarize-body" class="summarize-body"></div>
+    </section>
+    {{end}}
+    {{range .Posts}}
+    <article class="post{{if .IsNew}} new{{end}}{{if .Context}} context{{end}}{{if .Aboon}} aboon{{end}}"{{if not .Context}} id="res{{.Number}}"{{end}} data-depth="{{.Depth}}">
+      {{if .Aboon}}
+      <div class="post-head"><span class="num">{{.Number}}</span></div>
+      <div class="post-body"><button type="button" class="aboon-toggle">あぼーんやで</button></div>
+      <div class="aboon-content" hidden>
+        <div class="post-head"><button type="button" class="num" data-res="{{.Number}}" data-ng-name="{{.NGName}}" data-ng-id="{{.NGID}}" data-ng-watchoi="{{.NGWatchoi}}">{{.Number}}</button>{{if .IsNew}} <span class="new-chip">新着</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
+        <div class="post-body">{{.BodyHTML}}</div>
+      </div>
+      {{else}}
+      <div class="post-head"><button type="button" class="num" data-res="{{.Number}}" data-ng-name="{{.NGName}}" data-ng-id="{{.NGID}}" data-ng-watchoi="{{.NGWatchoi}}">{{.Number}}</button>{{if .IsNew}} <span class="new-chip">新着</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
+      <div class="post-body">{{.BodyHTML}}</div>
+      {{end}}
+    </article>
+    {{end}}
+    <!-- フロートバーの ↓ 末尾や リンクは #bottom を狙う; マーカーは
+         最後のレスの後に残る。以前それを持っとったインラインの
+         下部ナビはもうあらへんけどな (常時表示バーで冗長に
+         なったんや) -->
+    <span id="bottom"></span>
+  </main>
+  <nav class="floatbar"><a href="/">← 一覧やで</a>{{if .PrevUnread}}<a href="/thread?url={{urlquery .PrevUnread.URL}}" title="{{.PrevUnread.Title}}">← 前の未読や</a>{{end}}{{if .Tree}}<a href="/thread?url={{urlquery .URL}}&view=normal{{if .LinkSig}}&sig={{urlquery .LinkSig}}{{end}}{{.JumpFragment}}">通常表示やで</a>{{else}}<a href="/thread?url={{urlquery .URL}}&view=tree{{if .LinkSig}}&sig={{urlquery .LinkSig}}{{end}}{{.JumpFragment}}">ツリー表示やで</a>{{end}}{{if .NextUnread}}<a href="/thread?url={{urlquery .NextUnread.URL}}" title="{{.NextUnread.Title}}">次の未読や →</a>{{end}}{{if .CanPost}}<a href="/threads/post?url={{urlquery .URL}}">書き込みや</a>{{end}}{{if .CanNextThread}}<a href="/threads/new?board={{urlquery .BoardURL}}&next={{urlquery .URL}}">次スレや</a>{{end}}<a href="#top">↑ 先頭や</a><a href="#bottom">↓ 末尾や</a></nav>
+  <script>
+/*__VIEWER_JS_thumb__*/  </script>
+  <script>
+/*__VIEWER_JS_aboon__*/  </script>
+  <script>
+/*__VIEWER_JS_search__*/  </script>
+  <script>
+/*__VIEWER_JS_floatbar__*/  </script>
+  {{if and .Tree .IsFavorite}}
+  <script>
+/*__VIEWER_JS_tree-seen__*/  </script>
+  {{end}}
+  <div id="reply-popup" class="reply-popup" hidden>
+    {{if .CanPost}}<span>レス <span id="reply-popup-num"></span> に返信するで</span>
+    <a id="reply-popup-reply" href="#">返信</a>
+    <a id="reply-popup-quote" href="#">引用返信</a>{{else}}<span>レス <span id="reply-popup-num"></span></span>{{end}}
+    <button type="button" id="reply-popup-close" aria-label="閉じる">✕</button>
+    <form id="reply-popup-ng-form" method="post" action="/settings/ng/add" class="ng-form">
+      <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+      <input type="hidden" name="kind" id="reply-popup-ng-kind" value="">
+      <input type="hidden" name="value" id="reply-popup-ng-value" value="">
+      <input type="hidden" name="return_to" id="reply-popup-ng-return" value="">
+      <span class="ng-label">このレスを NG にするで</span>
+      <button type="submit" class="ng-btn" id="reply-popup-ng-name" data-kind="name">ネームを NG</button>
+      <button type="submit" class="ng-btn" id="reply-popup-ng-id" data-kind="id">ID を NG</button>
+      <button type="submit" class="ng-btn" id="reply-popup-ng-watchoi" data-kind="watchoi">ワッチョイを NG</button>
+    </form>
+  </div>
+  <div id="anchor-popup" class="anchor-popup" hidden role="dialog" aria-label="アンカー先レス">
+    <div class="anchor-popup-bar">
+      <span class="anchor-popup-title">レス <span id="anchor-popup-num"></span></span>
+      <a id="anchor-popup-jump" href="#">そのレスへ移動</a>
+      <button type="button" id="anchor-popup-close" aria-label="閉じる">✕</button>
+    </div>
+    <div id="anchor-popup-body" class="anchor-popup-body"></div>
+  </div>
+  <script>
+    (() => {
+      const popup = document.getElementById('reply-popup');
+      if (!popup) { return; }
+      const numLabel = document.getElementById('reply-popup-num');
+      const replyLink = document.getElementById('reply-popup-reply');
+      const quoteLink = document.getElementById('reply-popup-quote');
+      const threadURL = new URLSearchParams(window.location.search).get('url');
+      if (!threadURL) { return; }
+      const close = () => { popup.hidden = true; };
+      document.getElementById('reply-popup-close').addEventListener('click', close);
+      const ngForm = document.getElementById('reply-popup-ng-form');
+      const ngKind = document.getElementById('reply-popup-ng-kind');
+      const ngValue = document.getElementById('reply-popup-ng-value');
+      const ngReturn = document.getElementById('reply-popup-ng-return');
+      const ngBtns = {
+        name: document.getElementById('reply-popup-ng-name'),
+        id: document.getElementById('reply-popup-ng-id'),
+        watchoi: document.getElementById('reply-popup-ng-watchoi'),
+      };
+      const setNGButton = (btn, label, value) => {
+        if (!btn) { return; }
+        if (!value) { btn.hidden = true; return; }
+        btn.hidden = false;
+        const short = value.length > 18 ? value.slice(0, 18) + '…' : value;
+        btn.textContent = label + '「' + short + '」を NG';
+        btn.dataset.value = value;
+      };
+      if (ngForm) {
+        ngForm.addEventListener('click', (event) => {
+          const b = event.target.closest('.ng-btn');
+          if (!b || b.hidden) { return; }
+          ngKind.value = b.dataset.kind;
+          ngValue.value = b.dataset.value || '';
+        });
+      }
+      document.addEventListener('click', (event) => {
+        const btn = event.target.closest('button.num');
+        if (btn) {
+          if (btn.closest('#anchor-popup-body')) { return; }
+          const ap = document.getElementById('anchor-popup');
+          if (ap) { ap.hidden = true; }
+          const n = btn.dataset.res;
+          if (numLabel) { numLabel.textContent = n; }
+          {{if .CanPost}}if (replyLink && quoteLink) {
+            const base = '/threads/post?url=' + encodeURIComponent(threadURL) + '&reply=' + encodeURIComponent(n);
+            replyLink.href = base;
+            quoteLink.href = base + '&quote=1';
+          }{{end}}
+          setNGButton(ngBtns.name, 'ネーム', btn.dataset.ngName);
+          setNGButton(ngBtns.id, 'ID', btn.dataset.ngId);
+          setNGButton(ngBtns.watchoi, 'ワッチョイ', btn.dataset.ngWatchoi);
+          if (ngReturn) {
+            const params = new URLSearchParams(window.location.search);
+            params.delete('message');
+            const qs = params.toString();
+            ngReturn.value = window.location.pathname + (qs ? '?' + qs : '') + '#res' + n;
+          }
+          const article = btn.closest('article.post');
+          if (article) {
+            article.insertAdjacentElement('afterend', popup);
+          }
+          popup.hidden = false;
+          return;
+        }
+        if (!event.target.closest('#reply-popup')) { close(); }
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') { close(); }
+      });
+    })();
+  </script>
+  <script>
+/*__VIEWER_JS_anchor-popup__*/  </script>
+  <script>
+    // スレ画面の上のお知らせメッセージ（NG追加の失敗など）は一時的な
+    // もんやから、8秒たったらフェードして消えるで。DAT落ち・1000件・
+    // 抽出中・あぼーん件数などの状態バナーは消えへん。
+    /*__VIEWER_NOTICE_JS__*/
+  </script>
+  <script>
+/*__VIEWER_JS_bfcache__*/  </script>
+  {{if or .CanSummarizeUnread .CanSummarizeAll}}
+  <script>
+    (() => {
+      const triggers = Array.from(document.querySelectorAll('.summarize-trigger'));
+      const panel = document.getElementById('summarize-panel');
+      const titleEl = document.getElementById('summarize-panel-title');
+      const closeBtn = document.getElementById('summarize-close');
+      const noteEl = document.getElementById('summarize-note');
+      const bodyEl = document.getElementById('summarize-body');
+      if (triggers.length === 0 || !panel || !titleEl || !closeBtn || !noteEl || !bodyEl) { return; }
+
+      let pollTimer = null;
+      let activeSeq = 0;
+      const setDisabled = (disabled) => {
+        for (const b of triggers) { b.disabled = disabled; }
+      };
+      const modeTitle = (mode) => (mode === 'all' ? 'スレ全体の AI 要約' : '未読分の AI 要約');
+      const stopPoll = () => {
+        if (pollTimer !== null) {
+          window.clearTimeout(pollTimer);
+          pollTimer = null;
+        }
+      };
+      const showError = (message) => {
+        stopPoll();
+        setDisabled(false);
+        noteEl.hidden = true;
+        noteEl.textContent = '';
+        bodyEl.classList.add('is-error');
+        bodyEl.textContent = message;
+        panel.hidden = false;
+      };
+      const readCSRF = () => {
+        const m = document.cookie.match(/(?:^|; )nanjsync_csrf=([^;]*)/);
+        return m ? decodeURIComponent(m[1]) : '{{.CSRFToken}}';
+      };
+
+      const poll = (jobID, fallbackMode, seq) => {
+        window.fetch('/threads/summarize/status?job_id=' + encodeURIComponent(jobID), {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }).then((res) => res.json().then((data) => ({ ok: res.ok, data }))).then(({ ok, data }) => {
+          if (seq !== activeSeq) { return; }
+          if (!ok || !data) {
+            showError((data && data.error) ? data.error : '要約状態の取得に失敗したわ');
+            return;
+          }
+          const mode = data.mode || fallbackMode;
+          titleEl.textContent = modeTitle(mode);
+          if (data.truncated) {
+            noteEl.hidden = false;
+            if (mode === 'all') {
+              noteEl.textContent = '全 ' + (data.total_posts || 0) + ' 件のうち、新しい ' + (data.used_posts || 0) + ' 件が対象やで';
+            } else {
+              noteEl.textContent = '未読 ' + (data.total_unread || 0) + ' 件のうち、新しい ' + (data.used_posts || 0) + ' 件が対象やで';
+            }
+          } else {
+            noteEl.hidden = true;
+            noteEl.textContent = '';
+          }
+          if (data.status === 'running') {
+            bodyEl.classList.remove('is-error');
+            bodyEl.textContent = '要約を生成中やで…';
+            pollTimer = window.setTimeout(() => poll(jobID, mode, seq), 2000);
+            return;
+          }
+          stopPoll();
+          setDisabled(false);
+          if (data.status === 'done') {
+            bodyEl.classList.remove('is-error');
+            bodyEl.textContent = data.summary || '';
+          } else {
+            bodyEl.classList.add('is-error');
+            bodyEl.textContent = data.error || 'AI 要約に失敗したわ';
+          }
+        }).catch(() => {
+          if (seq !== activeSeq) { return; }
+          showError('要約状態の取得に失敗したわ');
+        });
+      };
+
+      for (const btn of triggers) {
+        btn.addEventListener('click', () => {
+          const seq = ++activeSeq;
+          const mode = btn.dataset.mode === 'all' ? 'all' : 'unread';
+          stopPoll();
+          setDisabled(true);
+          titleEl.textContent = modeTitle(mode);
+          panel.hidden = false;
+          noteEl.hidden = true;
+          noteEl.textContent = '';
+          bodyEl.classList.remove('is-error');
+          bodyEl.textContent = '要約ジョブを開始しとるで…';
+          panel.scrollIntoView({ block: 'start' });
+
+          const csrf = readCSRF();
+          const params = new URLSearchParams({
+            url: btn.dataset.url || '',
+            mode,
+            csrf,
+          });
+          if (mode === 'unread') {
+            params.set('start', btn.dataset.start || '');
+          }
+          window.fetch('/threads/summarize', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'X-CSRF-Token': csrf,
+            },
+            body: params.toString(),
+          }).then((res) => res.json().then((data) => ({ ok: res.ok, data }))).then(({ ok, data }) => {
+            if (seq !== activeSeq) { return; }
+            if (!ok || !data || !data.job_id) {
+              showError((data && data.error) ? data.error : '要約ジョブの開始に失敗したわ');
+              return;
+            }
+            bodyEl.textContent = '要約を生成中やで…';
+            poll(data.job_id, data.mode || mode, seq);
+          }).catch(() => {
+            if (seq !== activeSeq) { return; }
+            showError('要約ジョブの開始に失敗したわ');
+          });
+        });
+      }
+
+      closeBtn.addEventListener('click', () => {
+        activeSeq++;
+        stopPoll();
+        setDisabled(false);
+        panel.hidden = true;
+      });
+    })();
+  </script>
+  {{end}}
+</body>
+</html>

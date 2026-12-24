@@ -166,9 +166,15 @@ func TestReplyPopupFitsNarrowScreens(t *testing.T) {
 	if strings.Contains(rule, "white-space: nowrap") {
 		t.Errorf("reply popup must not force nowrap (clips on narrow screens)")
 	}
-	for _, want := range []string{"max-width: calc(100vw - 16px)", "flex-wrap: wrap"} {
+	if strings.Contains(rule, "position: fixed") {
+		t.Errorf("reply popup should flow directly below clicked post, not stay fixed: %s", rule)
+	}
+	for _, want := range []string{"max-width: 100%", "flex-wrap: wrap"} {
 		if !strings.Contains(rule, want) {
 			t.Errorf("reply popup rule missing %q: %s", want, rule)
 		}
+	}
+	if !strings.Contains(body, `article.insertAdjacentElement('afterend', popup)`) {
+		t.Errorf("reply popup script should move popup directly after clicked article.post")
 	}
 }

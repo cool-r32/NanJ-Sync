@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/romtenma/monasync/pkg/safehttp"
@@ -58,10 +57,6 @@ const DefaultDonguriLoginURL = "https://donguri.5ch.io/login"
 // JDim は Origin: https://donguri.5ch.io と
 // Referer: https://donguri.5ch.io/ を送っとるんや。
 const donguriOrigin = "https://donguri.5ch.io"
-
-// donguriCookieName はどんぐりの識別 cookie やで。板ホストへの
-// 書き込みに Cookie: acorn=<値> として付けるだけや。MonaTicket と
-// 併記できるんやで。
 const donguriCookieName = "acorn"
 
 const (
@@ -83,12 +78,13 @@ const (
 	donguriPostReserve = 3 * time.Second
 )
 
-// errDonguriLogin は login() が返す唯一のエラーやで。わざわざ
-// 静的にしとるんや。トランスポートエラーはログイン URL を運ぶ
-// かもしれんし、レスポンスボディはアカウントのメールアドレスを
-// 映すかもしれんのや。どっちもログ行やエラー表面に届いたら
-// あかんのやで。
-var errDonguriLogin = errors.New("donguri login did not yield an acorn cookie")
+var (
+	// errDonguriLogin は login() が返す唯一のエラーやで。
+	// トランスポートエラーやレスポンスボディに含まれる URL・メール
+	// アドレス等がログやエラー表示へ漏れへんよう静的にしとるんや。
+	errDonguriLogin            = errors.New("donguri login did not yield an acorn cookie")
+	errDonguriBudgetOrCanceled = errors.New("donguri: caller canceled or insufficient budget")
+)
 
 // DonguriConfig は運営者のどんぐり設定を運ぶんやで。pkg/config が
 // 環境変数から取得するんや。Email+Password が自動ログインフローを
@@ -106,30 +102,21 @@ type DonguriConfig struct {
 }
 
 // Donguri は投稿サービス向けのどんぐりセッションプロバイダやで。
-// 認証情報も、それらが生む acorn もメモリ上にだけ住むんや。
-// acorn は投稿のたびに Cookie ヘッダへ注入されるだけで、
-// cookie jar には決して入らへんのやで。ゼロ値は使えへんのや。
-// NewDonguri で構築してや。
+// 認証情報もそれらが生む acorn もメモリ上にだけ置き、cookie jar には
+// 永続化せえへん。ログイン失敗時は未登録の警備員○投稿へ劣化させる。
+// ゼロ値は使えへんのや。NewDonguri で構築してや。
 type Donguri struct {
+	authSession
+
 	email     string
 	password  string
 	static    string // 手動ログインの acorn 値や
 	loginURL  string
 	userAgent string
 
-	client *http.Client // nil やったらデフォルトクライアントやで。テスト用の継ぎ目や
+	client *http.Client // nil やったらデフォルトクライアントやで
 
-	// テスト用の継ぎ目やで。時計とペーシングのつまみや。
-	now          func() time.Time
-	sessionTTL   time.Duration
-	loginBackoff time.Duration
-
-	mu            sync.Mutex
-	acorn         string        // ログインで取得した最後の acorn やで
-	acornAt       time.Time     // acorn を取得した時刻やで
-	retryAfter    time.Time     // この瞬間まではログイン試行はせんのやで
-	staticDead    bool          // 手動 acorn が枯れたと分かった印や。もう提示せんのやで
-	loginInflight chan struct{} // ログイン I/O 中に mu を握りっぱなしにせんための待機チャネルや
+	staticDead bool // 手動 acorn が枯れたと分かった印や
 }
 
 // NewDonguri はプロバイダを構築するんやで。設定がセッションを
@@ -145,18 +132,18 @@ func NewDonguri(cfg DonguriConfig) *Donguri {
 		loginURL = DefaultDonguriLoginURL
 	}
 	return &Donguri{
-		email:        cfg.Email,
-		password:     cfg.Password,
-		static:       cfg.Acorn,
-		loginURL:     loginURL,
-		now:          time.Now,
-		sessionTTL:   donguriSessionTTL,
-		loginBackoff: donguriLoginBackoff,
+		authSession: authSession{
+			now:          time.Now,
+			sessionTTL:   donguriSessionTTL,
+			loginBackoff: donguriLoginBackoff,
+		},
+		email:    cfg.Email,
+		password: cfg.Password,
+		static:   cfg.Acorn,
+		loginURL: loginURL,
 	}
 }
 
-// Enabled は、このプロバイダがそもそもセッションを生成できる
-// かどうかを返すんやで。nil プロバイダは無効や。
 func (d *Donguri) Enabled() bool {
 	return d != nil && (d.static != "" || (d.email != "" && d.password != ""))
 }
@@ -176,7 +163,7 @@ func (d *Donguri) knownAcorn() string {
 	if d.static != "" && !d.staticDead {
 		return d.static
 	}
-	return d.acorn
+	return d.token
 }
 
 func (d *Donguri) ua() string {
@@ -197,83 +184,19 @@ func (d *Donguri) ua() string {
 // 送り続けたらエラーが続くからな。その後は自動ログインへ
 // 落ちるんや。認証情報が無かったら、運営者が環境変数を
 // 貼り直して再起動するまで、警備員○投稿へ劣化するんや。
-var errDonguriBudgetOrCanceled = errors.New("donguri: caller canceled or insufficient budget")
-
 func (d *Donguri) session(ctx context.Context) (acorn string, ok bool) {
 	if !d.Enabled() {
 		return "", false
 	}
-	for {
-		d.mu.Lock()
+	return d.acquire(ctx, func() (string, bool, bool) {
 		if d.static != "" && !d.staticDead {
-			acorn := d.static
-			d.mu.Unlock()
-			return acorn, true
+			return d.static, true, true
 		}
 		if d.email == "" || d.password == "" {
-			d.mu.Unlock()
-			return "", false
+			return "", false, true
 		}
-		now := d.now()
-		if d.acorn != "" && now.Sub(d.acornAt) < d.sessionTTL {
-			acorn := d.acorn
-			d.mu.Unlock()
-			return acorn, true
-		}
-		if now.Before(d.retryAfter) {
-			d.mu.Unlock()
-			return "", false
-		}
-		if wait := d.loginInflight; wait != nil {
-			d.mu.Unlock()
-			select {
-			case <-wait:
-				continue
-			case <-ctx.Done():
-				return "", false
-			}
-		}
-		done := make(chan struct{})
-		d.loginInflight = done
-		d.mu.Unlock()
-
-		return d.runLogin(ctx, done)
-	}
-}
-
-func (d *Donguri) runLogin(ctx context.Context, done chan struct{}) (string, bool) {
-	completed := false
-	defer func() {
-		if !completed {
-			d.mu.Lock()
-			if d.loginInflight == done {
-				d.loginInflight = nil
-			}
-			close(done)
-			d.mu.Unlock()
-		}
-	}()
-
-	acorn, err := d.login(ctx)
-
-	d.mu.Lock()
-	d.loginInflight = nil
-	if err != nil {
-		if !errors.Is(err, errDonguriBudgetOrCanceled) && ctx.Err() == nil {
-			d.retryAfter = d.now().Add(d.loginBackoff)
-			log.Printf("post donguri: ログインに失敗したわ。警備員●セッションなしで投稿するで")
-		}
-		close(done)
-		completed = true
-		d.mu.Unlock()
-		return "", false
-	}
-	d.acorn = acorn
-	d.acornAt = d.now()
-	close(done)
-	completed = true
-	d.mu.Unlock()
-	return acorn, true
+		return "", false, false
+	}, d.login, errDonguriBudgetOrCanceled, "post donguri: ログインに失敗したわ。警備員●セッションなしで投稿するで")
 }
 
 func (d *Donguri) invalidate(rejected string) {
@@ -294,14 +217,7 @@ func (d *Donguri) invalidate(rejected string) {
 		}
 		return
 	}
-	if rejected != "" && d.acorn != rejected {
-		return
-	}
-	if d.acorn != "" && d.now().Sub(d.acornAt) < d.loginBackoff {
-		d.retryAfter = d.acornAt.Add(d.loginBackoff)
-	}
-	d.acorn = ""
-	d.acornAt = time.Time{}
+	d.invalidateTokenLocked(rejected)
 }
 
 // login はどんぐりログインエンドポイントに対して認証情報の
@@ -331,32 +247,19 @@ func (d *Donguri) invalidate(rejected string) {
 // それすら利用できんかったら一切試行せんのやで。
 func (d *Donguri) login(ctx context.Context) (string, error) {
 	loginURL, err := url.Parse(d.loginURL)
-	if err != nil ||
-		(loginURL.Scheme != "https" && !isLoopbackHost(loginURL.Hostname())) {
+	if err != nil || (loginURL.Scheme != "https" && !safehttp.IsLoopbackHost(loginURL.Hostname())) {
 		return "", errDonguriLogin
 	}
-
-	timeout := donguriLoginTimeout
-	if deadline, ok := ctx.Deadline(); ok {
-		remaining := time.Until(deadline)
-		if remaining <= donguriPostReserve {
-			return "", errDonguriBudgetOrCanceled
-		}
-		if budget := remaining - donguriPostReserve; budget < timeout {
-			timeout = budget
-		}
+	ctx, cancel, err := computeLoginBudget(ctx, donguriLoginTimeout, donguriPostReserve, errDonguriBudgetOrCanceled)
+	if err != nil {
+		return "", err
 	}
-	if ctx.Err() != nil {
-		return "", errDonguriBudgetOrCanceled
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	form := "email=" + url.QueryEscape(d.email) +
-		"&pass=" + url.QueryEscape(d.password)
+	form := "email=" + url.QueryEscape(d.email) + "&pass=" + url.QueryEscape(d.password)
 
 	origin := donguriOrigin
-	if loginURL.Host != "" && d.loginURL != DefaultDonguriLoginURL && !isLoopbackHost(loginURL.Hostname()) {
+	if loginURL.Host != "" && d.loginURL != DefaultDonguriLoginURL && !safehttp.IsLoopbackHost(loginURL.Hostname()) {
 		origin = loginURL.Scheme + "://" + loginURL.Host
 	}
 
@@ -391,9 +294,8 @@ func (d *Donguri) login(ctx context.Context) (string, error) {
 }
 
 // loginClient はログインやり取り1回向けのクライアントを返すんやで。
-// リダイレクトは追わへんのや。成功判定は 302 自体とその Set-Cookie
-// やから、追ってしまうと判定材料が消えてまうんやで。cookie jar も
-// 付けへん。横切るのは acorn 値だけやで。
+// 成功判定は HTTP 302 自体とその Set-Cookie やからリダイレクトは追わへんし、
+// cookie jar も付けへん（横切るのは acorn 値だけや）。
 func (d *Donguri) loginClient() *http.Client {
 	noRedirect := func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse

@@ -4,28 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/romtenma/monasync/pkg/safehttp"
 )
-
-// isLoopbackHost は、ログイン URL のホストがこのマシン上に留まるかどうかを返すんやで。そこやったら平文のやり取りが
-// 認証情報をネットワークへ漏らすことはあらへんのや（モジュールのテストが
-// ログインをローカルモックへ正当に向ける場所でもあるんやで）。
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
 
 // uplift.go はこのモジュールの認証情報なしルールに唯一のオプトイン例外を加えるんやで。
 // UPLIFT や。5ch の公式有料メンバーシップやで
@@ -62,16 +48,14 @@ const DefaultUpliftLoginURL = "https://uplift.5ch.io/log"
 // upliftLoginPageURL はメンバーシップサイトのログインページやで。
 // やり取りの Referer として送るんや。再現しとるフォームはそのページのフォームやからやで。
 const upliftLoginPageURL = "https://uplift.5ch.io/login"
-
-// upliftLoginAccept は参照クライアントがログインフォームと一緒に送る Accept ヘッダやで。
 const upliftLoginAccept = "text/html,image/gif,image/jpeg,image/png,*/*"
 
 // upliftSIDCookieName は bbs.cgi がメンバーシップ SID を期待する cookie やで（2025-03-24 の開発者通知によるんや）。
 const upliftSIDCookieName = "sid"
 
 const (
-	// upliftSessionTTL は、再ログインする前にログインを信頼する時間の上限やで。観測されたログイン寿命は
-	// だいたい1日や。その半分やったら、頻繁にログインせんと余裕が保てるんやで。
+	// upliftSessionTTL は再ログイン前にセッションを信頼する上限やで。
+	// 観測された寿命はだいたい1日やから、その半分の12時間にしとる。
 	upliftSessionTTL = 12 * time.Hour
 	// upliftLoginBackoff は失敗後のログイン試行間の最小間隔やで。新しく発行された SID が既に拒否された後に再ログインする前の間隔でもあるんや。
 	// ログインエンドポイントは繰り返しをスロットルするし、投稿がログインループに化けたら絶対あかんからやで。
@@ -82,17 +66,19 @@ const (
 	// 自身の予算を少なくともこれだけ保持するんや。せやから遅いログインは投稿を未登録へ劣化させることはできても、期限で失敗させることは決してできんのやで。
 	upliftPostReserve = 3 * time.Second
 	// upliftLoginAttempts はログインやり取り1回の試行回数を制限するんやで。エンドポイントは最初の試行に 405 で答えてリトライを受け付けることがあるんや。参照クライアントは 405 をリトライするんや。405 だけやで。せやからやり取りも同じことをするんや。合計でこの回数までやで。
-	upliftLoginAttempts = 3
-	// upliftLoginRetryWait は 405 リトライの間隔やで。参照クライアントの1秒の休止に合わせとるんや。
+	upliftLoginAttempts  = 3
 	upliftLoginRetryWait = time.Second
 	// maxLoginResponseSize は、接続を落とす前にログインレスポンスボディをどれだけ排出するかの上限やで。ボディ
 	// 自身は決して読まへんのや。セッションは cookie として届くからな。これは排出を制限するだけやで。
 	maxLoginResponseSize = 64 << 10
 )
 
-// errUpliftLogin は login() が返す唯一のエラーやで。わざわざ静的にしとるんや。トランスポートエラーは
-// ログイン URL を運ぶかもしれんし、レスポンスボディはアカウントのメールアドレスを映すかもしれんのや。どっちもログ行やエラー表面に届いたらあかんのやで。認証情報の値自身は決してエラーやログ出力の一部になることはあらへんのや。
-var errUpliftLogin = errors.New("uplift login did not yield a session id")
+var (
+	// errUpliftLogin は login() が返す唯一のエラーやで。わざわざ静的にしとるんや。トランスポートエラーは
+	// ログイン URL を運ぶかもしれんし、レスポンスボディはアカウントのメールアドレスを映すかもしれんのや。どっちもログ行やエラー表面に届いたらあかんのやで。認証情報の値自身は決してエラーやログ出力の一部になることはあらへんのや。
+	errUpliftLogin            = errors.New("uplift login did not yield a session id")
+	errUpliftBudgetOrCanceled = errors.New("uplift: caller canceled or insufficient budget")
+)
 
 // UpliftConfig は運営者の UPLIFT 設定を運ぶんやで。pkg/config が環境変数から取得するんや。Email+Password が
 // ログインフローを有効にするんや。SID だけやったら、運営者が自分で取得したセッション ID を提供するんや（その場合はログインは試行せんのやで）。
@@ -107,6 +93,8 @@ type UpliftConfig struct {
 // Uplift は投稿サービス向けの UPLIFT セッションプロバイダやで。
 // 認証情報はメモリ上にだけ住むんや。それらが生む SID は、投稿セッションの残りと同じように投稿 cookie jar に乗るんやで。ゼロ値は使えへんのや。NewUplift で構築してや。
 type Uplift struct {
+	authSession
+
 	email        string
 	password     string
 	staticSID    string
@@ -114,18 +102,7 @@ type Uplift struct {
 	loginReferer string
 	userAgent    string
 
-	client *http.Client // nil やったらデフォルトクライアントやで。loginClient がやり取りの cookie jar でそれを整えるんや
-
-	// テスト用の継ぎ目やで。時計とペーシングのつまみや。
-	now          func() time.Time
-	sessionTTL   time.Duration
-	loginBackoff time.Duration
-
-	mu           sync.Mutex
-	sid          string        // ログインで取得した最後の SID やで
-	sidAt        time.Time     // sid を取得した時刻やで
-	retryAfter   time.Time     // この瞬間まではログイン試行はせんのやで
-	loginInflight chan struct{} // ログイン I/O 中に mu を握りっぱなしにせんための待機チャネルや
+	client *http.Client // nil やったらデフォルトクライアントやで
 }
 
 // NewUplift はプロバイダを構築するんやで。設定がセッションを生めんかったら nil を返すんや（静的 SID が無くて、認証情報が両方揃っとらん場合や）。呼び出し側は nil を「UPLIFT オフ」として扱うんやで。何も設定されとらん場合の状態も同じや。
@@ -145,18 +122,19 @@ func NewUplift(cfg UpliftConfig) *Uplift {
 		loginReferer = parsed.Scheme + "://" + parsed.Host + "/login"
 	}
 	return &Uplift{
+		authSession: authSession{
+			now:          time.Now,
+			sessionTTL:   upliftSessionTTL,
+			loginBackoff: upliftLoginBackoff,
+		},
 		email:        cfg.Email,
 		password:     cfg.Password,
 		staticSID:    cfg.SID,
 		loginURL:     loginURL,
 		loginReferer: loginReferer,
-		now:          time.Now,
-		sessionTTL:   upliftSessionTTL,
-		loginBackoff: upliftLoginBackoff,
 	}
 }
 
-// Enabled は、このプロバイダがそもそもセッションを生成できるかどうかを返すんやで。nil プロバイダは無効や。
 func (u *Uplift) Enabled() bool {
 	return u != nil && (u.staticSID != "" || (u.email != "" && u.password != ""))
 }
@@ -170,7 +148,7 @@ func (u *Uplift) loginClient() (*http.Client, http.CookieJar) {
 		if len(via) >= 10 {
 			return errUpliftLogin
 		}
-		if req.URL == nil || req.URL.User != nil || (req.URL.Scheme != "https" && !isLoopbackHost(req.URL.Hostname())) {
+		if req.URL == nil || req.URL.User != nil || (req.URL.Scheme != "https" && !safehttp.IsLoopbackHost(req.URL.Hostname())) {
 			return errUpliftLogin
 		}
 		// 307/308 等でパスワード入り POST ボディが他ホストへ転送されるのを防ぐで。
@@ -204,8 +182,6 @@ func (u *Uplift) ua() string {
 
 // session は現在のメンバーシップ SID を返すんやで。無い場合かキャッシュしたもんが古くなっとったら、まずログインするんや。ok は
 // 今まさに利用できるセッションが無い場合に false や（ログインが失敗したか、試行がペーシングされとる場合や）。呼び出し側はその場合、メンバーシップセッションなしで投稿するんやで。UPLIFT 以前とまったく一緒や。環境からの静的 SID はログインが要らへんし、このプロバイダの視点では決して期限切れにならへんのやで。
-var errUpliftBudgetOrCanceled = errors.New("uplift: caller canceled or insufficient budget")
-
 func (u *Uplift) session(ctx context.Context) (sid string, ok bool) {
 	if !u.Enabled() {
 		return "", false
@@ -213,70 +189,7 @@ func (u *Uplift) session(ctx context.Context) (sid string, ok bool) {
 	if u.staticSID != "" {
 		return u.staticSID, true
 	}
-	for {
-		u.mu.Lock()
-		now := u.now()
-		if u.sid != "" && now.Sub(u.sidAt) < u.sessionTTL {
-			sid := u.sid
-			u.mu.Unlock()
-			return sid, true
-		}
-		if now.Before(u.retryAfter) {
-			u.mu.Unlock()
-			return "", false
-		}
-		if wait := u.loginInflight; wait != nil {
-			u.mu.Unlock()
-			select {
-			case <-wait:
-				continue
-			case <-ctx.Done():
-				return "", false
-			}
-		}
-		done := make(chan struct{})
-		u.loginInflight = done
-		u.mu.Unlock()
-
-		return u.runLogin(ctx, done)
-	}
-}
-
-func (u *Uplift) runLogin(ctx context.Context, done chan struct{}) (string, bool) {
-	completed := false
-	defer func() {
-		if !completed {
-			u.mu.Lock()
-			if u.loginInflight == done {
-				u.loginInflight = nil
-			}
-			close(done)
-			u.mu.Unlock()
-		}
-	}()
-
-	sid, err := u.login(ctx)
-
-	u.mu.Lock()
-	u.loginInflight = nil
-	if err != nil {
-		// ローカルの ctx キャンセルや残予算不足はサーバー障害やないから
-		// 10 分間のバックオフには入れへんで。
-		if !errors.Is(err, errUpliftBudgetOrCanceled) && ctx.Err() == nil {
-			u.retryAfter = u.now().Add(u.loginBackoff)
-			log.Printf("post uplift: ログインに失敗したわ。メンバーシップセッションなしで投稿するで")
-		}
-		close(done)
-		completed = true
-		u.mu.Unlock()
-		return "", false
-	}
-	u.sid = sid
-	u.sidAt = u.now()
-	close(done)
-	completed = true
-	u.mu.Unlock()
-	return sid, true
+	return u.acquire(ctx, nil, u.login, errUpliftBudgetOrCanceled, "post uplift: ログインに失敗したわ。メンバーシップセッションなしで投稿するで")
 }
 
 // invalidate は拒否された SID (rejected) が現在キャッシュ中の SID と一致する
@@ -288,14 +201,7 @@ func (u *Uplift) invalidate(rejected string) {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if rejected != "" && u.sid != rejected {
-		return
-	}
-	if u.sid != "" && u.now().Sub(u.sidAt) < u.loginBackoff {
-		u.retryAfter = u.sidAt.Add(u.loginBackoff)
-	}
-	u.sid = ""
-	u.sidAt = time.Time{}
+	u.invalidateTokenLocked(rejected)
 }
 
 // login は UPLIFT ログインエンドポイントに対して認証情報のやり取りを1回やって、それが生むセッション ID を返すんやで。やり取りは
@@ -316,30 +222,16 @@ func (u *Uplift) invalidate(rejected string) {
 // 2つのガードが構築自体でやり取りを安全に保つんやで。認証情報は非ループバックホストへの平文接続では決して POST せんのや（UPLIFT_LOGIN_URL のタイプミスがパスワードを漏らせたらあかんからや）。呼び出し側が期限の下で走っとる場合 ― 投稿がそうや ― ログインは投稿に自身の予備を残す予算だけを保持するんや。それすら利用できんかったら一切試行せんのやで。
 func (u *Uplift) login(ctx context.Context) (string, error) {
 	loginURL, err := url.Parse(u.loginURL)
-	if err != nil ||
-		(loginURL.Scheme != "https" && !isLoopbackHost(loginURL.Hostname())) {
+	if err != nil || (loginURL.Scheme != "https" && !safehttp.IsLoopbackHost(loginURL.Hostname())) {
 		return "", errUpliftLogin
 	}
-
-	timeout := upliftLoginTimeout
-	if deadline, ok := ctx.Deadline(); ok {
-		remaining := time.Until(deadline)
-		if remaining <= upliftPostReserve {
-			return "", errUpliftBudgetOrCanceled
-		}
-		if budget := remaining - upliftPostReserve; budget < timeout {
-			timeout = budget
-		}
+	ctx, cancel, err := computeLoginBudget(ctx, upliftLoginTimeout, upliftPostReserve, errUpliftBudgetOrCanceled)
+	if err != nil {
+		return "", err
 	}
-	if ctx.Err() != nil {
-		return "", errUpliftBudgetOrCanceled
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	form := "usr=" + url.QueryEscape(u.email) +
-		"&pwd=" + url.QueryEscape(u.password) + "&log="
-
+	form := "usr=" + url.QueryEscape(u.email) + "&pwd=" + url.QueryEscape(u.password) + "&log="
 	client, jar := u.loginClient()
 	for attempt := 1; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.loginURL, strings.NewReader(form))

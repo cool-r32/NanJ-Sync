@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="{{.Theme}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>板出せんかったわ</title>
+  {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; background: #fbf6ee; color: #1d1a17; }
+    .shell { width: min(880px, calc(100% - 20px)); margin: 24px auto; }
+    /* .warn の直書き色は削除した（§2.6.2 の注記）：この
+       テンプレートは themeStyleHTML を含むため、ベースの
+       .warn 規則が効く。ベースは padding を決めないため、
+       padding だけ残す。戻るリンクは nav.links に統一（§2.4.4）。
+       a の色は統一性レビュー F4 で直書きティールをやめて
+       --accent-strong にした（実際に勝つのは nav.links a の
+       ベース規則で、計算スタイルは変わらへん）。
+       ホームリンクの文言は統一性レビュー F15 の定義
+       （← は来た画面への帰還にだけ付ける）で ← なしにした：
+       エラー画面は来た画面が特定できず、帰還やないためや。 */
+    .warn { padding: 12px 16px; }
+    a { color: var(--accent-strong); font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <nav class="links"><a href="/">お気に入り一覧やで</a></nav>
+    <div class="warn"><p><strong>{{.Message}}</strong></p></div>
+  </main>
+</body>
+</html>

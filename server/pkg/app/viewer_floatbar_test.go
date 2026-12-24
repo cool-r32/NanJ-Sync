@@ -489,3 +489,41 @@ func TestHandleThreadViewFloatingBarUnreadLinks(t *testing.T) {
 		t.Fatal("bar for C should have no next-unread link")
 	}
 }
+
+// iOS WebKit で #bottom へのフラグメントジャンプが効かない場合があるため、
+// フロートバーの「↑ 先頭や」「↓ 末尾や」はクリック時に JS で文書先頭・末尾へ
+// 即時スクロールするで。従来の #top / #bottom マーカーと href はそのまま維持する。
+func TestFloatingBarTopBottomScrollScript(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	srv.dat = stubDatFetcher{result: sampleDatResult()}
+	seedViewerThread(t, srv)
+
+	for _, path := range []string{
+		"/thread?url=" + viewerThreadURL,
+		"/thread?url=" + viewerThreadURL + "&view=tree",
+	} {
+		body := getThreadView(t, srv, path)
+		for _, marker := range []string{
+			`bar.addEventListener('click',`,
+			`a[href="#top"], a[href="#bottom"]`,
+			`event.preventDefault();`,
+			`window.scrollTo(0, 0);`,
+			`doc.scrollHeight`,
+			`window.scrollTo(0, maxY);`,
+			`<a href="#top">↑ 先頭や</a>`,
+			`<a href="#bottom">↓ 末尾や</a>`,
+			`<h1 id="top">`,
+			`<span id="bottom"></span>`,
+		} {
+			if !strings.Contains(body, marker) {
+				t.Errorf("%s: viewer HTML missing %q", path, marker)
+			}
+		}
+		if strings.Contains(body, "behavior: 'smooth'") || strings.Contains(body, `behavior: "smooth"`) {
+			t.Errorf("%s: top/bottom scroll must jump immediately without smooth behavior", path)
+		}
+	}
+}

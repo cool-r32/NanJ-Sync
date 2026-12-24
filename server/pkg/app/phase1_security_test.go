@@ -176,9 +176,9 @@ func TestSuperAdminRateLimitedAndIPv6PrefixCap(t *testing.T) {
 	for i := 0; i < authFailMaxBuckets+50; i++ {
 		srv.recordAuthFailure(fmt.Sprintf("198.51.100.%d_%d", i%256, i))
 	}
-	srv.authFailMu.Lock()
-	n := len(srv.authFails)
-	srv.authFailMu.Unlock()
+	srv.authFail.mu.Lock()
+	n := len(srv.authFail.fails)
+	srv.authFail.mu.Unlock()
 	if n > authFailMaxBuckets {
 		t.Fatalf("authFails size = %d, want <= %d", n, authFailMaxBuckets)
 	}

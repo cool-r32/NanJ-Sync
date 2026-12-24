@@ -84,6 +84,12 @@ type DonguriSettings struct {
 // store.ValidUsername と同じ形に保つことやで。
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`)
 
+// ValidUsername はユーザー名として使える形かどうかを返すんや。
+// ユーザー作成時 (管理画面) と環境変数パース時の両方で使う単一定義やで。
+func ValidUsername(username string) bool {
+	return usernamePattern.MatchString(username)
+}
+
 // EnvSuffix はユーザー名を環境変数接尾辞の形に落とすんや:
 // 大文字化して、環境変数名に使えん "-" は "_" に替えるで
 // (UPLIFT_EMAIL_<USERNAME> 形式や)。注意や: "a-b" と "a_b" は
@@ -172,20 +178,10 @@ func Load() (Config, error) {
 		DailyLimit: 999,
 	}
 
-	cfg.DatCachePath = os.Getenv("MONASYNC_DAT_CACHE_PATH")
-	if cfg.DatCachePath == "" {
-		cfg.DatCachePath = filepath.Join(filepath.Dir(cfg.DBPath), "dat_cache.db")
-	}
-
-	cfg.ThumbCachePath = os.Getenv("MONASYNC_THUMB_CACHE_PATH")
-	if cfg.ThumbCachePath == "" {
-		cfg.ThumbCachePath = filepath.Join(filepath.Dir(cfg.DBPath), "thumb_cache.db")
-	}
-
-	cfg.PostCookiePath = os.Getenv("MONASYNC_POST_COOKIE_PATH")
-	if cfg.PostCookiePath == "" {
-		cfg.PostCookiePath = filepath.Join(filepath.Dir(cfg.DBPath), "post_cookies.json")
-	}
+	dbDir := filepath.Dir(cfg.DBPath)
+	cfg.DatCachePath = valueOrDefault("MONASYNC_DAT_CACHE_PATH", filepath.Join(dbDir, "dat_cache.db"))
+	cfg.ThumbCachePath = valueOrDefault("MONASYNC_THUMB_CACHE_PATH", filepath.Join(dbDir, "thumb_cache.db"))
+	cfg.PostCookiePath = valueOrDefault("MONASYNC_POST_COOKIE_PATH", filepath.Join(dbDir, "post_cookies.json"))
 
 	cfg.UpliftEmail = os.Getenv("UPLIFT_EMAIL")
 	cfg.UpliftPassword = os.Getenv("UPLIFT_PASSWORD")
@@ -213,7 +209,7 @@ func Load() (Config, error) {
 	if cfg.User == "" || cfg.Password == "" {
 		return Config{}, fmt.Errorf("MONASYNC_USER and MONASYNC_PASSWORD are required")
 	}
-	if !usernamePattern.MatchString(cfg.User) {
+	if !ValidUsername(cfg.User) {
 		return Config{}, fmt.Errorf("MONASYNC_USER %q is not a valid username (letters, digits, _ and -, up to 32 chars, starting with a letter or digit)", cfg.User)
 	}
 

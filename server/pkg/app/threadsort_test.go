@@ -69,7 +69,7 @@ func TestFreshPollReloadHasEditModeGuard(t *testing.T) {
 	seedNeighborThreads(t, srv)
 
 	// 新着チェックが走っとる状態の一覧や。
-	srv.fresh = map[string]freshCheckStatus{
+	srv.fresh.status = map[string]freshCheckStatus{
 		"user": {Running: true, Total: 3, Checked: 1},
 	}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

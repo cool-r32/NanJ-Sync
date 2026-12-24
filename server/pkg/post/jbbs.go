@@ -1,18 +1,12 @@
 package post
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
-
-	"golang.org/x/text/encoding/japanese"
-	"golang.org/x/text/transform"
 
 	"github.com/romtenma/monasync/pkg/dat"
 )
@@ -40,102 +34,20 @@ import (
 // 5ch 向けに既にやっとる中継と一緒や。cookie jar は共有やで。cookie は
 // ホストをキーにしとるから、JBBS セッションは 5ch セッションと
 // 同じ本番ボリュームのファイルに永続化されるんやで。
-
-// SupportedShitarabaThreadURL は、スレッド URL がこのモジュールで投稿できる
-// したらば形式かどうかを返すんやで。jbbs.shitaraba.net 上の read.cgi URL で、
-// 数字の板 ID とスレッドキーを持つやつや。DAT 層が取得するのと
-// 同じ形やで（dat.ParseShitarabaURL や）。
 func SupportedShitarabaThreadURL(threadURL string) bool {
 	_, ok := dat.ParseShitarabaURL(threadURL)
 	return ok
 }
 
-// PostableThreadURL は、サービスがそのスレッド URL へそもそも投稿できるかどうかを返すんやで。
-// 5ch 形式（SupportedThreadURL）か、したらば形式
-// （SupportedShitarabaThreadURL）やったら投稿できるんや。WebUI は
-// これを使って、スレッドページに 書き込み リンクを出すかどうかと、
-// 投稿エンドポイントがその URL を受け付けるかどうかを決めとるんやで。
 func PostableThreadURL(threadURL string) bool {
 	return SupportedThreadURL(threadURL) || SupportedShitarabaThreadURL(threadURL)
 }
 
-// writeCGIURL は、パース済みの位置からスレッドの write.cgi エンドポイントを組み立てるんやで。
 func writeCGIURL(loc dat.ShitarabaLocation) string {
 	return loc.Scheme + "://" + loc.Host + "/bbs/write.cgi/" +
 		loc.Category + "/" + loc.Board + "/" + loc.Key + "/"
 }
 
-// readCGIURL は、パース済みの位置から正規のスレッド URL を再構築するんやで
-// （保存されとる URL を正規化したもんや）。
-func readCGIURL(loc dat.ShitarabaLocation) string {
-	return loc.Scheme + "://" + loc.Host + "/bbs/read.cgi/" +
-		loc.Category + "/" + loc.Board + "/" + loc.Key + "/"
-}
-
-// EncodeEUCJP は UTF-8 テキストを EUC-JP バイト列へ変換するんやで。JBBS の
-// ワイヤーエンコーディングや。EncodeSJIS と同じで、EUC-JP で
-// 表現できんルーンは、変換を中断せんと '?' に置き換えるんやで。
-func EncodeEUCJP(value string) ([]byte, error) {
-	value = jisVariantReplacer.Replace(value)
-	encoded, _, err := transform.String(japanese.EUCJP.NewEncoder(), value)
-	if err == nil {
-		return []byte(encoded), nil
-	}
-	var buf bytes.Buffer
-	for _, r := range value {
-		encodedRune, _, err := transform.String(japanese.EUCJP.NewEncoder(), string(r))
-		if err != nil {
-			fmt.Fprintf(&buf, "&#%d;", r)
-			continue
-		}
-		buf.WriteString(encodedRune)
-	}
-	return buf.Bytes(), nil
-}
-
-// decodeEUCJP は write.cgi レスポンスボディを UTF-8 へ変換するんやで。
-func decodeEUCJP(raw []byte) string {
-	decoded, _, err := transform.String(japanese.EUCJP.NewDecoder(), string(raw))
-	if err != nil {
-		return string(raw)
-	}
-	return decoded
-}
-
-// encodeFormEUC は encodeForm の Shift_JIS の代わりに EUC-JP を使う版やで。
-// 各名前と値をまず EUC-JP エンコードして、それから
-// パーセントエンコードするんや。指定されたフィールド順序でやで。
-func encodeFormEUC(fields []formField) ([]byte, error) {
-	var buf bytes.Buffer
-	for i, field := range fields {
-		if i > 0 {
-			buf.WriteByte('&')
-		}
-		name, err := escapeEUC(field.Name)
-		if err != nil {
-			return nil, err
-		}
-		value, err := escapeEUC(field.Value)
-		if err != nil {
-			return nil, err
-		}
-		buf.WriteString(name)
-		buf.WriteByte('=')
-		buf.WriteString(value)
-	}
-	return buf.Bytes(), nil
-}
-
-func escapeEUC(value string) (string, error) {
-	encoded, err := EncodeEUCJP(value)
-	if err != nil {
-		return "", err
-	}
-	return url.QueryEscape(string(encoded)), nil
-}
-
-// postJBBS はしたらばスレへの最初の投稿を送信するんやで。Post は
-// 既に URL を dat.ParseShitarabaURL で照合済みやで。
 func (s *Service) postJBBS(ctx context.Context, threadURL string, loc dat.ShitarabaLocation, name, mail, message string) (*Result, error) {
 	// フィールド順序は、専用ブラウザが送る板自身の投稿フォームに従うんやで
 	// （BBS、KEY、DIR、TIME、submit、
@@ -150,7 +62,7 @@ func (s *Service) postJBBS(ctx context.Context, threadURL string, loc dat.Shitar
 		{Name: "MAIL", Value: mail},
 		{Name: "MESSAGE", Value: message},
 	}
-	return s.submitJBBS(ctx, threadURL, writeCGIURL(loc), readCGIURL(loc), fields)
+	return s.submitJBBS(ctx, threadURL, writeCGIURL(loc), loc.ThreadURL(loc.Key), fields)
 }
 
 // submitJBBS は write.cgi への POST を1回やって、レスポンスを
@@ -168,28 +80,11 @@ func (s *Service) submitJBBS(ctx context.Context, threadURL, target, referer str
 	if err != nil {
 		return nil, fmt.Errorf("encode post form: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	resp, raw, err := s.doFormPost(ctx, s.httpClient(), target, referer, body, "write.cgi")
 	if err != nil {
-		return nil, fmt.Errorf("build post request: %w", err)
+		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("User-Agent", s.userAgent())
-	req.Header.Set("Referer", referer)
-
-	resp, err := s.httpClient().Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("post to write.cgi: %w", err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-	if err != nil {
-		return nil, fmt.Errorf("read write.cgi response: %w", err)
-	}
-	if len(raw) > maxResponseSize {
-		return nil, fmt.Errorf("write.cgi response exceeds %d bytes", maxResponseSize)
-	}
-	result := s.classifyJBBS(threadURL, target, resp, decodeEUCJP(raw), fields)
-	// 書き込み履歴 (WishList 18) の抜粋用や (5ch 側と同じ理由で)
+	result := s.classifyJBBS(threadURL, target, resp, dat.DecodeEUCJP(raw), fields)
 	result.PostedBody = postedBody(fields)
 	return result, nil
 }
@@ -241,21 +136,9 @@ func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, pa
 		return &Result{Kind: KindError, ThreadURL: threadURL, Message: classifyJBBSError(page), Detail: excerptText(page)}
 	}
 
+	const confirmPrompt = "したらばの書き込み確認画面が出たで。内容を見て、ボタンを押してや"
 	if confirmation, ok := extractWriteConfirmation(page, target); ok {
-		token, err := s.storePending(threadURL, confirmation, true, false, false, nil)
-		if err == nil {
-			return &Result{
-				Kind:      KindConfirmation,
-				ThreadURL: threadURL,
-				Message:   "したらばの書き込み確認画面が出たで。内容を見て、ボタンを押してや",
-				Confirmation: &Confirmation{
-					Token:       token,
-					BodyHTML:    confirmation.bodyHTML,
-					SubmitLabel: confirmation.submitLabel,
-				},
-			}
-		}
-		return &Result{Kind: KindError, ThreadURL: threadURL, Message: "確認画面を中継できんかったわ。もう一回やってや"}
+		return s.buildConfirmationResult(threadURL, confirmation, true, false, false, nil, confirmPrompt)
 	}
 
 	// 自分では送信可能なフォームを持たん確認ページや。
@@ -272,20 +155,7 @@ func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, pa
 			bodyHTML:    confirmationBody(page),
 			submitLabel: "書き込む",
 		}
-		token, err := s.storePending(threadURL, fallback, true, false, false, nil)
-		if err == nil {
-			return &Result{
-				Kind:      KindConfirmation,
-				ThreadURL: threadURL,
-				Message:   "したらばの書き込み確認画面が出たで。内容を見て、ボタンを押してや",
-				Confirmation: &Confirmation{
-					Token:       token,
-					BodyHTML:    fallback.bodyHTML,
-					SubmitLabel: fallback.submitLabel,
-				},
-			}
-		}
-		return &Result{Kind: KindError, ThreadURL: threadURL, Message: "確認画面を中継できんかったわ。もう一回やってや"}
+		return s.buildConfirmationResult(threadURL, fallback, true, false, false, nil, confirmPrompt)
 	}
 
 	if strings.Contains(page, "書きこみました") || strings.Contains(page, "2ch_X:true") {
@@ -295,9 +165,6 @@ func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, pa
 	return &Result{Kind: KindError, ThreadURL: threadURL, Message: classifyJBBSError(page), Detail: excerptText(page)}
 }
 
-// jbbsConfirmationSignal は、write.cgi ページが cookie 確認画面として
-// 自分を提示しとるかどうかを返すんやで。専用クライアントがキーにするシグナルで判断するんや。
-// 書き込み確認 タイトルか、ボディ内の <!-- 2ch_X:cookie --> マーカーやで。
 func jbbsConfirmationSignal(page string) bool {
 	if strings.Contains(page, "2ch_X:cookie") {
 		return true
@@ -330,31 +197,10 @@ func classifyJBBSError(page string) string {
 	}
 }
 
-// extractWriteConfirmation は write.cgi 向けの extractConfirmation の双子やで。
-// action が write.cgi へ POST する最初のフォームを見つけて、解決済み action、
-// ボタン押下が送信するはずの順序付きフィールド、表示用のボディ
-// コンテンツへ分割するんや。ページが write.cgi フォームを載せてへんかったら ok は false や。
-// つまり確認ページやあらへんってことやで。
 func isWriteCGIPath(p string) bool {
 	return strings.HasPrefix(strings.ToLower(p), "/bbs/write.cgi/") || strings.HasSuffix(strings.ToLower(p), "/write.cgi")
 }
 
 func extractWriteConfirmation(page, baseURL string) (*extractedConfirmation, bool) {
-	base, err := url.Parse(baseURL)
-	if err != nil {
-		return nil, false
-	}
-	for _, form := range extractHTMLForms(page) {
-		action, ok := validateSameHostAction(base, form.action, isWriteCGIPath)
-		if !ok {
-			continue
-		}
-		return &extractedConfirmation{
-			action:      action,
-			fields:      form.fields,
-			bodyHTML:    confirmationBody(page),
-			submitLabel: form.submitLabel,
-		}, true
-	}
-	return nil, false
+	return extractConfirmationForm(page, baseURL, isWriteCGIPath)
 }

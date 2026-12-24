@@ -1,7 +1,7 @@
 package app
 
 import (
-	"encoding/json"
+	_ "embed"
 	"html/template"
 	"log"
 	"net/http"
@@ -89,255 +89,19 @@ func bbsMenuSlots(stored string) []bbsMenuSlot {
 // 無くなったからな。設定は POST /settings で編集する;
 // 隠しの return 欄が、保存後のリダイレクトをリストやなく
 // ここへ戻すんや
-var settingsPageTmpl = template.Must(template.New("settings-page").Parse(`<!DOCTYPE html>
-<html lang="ja" data-theme="{{.Theme}}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>なんJ Sync — 設定やで</title>
-  {{.FontStyle}}` + themeStyleHTML + `
-  <style>
-    :root {
-      color-scheme: light;
-      --paper: rgba(255, 251, 245, 0.92);
-      --ink: #1d1a17;
-      --muted: #6b6258;
-      --line: rgba(77, 57, 36, 0.14);
-      --accent: #0f766e;
-      --accent-strong: #115e59;
-      --shadow: 0 24px 60px rgba(69, 44, 23, 0.12);
-    }
+//
+//go:embed templates/settings.html
+var rawSettingsPageTmpl string
 
-    * { box-sizing: border-box; }
+var settingsPageTmpl = template.Must(template.New("settings-page").Parse(buildSettingsPageTemplate()))
 
-    body {
-      margin: 0;
-      min-height: 100vh;
-      padding-bottom: 88px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif;
-      color: var(--ink);
-      background:
-        radial-gradient(circle at top left, rgba(15, 118, 110, 0.18), transparent 26%),
-        linear-gradient(160deg, #fbf6ee 0%, #f3e6d6 52%, #efe3d7 100%);
-    }
-
-    /* .shell・h1・.notice・.save-button と @media (max-width: 760px)
-       の .shell のページ規則は削除した（§2.6.2）：ベース
-       （theme.go）が同じ項目を決めており、ページ側は負けて
-       いた／重なっていたためや。.save-button はベースの
-       B 規則に移した。.panel は padding・罫だけ残す
-       （角・背景はベースが決める）。 */
-    .panel {
-      border: 1px solid var(--line);
-      padding: 18px;
-    }
-` + tabBarCSS + `  </style>
-</head>
-<body>
-  <main class="shell">
-    <!-- 誘導リンクも h1 の上の nav.links に置き、メッセージは
-         h1 の下にする（統一性レビュー F1・F12）：全ページの
-         上部構造は リンク → h1 → .sub → メッセージ の順で
-         統一する。設定には .sub が無い（同レビュー F11 の
-         意図的な例外）。 -->
-    {{if .IsAdmin}}<nav class="links"><a href="/settings/users">ユーザー管理やで（管理者だけや）</a></nav>{{end}}
-    <h1>設定やで</h1>
-    {{if .Message}}<p class="notice" id="settings-message">{{.Message}}</p>{{end}}
-    <section class="panel">
-      <form method="post" action="/settings">
-        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
-        <input type="hidden" name="return" value="settings">
-        <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer;">
-          <input type="checkbox" name="deletion_sync_enabled" value="1" {{if .DeletionSyncEnabled}}checked{{end}} style="margin-top: 4px;">
-          <span>
-            <strong>削除同期やで</strong><br>
-            <span style="color: var(--muted); font-size: 0.92rem;">
-              ON にすると、ある端末で消したお気に入りは、別の端末が同期したときに
-              「もう無い」と判断されて削除扱いになるで（同期 # が 0 やなくて、スレが1件以上送られてきた場合や）。
-              消えたスレは消えっぱなしやなくゴミ箱に入って、戻すこともできるで。
-              OFF（既定）やと、今まで通り無いスレは全部残るで。
-            </span>
-          </span>
-        </label>
-        <div style="margin-top: 18px;">
-          <strong>既定の表示やで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            全スレ共通の表示モードはこれ1つだけや。スレ画面の 通常表示やで / ツリー表示やで
-            の切り替えもこの同じ設定を書き換えるから、どのスレ開いても同じ表示になるで。
-          </span>
-          <div style="margin-top: 8px; display: flex; gap: 18px;">
-            <label style="display: flex; gap: 6px; align-items: center; cursor: pointer;">
-              <input type="radio" name="default_view" value="normal" {{if not .DefaultViewTree}}checked{{end}}>
-              <span>通常表示やで</span>
-            </label>
-            <label style="display: flex; gap: 6px; align-items: center; cursor: pointer;">
-              <input type="radio" name="default_view" value="tree" {{if .DefaultViewTree}}checked{{end}}>
-              <span>ツリー表示やで</span>
-            </label>
-          </div>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>フォントサイズやで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            この WebUI の全画面に効くサイズはこれ1つだけや。ページごとの設定はあらへん。
-            100% が標準で、5% 刻みで小さい方は 50% までやで。
-          </span>
-          <div style="margin-top: 8px; display: flex; gap: 10px; align-items: center;">
-            <input type="range" name="font_size" min="50" max="100" step="5" value="{{.FontSizePercent}}" oninput="document.getElementById('font-size-value').textContent = this.value + '%'" style="flex: 1; max-width: 280px;">
-            <output id="font-size-value">{{.FontSizePercent}}%</output>
-          </div>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>テーマやで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            この WebUI の全画面に効く見た目はこれ1つだけや。ページごとの設定はあらへん。
-            自動は端末の設定に合わせるで。
-          </span>
-          <div style="margin-top: 8px;">
-            <select id="theme-select" name="theme" style="font: inherit; padding: 6px 10px;">
-              {{range .ThemeChoices}}<option value="{{.Value}}"{{if eq .Value $.Theme}} selected{{end}}>{{.Label}}</option>{{end}}
-            </select>
-            <p id="effective-theme" style="color: var(--muted); font-size: 0.92rem; margin: 6px 0 0;"></p>
-          </div>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>画像サムネイルやで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            スレ本文の画像 URL の下にサムネイルを出すで。画像はこのサーバーが
-            中継するから、ブラウザが画像ホストへ直接繋ぐことはあらへん。
-            ChMate の「サムネイル・画像」「セーフモード」と同型の設定やで。
-          </span>
-          <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
-            <input type="checkbox" name="thumb_enabled" value="1" {{if .ThumbEnabled}}checked{{end}} style="margin-top: 4px;">
-            <span>サムネイルを表示するで</span>
-          </label>
-          <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
-            <input type="checkbox" name="thumb_mosaic" value="1" {{if .ThumbMosaic}}checked{{end}} style="margin-top: 4px;">
-            <span>
-              モザイクで伏せるで（セーフモードや）<br>
-              <span style="color: var(--muted); font-size: 0.92rem;">
-                ON（既定）やとぼかして出して、クリックで鮮明化、もう1回で原寸を開くで。
-              </span>
-            </span>
-          </label>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>スレを開いたときの新着チェックやで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            スレを開いたときに差分を取りに行くかどうかや。OFF（既定）やと保存しとる
-            dat だけ表示して、新着チェックは新着チェックボタンだけがやるで。
-            ON やと今まで通り、開くときに差分だけ取りに行くで。
-          </span>
-          <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
-            <input type="checkbox" name="check_fresh_on_open" value="1" {{if .CheckFreshOnOpen}}checked{{end}} style="margin-top: 4px;">
-            <span>スレを開いたときに新着チェックするで</span>
-          </label>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>連鎖あぼーんやで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            親レスが NG のとき、その子孫レスも一緒にあぼーんするかどうかや。
-            OFF（既定）やと親だけあぼーんして、子レスは残るで。ON やと親子ごとあぼーんするで。
-          </span>
-          <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
-            <input type="checkbox" name="ng_chain_aboon" value="1" {{if .NGChainAboon}}checked{{end}} style="margin-top: 4px;">
-            <span>連鎖あぼーんするで</span>
-          </label>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>bbsmenu の URL やで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            板が別サーバーへ引っ越したときと、メニューから板を探すときに見る BBS メニューや。
-            ChMate と同じで最大5件まで、上から順に見るで。
-            何も設定しとらん間は、1番目の欄に既定の https://menu.5ch.io/bbsmenu.html が出るし、
-            全部空にして保存したら既定に戻るで。http/https の URL として使えんもんは無視されるで。
-          </span>
-          {{range .BBSMenuSlots}}
-          <div style="margin-top: 8px;">
-            <label style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">{{.Label}}</label>
-            <input type="url" name="{{.Name}}" value="{{.Value}}" placeholder="https://menu.5ch.io/bbsmenu.html" style="font: inherit; width: 100%; max-width: 560px; padding: 8px 10px; border: 1px solid var(--line); background: var(--input-bg); color: inherit;">
-          </div>
-          {{end}}
-        </div>
-        <div style="margin-top: 12px;">
-          <button type="submit" class="save-button">保存するで</button>
-        </div>
-      </form>
-    </section>
-    <section class="panel" style="margin-top: 18px;">
-      <h2 style="margin: 0 0 8px; font-size: 1.1rem;">NG やで</h2>
-      <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">
-        NGワードは本文に部分一致、NG ID・NGネーム・NGワッチョイは完全一致で、あぼーん（「あぼーんやで」と表示）するで。
-        ワードとネームは別々に管理するから、ワードに「荒らし」を入れても名前の「荒らし太郎」は消えへんし、
-        ネームに「荒らし」を入れたらその名前の人だけが消えるで。ルールは最大200件までや。
-      </p>
-      <form method="post" action="/settings/ng/add" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
-        <select name="kind" style="font: inherit; padding: 6px 10px;">
-          <option value="word">ワード</option>
-          <option value="id">ID</option>
-          <option value="name">ネーム</option>
-          <option value="watchoi">ワッチョイ</option>
-        </select>
-        <input type="text" name="value" placeholder="NGにする言葉・ID・名前・ワッチョイ" style="font: inherit; flex: 1; min-width: 180px; padding: 8px 10px; border: 1px solid var(--line); background: var(--input-bg); color: inherit;">
-        <button type="submit" class="save-button">追加するで</button>
-      </form>
-      {{if .NGRules}}
-      <ul style="margin: 14px 0 0; padding: 0; list-style: none;">
-        {{range .NGRules}}
-        <li style="display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line);">
-          <span style="flex: 1;">{{if eq .Kind "word"}}ワード{{else if eq .Kind "id"}}ID{{else if eq .Kind "watchoi"}}ワッチョイ{{else}}ネーム{{end}}: {{.Value}}</span>
-          <form method="post" action="/settings/ng/delete">
-            <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
-            <input type="hidden" name="kind" value="{{.Kind}}">
-            <input type="hidden" name="value" value="{{.Value}}">
-            <button type="submit" class="delete-button">消すで</button>
-          </form>
-        </li>
-        {{end}}
-      </ul>
-      {{end}}
-    </section>
-` + forkCreditHTML() + `
-  </main>
-  {{.TabBar}}
-  <script>
-    // 一時的なお知らせ（設定のメッセージ）は 8秒たったらフェードして
-    // 消えるで。一覧・スレ画面のメッセージとおんなじ扱いや。
-    (() => {
-      ` + stripMessageQueryJS + `
-      const el = document.getElementById('settings-message');
-      if (!el) { return; }
-      setTimeout(() => {
-        el.style.transition = 'opacity 0.5s';
-        el.style.opacity = '0';
-        setTimeout(() => el.remove(), 500);
-      }, 8000);
-    })();
-    // 「自動」を選んどるとき、いまどっちに倒れとるか出すで。
-    // 「自動」は見た目が変わらへんこともあるから、保存値だけやと
-    // 「変わらんぞ」に見えるんや。select の現在値と端末の
-    // ダークモードの両方に追従させるで。
-    (() => {
-      const select = document.getElementById('theme-select');
-      const el = document.getElementById('effective-theme');
-      if (!select || !el) { return; }
-      const mq = window.matchMedia('(prefers-color-scheme: dark)');
-      const update = () => {
-        if (select.value !== 'auto') { el.textContent = ''; return; }
-        el.textContent = mq.matches ? 'いまはダークで表示しとるで' : 'いまはライトで表示しとるで';
-      };
-      select.addEventListener('change', update);
-      if (typeof mq.addEventListener === 'function') {
-        mq.addEventListener('change', update);
-      } else if (typeof mq.addListener === 'function') {
-        mq.addListener(update);
-      }
-      update();
-    })();
-  </script>
-</body>
-</html>`))
+func buildSettingsPageTemplate() string {
+	tmpl := normalizeLF(rawSettingsPageTmpl)
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
+	return replaceOnceOrPanic(tmpl, "/*__NOTICE_JS__*/", autoDismissNoticeJS("settings-message"))
+}
 
 // handleSettingsPage は設定画面を描くやつや (GET /settings)。
 // 保存済み設定を今の状態のまま見せるで
@@ -404,9 +168,7 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 	// 切り替えからも変わりうる) し、保存するで が古い値を
 	// 黙って書き戻すような固まったページはあかん — それに
 	// タブバーの未読合計も今の数字を保つで
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := settingsPageTmpl.Execute(w, settingsPageData{
+	renderHTML(w, http.StatusOK, true, settingsPageTmpl, settingsPageData{
 		Username:            username,
 		IsAdmin:             isAdminFromContext(r.Context()),
 		Message:             r.URL.Query().Get("message"),
@@ -424,9 +186,7 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		TabBar:              tabBarHTML(tabSettings, s.unreadTotal(r.Context(), username)),
 		FontStyle:           s.fontStyle(r.Context()),
 		CSRFToken:           csrfTokenFromContext(r),
-	}); err != nil {
-		log.Printf("設定画面描けんかったわ: %v", err)
-	}
+	}, "設定画面描けんかったわ")
 }
 
 // handleSettingsTheme は保存済みのテーマとフォントサイズを JSON で
@@ -448,10 +208,177 @@ func (s *Server) handleSettingsTheme(w http.ResponseWriter, r *http.Request) {
 		log.Printf("フォントサイズ設定取れんかったわ: %v", err)
 		percent = store.FontSizeDefaultPercent
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"theme":             s.themeName(r.Context()),
 		"font_size_percent": store.ClampFontSizePercent(percent),
 	})
+}
+
+func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		// 設定画面 (設定やんタブの行き先) が設定フォームの
+		// 住む唯一の場所や
+		s.handleSettingsPage(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+
+	username, ok := s.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+
+	enabled := r.FormValue("deletion_sync_enabled") == "1"
+	if err := s.store.SetDeletionSyncEnabled(r.Context(), username, enabled); err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		log.Printf("削除同期の設定保存できんかったわ: %v", err)
+		return
+	}
+
+	defaultTree := r.FormValue("default_view") == "tree"
+	if err := s.store.SetDefaultViewTree(r.Context(), username, defaultTree); err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		log.Printf("既定の表示の設定保存できんかったわ: %v", err)
+		return
+	}
+
+	// フォントサイズ欄は 5% 刻みのスライダーや (50〜100%、step 5);
+	// 欄が無い場合 (それより前のフォーム) は保存値をそのままにして、
+	// パースできん値も同じや — store は渡されたどんな数字も対応
+	// 範囲にクランプするで
+	fontPercent, err := s.store.FontSizePercent(r.Context(), username)
+	if err != nil {
+		log.Printf("フォントサイズ設定取れんかったわ: %v", err)
+		fontPercent = store.FontSizeDefaultPercent
+	}
+	if raw := strings.TrimSpace(r.FormValue("font_size")); raw != "" {
+		if parsed, perr := strconv.Atoi(raw); perr == nil {
+			if err := s.store.SetFontSizePercent(r.Context(), username, parsed); err != nil {
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+				log.Printf("フォントサイズ設定保存できんかったわ: %v", err)
+				return
+			}
+			fontPercent = store.ClampFontSizePercent(parsed)
+		}
+	}
+
+	// テーマ欄は light/dark/auto/hai の select や; 欄が無い場合
+	// (それより前のフォーム) は保存値をそのままにして、
+	// 知らん値も store が light へ正規化するで。灰は手動だけ、
+	// 自動はライト/ダークだけや
+	theme, err := s.store.Theme(r.Context(), username)
+	if err != nil {
+		log.Printf("テーマ設定取れんかったわ: %v", err)
+		theme = store.ThemeDefault
+	}
+	if raw := strings.TrimSpace(r.FormValue("theme")); raw != "" {
+		if err := s.store.SetTheme(r.Context(), username, raw); err != nil {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			log.Printf("テーマ設定保存できんかったわ: %v", err)
+			return
+		}
+		theme = store.NormalizeTheme(raw)
+	}
+
+	// 画像サムネイルとモザイクのチェックボックスや
+	// (WishList 13)。削除同期と同じで、欄が無い = OFF やで
+	// (チェックボックスは外すと送られてこへんからな)。
+	thumbEnabled := r.FormValue("thumb_enabled") == "1"
+	if err := s.store.SetThumbEnabled(r.Context(), username, thumbEnabled); err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		log.Printf("サムネイルの設定保存できんかったわ: %v", err)
+		return
+	}
+	thumbMosaic := r.FormValue("thumb_mosaic") == "1"
+	if err := s.store.SetThumbMosaic(r.Context(), username, thumbMosaic); err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		log.Printf("モザイクの設定保存できんかったわ: %v", err)
+		return
+	}
+
+	// スレを開いたときの新着チェックのチェックボックスや。
+	// 欄が無い = OFF やで (チェックボックスは外すと送られてこへんからな)。
+	checkFreshOnOpen := r.FormValue("check_fresh_on_open") == "1"
+	if err := s.store.SetCheckFreshOnOpen(r.Context(), username, checkFreshOnOpen); err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		log.Printf("開いたときの新着チェックの設定保存できんかったわ: %v", err)
+		return
+	}
+
+	// 連鎖あぼーんのチェックボックスや (WishList 22)。
+	// 欄が無い = OFF やで (チェックボックスは外すと送られてこへんからな)。
+	ngChainAboon := r.FormValue("ng_chain_aboon") == "1"
+	if err := s.store.SetNGChainAboon(r.Context(), username, ngChainAboon); err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		log.Printf("連鎖あぼーんの設定保存できんかったわ: %v", err)
+		return
+	}
+
+	deletionState := "OFF"
+	if enabled {
+		deletionState = "ON"
+	}
+	thumbState := "OFF"
+	if thumbEnabled {
+		thumbState = "ON"
+	}
+	mosaicState := "OFF"
+	if thumbMosaic {
+		mosaicState = "ON"
+	}
+	viewName := "通常表示やで"
+	if defaultTree {
+		viewName = "ツリー表示やで"
+	}
+	// bbsmenu URL は入力された通りに保存される (各スロットは
+	// trim して、スロット順に改行で連結); フェッチャは使う
+	// たびにエントリを検証して、使えるもんが残っとらんかったら
+	// 既定メニューにフォールバックするから、保存が板の引っ越し
+	// 解決を壊すことは絶対あらへん。
+	// スロット値は1行に収めなあかん: 保存リストは改行連結や
+	// から、1欄の中に改行が紛れ込んだら余分なメニューとして
+	// 表面化して、後の全スロットの初期表示がずれる — CR/LF は
+	// trim の前に剥がすで。
+	// リストより前のフォーム (WishList 04 の単一 bbsmenu_url
+	// 欄を送るやつ) はスロット1として読むから、古いページの
+	// 保存が黙ってリストを消すことはあらへんで
+	cleanSlot := func(value string) string {
+		value = strings.ReplaceAll(value, "\r", "")
+		value = strings.ReplaceAll(value, "\n", "")
+		return strings.TrimSpace(value)
+	}
+	slots := make([]string, 0, dat.MaxMenuURLs)
+	for i := 0; i < dat.MaxMenuURLs; i++ {
+		slots = append(slots, cleanSlot(r.FormValue(bbsMenuSlotName(i))))
+	}
+	if slots[0] == "" {
+		if legacy := cleanSlot(r.FormValue("bbsmenu_url")); legacy != "" {
+			slots[0] = legacy
+		}
+	}
+	if err := s.store.SetBBSMenuURLs(r.Context(), username, strings.Join(slots, "\n")); err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		log.Printf("bbsmenu URL の設定保存できんかったわ: %v", err)
+		return
+	}
+
+	message := "保存したで: 削除同期は " + deletionState + "、既定の表示は " + viewName +
+		"、フォントサイズは " + strconv.Itoa(fontPercent) + "%" +
+		"、テーマは " + themeLabel(theme) +
+		"、サムネイルは " + thumbState + "、モザイクは " + mosaicState + " やで"
+	// 設定画面のフォームは return=settings を持っとるから保存は
+	// その画面に戻る; それの無い post は元のリストへの
+	// リダイレクトのままやで
+	basePath := "/"
+	if r.FormValue("return") == "settings" {
+		basePath = "/settings"
+	}
+	redirectWithFlash(w, r, basePath, "message", message)
 }

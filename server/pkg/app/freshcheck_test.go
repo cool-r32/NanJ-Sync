@@ -331,14 +331,14 @@ func TestFreshResultShowsDBErrorCount(t *testing.T) {
 		return rec.Body.String()
 	}
 
-	srv.fresh = map[string]freshCheckStatus{
+	srv.fresh.status = map[string]freshCheckStatus{
 		"user": {EverRan: true, Total: 5, Checked: 5, WithNew: 1, Failed: 2, FailedDB: 1},
 	}
 	if body := getBody(); !strings.Contains(body, "うち 1 件は DB の問題やった") {
 		t.Fatalf("admin page should show the DB error count, got:\n%s", body)
 	}
 
-	srv.fresh = map[string]freshCheckStatus{
+	srv.fresh.status = map[string]freshCheckStatus{
 		"user": {EverRan: true, Total: 5, Checked: 5, WithNew: 1, Failed: 2, FailedDB: 0},
 	}
 	if body := getBody(); strings.Contains(body, "DB の問題") {

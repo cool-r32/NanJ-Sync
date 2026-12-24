@@ -2,7 +2,6 @@ package post
 
 import (
 	stdhtml "html"
-	"io"
 	"net/url"
 	"regexp"
 	"strings"
@@ -148,30 +147,6 @@ func nodeAttr(n *html.Node, key string) string {
 	return ""
 }
 
-func nodeHasAttr(n *html.Node, key string) bool {
-	for _, a := range n.Attr {
-		if strings.EqualFold(a.Key, key) {
-			return true
-		}
-	}
-	return false
-}
-
-func nodeText(n *html.Node) string {
-	var buf strings.Builder
-	var walk func(*html.Node)
-	walk = func(cur *html.Node) {
-		if cur.Type == html.TextNode {
-			buf.WriteString(cur.Data)
-		}
-		for c := cur.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
-		}
-	}
-	walk(n)
-	return buf.String()
-}
-
 type parsedHTMLForm struct {
 	action      string
 	fields      []formField
@@ -195,316 +170,334 @@ func extractHTMLForms(page string) []parsedHTMLForm {
 	return tokenizeHTMLForms(page, 0)
 }
 
+type formTokenizer struct {
+	z     *html.Tokenizer
+	depth int
+
+	forms      []parsedHTMLForm
+	cur        parsedHTMLForm
+	inForm     bool
+	submitSeen bool
+
+	templateDepth int
+
+	inTextarea   bool
+	textareaName string
+	textareaBuf  strings.Builder
+
+	inButton bool
+	btnType  string
+	btnName  string
+	btnValue string
+	btnBuf   strings.Builder
+
+	inSelect        bool
+	selectName      string
+	inOption        bool
+	optHasValue     bool
+	optValue        string
+	optSelected     bool
+	optBuf          strings.Builder
+	haveFirstOpt    bool
+	firstOptVal     string
+	haveSelectedOpt bool
+	selectedOptVal  string
+}
+
 func tokenizeHTMLForms(src string, depth int) []parsedHTMLForm {
-	z := html.NewTokenizer(strings.NewReader(src))
-
-	var forms []parsedHTMLForm
-	var cur parsedHTMLForm
-	inForm := false
-	submitSeen := false
-
-	templateDepth := 0
-
-	inTextarea := false
-	textareaName := ""
-	var textareaBuf strings.Builder
-
-	inButton := false
-	btnType := ""
-	btnName := ""
-	btnValue := ""
-	var btnBuf strings.Builder
-
-	inSelect := false
-	selectName := ""
-	inOption := false
-	optHasValue := false
-	optValue := ""
-	optSelected := false
-	var optBuf strings.Builder
-	haveFirstOpt := false
-	firstOptVal := ""
-	haveSelectedOpt := false
-	selectedOptVal := ""
-
-	finishOption := func() {
-		if !inOption {
-			return
-		}
-		val := optValue
-		if !optHasValue {
-			val = strings.TrimSpace(optBuf.String())
-		}
-		if !haveFirstOpt {
-			firstOptVal = val
-			haveFirstOpt = true
-		}
-		if optSelected && !haveSelectedOpt {
-			selectedOptVal = val
-			haveSelectedOpt = true
-		}
-		inOption = false
-		optHasValue = false
-		optValue = ""
-		optSelected = false
-		optBuf.Reset()
+	ft := &formTokenizer{
+		z:     html.NewTokenizer(strings.NewReader(src)),
+		depth: depth,
 	}
+	return ft.run()
+}
 
-	finishSelect := func() {
-		if !inSelect {
-			return
-		}
-		finishOption()
-		if selectName != "" {
-			if haveSelectedOpt {
-				cur.fields = append(cur.fields, formField{Name: selectName, Value: selectedOptVal})
-			} else if haveFirstOpt {
-				cur.fields = append(cur.fields, formField{Name: selectName, Value: firstOptVal})
-			}
-		}
-		inSelect = false
-		selectName = ""
-		haveFirstOpt = false
-		firstOptVal = ""
-		haveSelectedOpt = false
-		selectedOptVal = ""
-	}
-
-	finishTextarea := func() {
-		if !inTextarea {
-			return
-		}
-		if textareaName != "" {
-			cur.fields = append(cur.fields, formField{Name: textareaName, Value: textareaBuf.String()})
-		}
-		inTextarea = false
-		textareaName = ""
-		textareaBuf.Reset()
-	}
-
-	finishButton := func() {
-		if !inButton {
-			return
-		}
-		if btnType == "" || btnType == "submit" {
-			if !submitSeen {
-				submitSeen = true
-				label := strings.TrimSpace(btnBuf.String())
-				if label == "" {
-					label = btnValue
-				}
-				cur.submitLabel = label
-				if btnName != "" {
-					cur.fields = append(cur.fields, formField{Name: btnName, Value: btnValue})
-				}
-			}
-		}
-		inButton = false
-		btnType = ""
-		btnName = ""
-		btnValue = ""
-		btnBuf.Reset()
-	}
-
-	finishForm := func() {
-		if !inForm {
-			return
-		}
-		finishTextarea()
-		finishButton()
-		finishSelect()
-		if cur.submitLabel == "" {
-			cur.submitLabel = "書き込む"
-		}
-		forms = append(forms, cur)
-		cur = parsedHTMLForm{}
-		inForm = false
-		submitSeen = false
-	}
-
-	handleInput := func(tok html.Token) {
-		inputTypeVal, _ := tokenAttr(tok, "type")
-		inputType := strings.ToLower(strings.TrimSpace(inputTypeVal))
-		name, _ := tokenAttr(tok, "name")
-		value, _ := tokenAttr(tok, "value")
-		switch inputType {
-		case "submit", "image":
-			if !submitSeen {
-				submitSeen = true
-				cur.submitLabel = value
-				if name != "" {
-					cur.fields = append(cur.fields, formField{Name: name, Value: value})
-				}
-			}
-		case "button", "reset", "file":
-			// 送信対象外や
-		case "checkbox", "radio":
-			if _, checked := tokenAttr(tok, "checked"); checked && name != "" {
-				if value == "" {
-					value = "on"
-				}
-				cur.fields = append(cur.fields, formField{Name: name, Value: value})
-			}
-		default:
-			if name != "" {
-				cur.fields = append(cur.fields, formField{Name: name, Value: value})
-			}
-		}
-	}
-
+func (ft *formTokenizer) run() []parsedHTMLForm {
 	for {
-		tt := z.Next()
+		tt := ft.z.Next()
 		switch tt {
 		case html.ErrorToken:
-			finishForm()
-			if z.Err() == io.EOF {
-				return forms
-			}
-			return forms
-
+			ft.finishForm()
+			return ft.forms
 		case html.TextToken:
-			if templateDepth > 0 || !inForm {
-				continue
-			}
-			txt := string(z.Text())
-			switch {
-			case inTextarea:
-				textareaBuf.WriteString(txt)
-			case inButton:
-				btnBuf.WriteString(txt)
-			case inOption && !optHasValue:
-				optBuf.WriteString(txt)
-			}
-
+			ft.handleText()
 		case html.StartTagToken, html.SelfClosingTagToken:
-			tok := z.Token()
-			tag := strings.ToLower(tok.Data)
-
-			if tag == "template" {
-				if tt == html.StartTagToken {
-					templateDepth++
-				}
-				continue
+			if ft.handleStartTag(tt) {
+				return ft.forms
 			}
-			if templateDepth > 0 {
-				continue
-			}
-
-			// <script> は閉じタグ </script> まで飛ばす。ただし未閉じの孤立 <script> で
-			// 末尾まで飲み込んだ場合は、残余テキストを再トークン化してフォームを救うで。
-			if tag == "script" && tt == html.StartTagToken {
-				nextTT := z.Next()
-				if nextTT == html.TextToken {
-					rawAfter := string(z.Raw())
-					afterTextTT := z.Next()
-					if afterTextTT == html.ErrorToken && depth < 4 {
-						finishForm()
-						forms = append(forms, tokenizeHTMLForms(rawAfter, depth+1)...)
-						return forms
-					}
-					// 通常の </script> なら消費完了。
-				}
-				continue
-			}
-			if (tag == "style" || tag == "title") && tt == html.StartTagToken {
-				// rawtext 要素の本文と閉じタグをスキップするで。
-				if z.Next() == html.TextToken {
-					_ = z.Next()
-				}
-				continue
-			}
-
-			if tag == "form" {
-				finishForm()
-				action, _ := tokenAttr(tok, "action")
-				cur = parsedHTMLForm{action: action}
-				inForm = true
-				submitSeen = false
-				if tt == html.SelfClosingTagToken {
-					finishForm()
-				}
-				continue
-			}
-			if !inForm {
-				continue
-			}
-
-			switch tag {
-			case "input":
-				finishOption()
-				handleInput(tok)
-			case "textarea":
-				finishTextarea()
-				name, _ := tokenAttr(tok, "name")
-				if tt == html.SelfClosingTagToken {
-					if name != "" {
-						cur.fields = append(cur.fields, formField{Name: name, Value: ""})
-					}
-				} else {
-					inTextarea = true
-					textareaName = name
-					textareaBuf.Reset()
-				}
-			case "button":
-				finishButton()
-				tVal, _ := tokenAttr(tok, "type")
-				nVal, _ := tokenAttr(tok, "name")
-				vVal, _ := tokenAttr(tok, "value")
-				inButton = true
-				btnType = strings.ToLower(strings.TrimSpace(tVal))
-				btnName = nVal
-				btnValue = vVal
-				btnBuf.Reset()
-				if tt == html.SelfClosingTagToken {
-					finishButton()
-				}
-			case "select":
-				finishSelect()
-				name, _ := tokenAttr(tok, "name")
-				if tt == html.StartTagToken {
-					inSelect = true
-					selectName = name
-				}
-			case "option":
-				if inSelect {
-					finishOption()
-					val, hasVal := tokenAttr(tok, "value")
-					_, sel := tokenAttr(tok, "selected")
-					inOption = true
-					optHasValue = hasVal
-					optValue = val
-					optSelected = sel
-					optBuf.Reset()
-					if tt == html.SelfClosingTagToken {
-						finishOption()
-					}
-				}
-			}
-
 		case html.EndTagToken:
-			tok := z.Token()
-			tag := strings.ToLower(tok.Data)
-			if tag == "template" {
-				if templateDepth > 0 {
-					templateDepth--
-				}
-				continue
+			ft.handleEndTag()
+		}
+	}
+}
+
+func (ft *formTokenizer) handleText() {
+	if ft.templateDepth > 0 || !ft.inForm {
+		return
+	}
+	txt := string(ft.z.Text())
+	switch {
+	case ft.inTextarea:
+		ft.textareaBuf.WriteString(txt)
+	case ft.inButton:
+		ft.btnBuf.WriteString(txt)
+	case ft.inOption && !ft.optHasValue:
+		ft.optBuf.WriteString(txt)
+	}
+}
+
+func (ft *formTokenizer) handleStartTag(tt html.TokenType) bool {
+	tok := ft.z.Token()
+	tag := strings.ToLower(tok.Data)
+
+	if tag == "template" {
+		if tt == html.StartTagToken {
+			ft.templateDepth++
+		}
+		return false
+	}
+	if ft.templateDepth > 0 {
+		return false
+	}
+
+	// <script> は閉じタグ </script> まで飛ばす。ただし未閉じの孤立 <script> で
+	// 末尾まで飲み込んだ場合は、残余テキストを再トークン化してフォームを救うで。
+	if tag == "script" && tt == html.StartTagToken {
+		nextTT := ft.z.Next()
+		if nextTT == html.TextToken {
+			rawAfter := string(ft.z.Raw())
+			afterTextTT := ft.z.Next()
+			if afterTextTT == html.ErrorToken && ft.depth < 4 {
+				ft.finishForm()
+				ft.forms = append(ft.forms, tokenizeHTMLForms(rawAfter, ft.depth+1)...)
+				return true
 			}
-			if templateDepth > 0 || !inForm {
-				continue
+		}
+		return false
+	}
+	if (tag == "style" || tag == "title") && tt == html.StartTagToken {
+		if ft.z.Next() == html.TextToken {
+			_ = ft.z.Next()
+		}
+		return false
+	}
+
+	if tag == "form" {
+		ft.finishForm()
+		action, _ := tokenAttr(tok, "action")
+		ft.cur = parsedHTMLForm{action: action}
+		ft.inForm = true
+		ft.submitSeen = false
+		if tt == html.SelfClosingTagToken {
+			ft.finishForm()
+		}
+		return false
+	}
+	if !ft.inForm {
+		return false
+	}
+
+	switch tag {
+	case "input":
+		ft.finishOption()
+		ft.handleInput(tok)
+	case "textarea":
+		ft.finishTextarea()
+		name, _ := tokenAttr(tok, "name")
+		if tt == html.SelfClosingTagToken {
+			if name != "" {
+				ft.cur.fields = append(ft.cur.fields, formField{Name: name, Value: ""})
 			}
-			switch tag {
-			case "form":
-				finishForm()
-			case "textarea":
-				finishTextarea()
-			case "button":
-				finishButton()
-			case "select":
-				finishSelect()
-			case "option":
-				finishOption()
+		} else {
+			ft.inTextarea = true
+			ft.textareaName = name
+			ft.textareaBuf.Reset()
+		}
+	case "button":
+		ft.finishButton()
+		tVal, _ := tokenAttr(tok, "type")
+		nVal, _ := tokenAttr(tok, "name")
+		vVal, _ := tokenAttr(tok, "value")
+		ft.inButton = true
+		ft.btnType = strings.ToLower(strings.TrimSpace(tVal))
+		ft.btnName = nVal
+		ft.btnValue = vVal
+		ft.btnBuf.Reset()
+		if tt == html.SelfClosingTagToken {
+			ft.finishButton()
+		}
+	case "select":
+		ft.finishSelect()
+		name, _ := tokenAttr(tok, "name")
+		if tt == html.StartTagToken {
+			ft.inSelect = true
+			ft.selectName = name
+		}
+	case "option":
+		if ft.inSelect {
+			ft.finishOption()
+			val, hasVal := tokenAttr(tok, "value")
+			_, sel := tokenAttr(tok, "selected")
+			ft.inOption = true
+			ft.optHasValue = hasVal
+			ft.optValue = val
+			ft.optSelected = sel
+			ft.optBuf.Reset()
+			if tt == html.SelfClosingTagToken {
+				ft.finishOption()
 			}
+		}
+	}
+	return false
+}
+
+func (ft *formTokenizer) handleEndTag() {
+	tok := ft.z.Token()
+	tag := strings.ToLower(tok.Data)
+	if tag == "template" {
+		if ft.templateDepth > 0 {
+			ft.templateDepth--
+		}
+		return
+	}
+	if ft.templateDepth > 0 || !ft.inForm {
+		return
+	}
+	switch tag {
+	case "form":
+		ft.finishForm()
+	case "textarea":
+		ft.finishTextarea()
+	case "button":
+		ft.finishButton()
+	case "select":
+		ft.finishSelect()
+	case "option":
+		ft.finishOption()
+	}
+}
+
+func (ft *formTokenizer) finishOption() {
+	if !ft.inOption {
+		return
+	}
+	val := ft.optValue
+	if !ft.optHasValue {
+		val = strings.TrimSpace(ft.optBuf.String())
+	}
+	if !ft.haveFirstOpt {
+		ft.firstOptVal = val
+		ft.haveFirstOpt = true
+	}
+	if ft.optSelected && !ft.haveSelectedOpt {
+		ft.selectedOptVal = val
+		ft.haveSelectedOpt = true
+	}
+	ft.inOption = false
+	ft.optHasValue = false
+	ft.optValue = ""
+	ft.optSelected = false
+	ft.optBuf.Reset()
+}
+
+func (ft *formTokenizer) finishSelect() {
+	if !ft.inSelect {
+		return
+	}
+	ft.finishOption()
+	if ft.selectName != "" {
+		if ft.haveSelectedOpt {
+			ft.cur.fields = append(ft.cur.fields, formField{Name: ft.selectName, Value: ft.selectedOptVal})
+		} else if ft.haveFirstOpt {
+			ft.cur.fields = append(ft.cur.fields, formField{Name: ft.selectName, Value: ft.firstOptVal})
+		}
+	}
+	ft.inSelect = false
+	ft.selectName = ""
+	ft.haveFirstOpt = false
+	ft.firstOptVal = ""
+	ft.haveSelectedOpt = false
+	ft.selectedOptVal = ""
+}
+
+func (ft *formTokenizer) finishTextarea() {
+	if !ft.inTextarea {
+		return
+	}
+	if ft.textareaName != "" {
+		ft.cur.fields = append(ft.cur.fields, formField{Name: ft.textareaName, Value: ft.textareaBuf.String()})
+	}
+	ft.inTextarea = false
+	ft.textareaName = ""
+	ft.textareaBuf.Reset()
+}
+
+func (ft *formTokenizer) finishButton() {
+	if !ft.inButton {
+		return
+	}
+	if ft.btnType == "" || ft.btnType == "submit" {
+		if !ft.submitSeen {
+			ft.submitSeen = true
+			label := strings.TrimSpace(ft.btnBuf.String())
+			if label == "" {
+				label = ft.btnValue
+			}
+			ft.cur.submitLabel = label
+			if ft.btnName != "" {
+				ft.cur.fields = append(ft.cur.fields, formField{Name: ft.btnName, Value: ft.btnValue})
+			}
+		}
+	}
+	ft.inButton = false
+	ft.btnType = ""
+	ft.btnName = ""
+	ft.btnValue = ""
+	ft.btnBuf.Reset()
+}
+
+func (ft *formTokenizer) finishForm() {
+	if !ft.inForm {
+		return
+	}
+	ft.finishTextarea()
+	ft.finishButton()
+	ft.finishSelect()
+	if ft.cur.submitLabel == "" {
+		ft.cur.submitLabel = "書き込む"
+	}
+	ft.forms = append(ft.forms, ft.cur)
+	ft.cur = parsedHTMLForm{}
+	ft.inForm = false
+	ft.submitSeen = false
+}
+
+func (ft *formTokenizer) handleInput(tok html.Token) {
+	inputTypeVal, _ := tokenAttr(tok, "type")
+	inputType := strings.ToLower(strings.TrimSpace(inputTypeVal))
+	name, _ := tokenAttr(tok, "name")
+	value, _ := tokenAttr(tok, "value")
+	switch inputType {
+	case "submit", "image":
+		if !ft.submitSeen {
+			ft.submitSeen = true
+			ft.cur.submitLabel = value
+			if name != "" {
+				ft.cur.fields = append(ft.cur.fields, formField{Name: name, Value: value})
+			}
+		}
+	case "button", "reset", "file":
+		// 送信対象外や
+	case "checkbox", "radio":
+		if _, checked := tokenAttr(tok, "checked"); checked && name != "" {
+			if value == "" {
+				value = "on"
+			}
+			ft.cur.fields = append(ft.cur.fields, formField{Name: name, Value: value})
+		}
+	default:
+		if name != "" {
+			ft.cur.fields = append(ft.cur.fields, formField{Name: name, Value: value})
 		}
 	}
 }

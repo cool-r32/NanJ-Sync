@@ -2,10 +2,8 @@ package dat
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"html"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -101,7 +99,7 @@ const maxSubjectSize = 8 << 20
 // FetchSubject は loc が属する板の subject.txt を取ってきて
 // パースするやつや。素の一発 GET やで — DAT ファイルと違って
 // subject.txt は小さくて、板ページは新鮮なやつを欲しがるから、
-// キャッシュは関与せんのや。nil の client は http.DefaultClient を
+// キャッシュは関与せんのや。nil の client は defaultSafeClient (safehttp.NewClient) を
 // 使い、空の userAgent は DefaultUserAgent を使うで。HTTP 403/404 は
 // DAT フェッチャと同じく ErrForbidden/ErrNotFound に対応するんや。
 func FetchSubject(ctx context.Context, client *http.Client, userAgent string, loc Location) ([]SubjectThread, error) {
@@ -151,12 +149,9 @@ func getSubject(ctx context.Context, client *http.Client, userAgent string, subj
 		return nil, fmt.Errorf("fetch subject: unexpected status %s", resp.Status)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubjectSize+1))
+	body, err := readLimited(resp.Body, maxSubjectSize, "subject body")
 	if err != nil {
-		return nil, fmt.Errorf("read subject body: %w", err)
-	}
-	if len(body) > maxSubjectSize {
-		return nil, fmt.Errorf("subject body exceeds %d bytes", maxSubjectSize)
+		return nil, err
 	}
 	return parse(body), nil
 }
@@ -200,36 +195,17 @@ func (s *Service) FetchSubjectForBoard(ctx context.Context, loc Location) ([]Sub
 func (s *Service) fetchSubjectAt(ctx context.Context, origLoc Location) ([]SubjectThread, error) {
 	var client *http.Client
 	userAgent := ""
-	loc := origLoc
-	usedMemory := false
 	if s.Fetcher != nil {
 		client = s.Fetcher.Client
 		userAgent = s.Fetcher.userAgent()
-		if moved, ok := s.Fetcher.rememberedLocation(origLoc); ok {
-			loc = moved
-			usedMemory = true
-		}
 	}
-	threads, err := FetchSubject(ctx, client, userAgent, loc)
-	if err != nil && errors.Is(err, ErrNotFound) && s.Fetcher != nil {
-		excludeHost := ""
-		if usedMemory {
-			s.Fetcher.forgetLocation(origLoc)
-			excludeHost = loc.Host
+	var threads []SubjectThread
+	err := s.Fetcher.withBoardRelocation(ctx, origLoc, subjectBudget, func(target Location, _ bool) error {
+		t, ferr := FetchSubject(ctx, client, userAgent, target)
+		if ferr == nil {
+			threads = t
 		}
-		resolveCtx, cancel := context.WithTimeout(ctx, subjectBudget)
-		moved, ok := s.Fetcher.resolveBoardFrom(resolveCtx, origLoc, excludeHost)
-		cancel()
-		if ok && moved.Host != loc.Host {
-			retried, rerr := FetchSubject(ctx, client, userAgent, moved)
-			if rerr == nil {
-				s.Fetcher.rememberLocation(origLoc, moved)
-				return retried, nil
-			}
-			if errors.Is(rerr, ErrForbidden) {
-				return nil, rerr
-			}
-		}
-	}
+		return ferr
+	})
 	return threads, err
 }

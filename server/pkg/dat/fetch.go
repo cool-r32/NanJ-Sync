@@ -58,7 +58,7 @@ type Result struct {
 // 開いたとき）で、バックグラウンドのクロールとしては絶対にやらへん。
 type Fetcher struct {
 	Cache     *Cache
-	Client    *http.Client // nil → http.DefaultClient や
+	Client    *http.Client // nil → defaultSafeClient (safehttp.NewClient) や
 	UserAgent string       // "" → DefaultUserAgent や
 	Budget    time.Duration
 
@@ -198,42 +198,34 @@ func (f *Fetcher) Fetch(ctx context.Context, threadURL string) (*Result, error) 
 	// このプロセスで前に移転が解決された板は、現在のホームから
 	// 直接取得するで。記憶が効かんようになったら（板がまた移転
 	// したんや）記憶は捨てるから、下で解決がもう1回走るんや。
-	origLoc := loc
-	usedMemory := false
-	if moved, ok := f.rememberedLocation(origLoc); ok {
-		loc = moved
-		usedMemory = true
-	}
-
-	body, lastModified, source, notModified, err := f.fetchAt(ctx, loc, &cached, hasCache)
-	if err != nil && errors.Is(err, ErrNotFound) {
+	var body []byte
+	var lastModified string
+	var source string
+	var notModified bool
+	// 記憶済み移転先で失敗したら記憶を忘れて再解決からも除外し、
+	// 新しいホームでの最初の取得は無条件や：
+	// キャッシュエントリは旧ホームのファイルを表しとるから、
+	// そのバリデータをそこで再生したらあかんのや（旧サーバが
+	// 発行した If-Modified-Since が新しい方から偽の 304 を
+	// 引き出すことがある）し、アーカイブ済みの近道も適用したら
+	// あかん（旧ホームでアーカイブされとったスレが新しい方では
+	// 現行かもしれん）。キャッシュエントリは下で新しいホームの
+	// 本文とバリデータで書き換えるから、後の取得は正しい
+	// ファイルに対して差分を取るんや。
+	err := f.withBoardRelocation(ctx, loc, 0, func(target Location, isRetry bool) error {
+		var c *Entry
+		useCache := false
 		// ちょうど失敗した覚えとる移転は忘れて、再解決からも
 		// 除外するで（resolveBoardFrom を見てや）。
-		excludeHost := ""
-		if usedMemory {
-			f.forgetLocation(origLoc)
-			excludeHost = loc.Host
+		if !isRetry {
+			c, useCache = &cached, hasCache
 		}
-		if newLoc, moved := f.resolveBoardFrom(ctx, origLoc, excludeHost); moved &&
-			(newLoc.Host != loc.Host || newLoc.Scheme != loc.Scheme) {
-			// 新しいホームでの最初の取得は無条件や：
-			// キャッシュエントリは旧ホームのファイルを表しとるから、
-			// そのバリデータをそこで再生したらあかんのや（旧サーバが
-			// 発行した If-Modified-Since が新しい方から偽の 304 を
-			// 引き出すことがある）し、アーカイブ済みの近道も適用したら
-			// あかん（旧ホームでアーカイブされとったスレが新しい方では
-			// 現行かもしれん）。キャッシュエントリは下で新しいホームの
-			// 本文とバリデータで書き換えるから、後の取得は正しい
-			// ファイルに対して差分を取るんや。
-			b, lm, src, nm, rerr := f.fetchAt(ctx, newLoc, nil, false)
-			if rerr == nil {
-				f.rememberLocation(origLoc, newLoc)
-				body, lastModified, source, notModified, err = b, lm, src, nm, nil
-			} else if errors.Is(rerr, ErrForbidden) {
-				err = rerr
-			}
+		b, lm, src, nm, ferr := f.fetchAt(ctx, target, c, useCache)
+		if ferr == nil {
+			body, lastModified, source, notModified = b, lm, src, nm
 		}
-	}
+		return ferr
+	})
 	if err != nil {
 		if hasCache {
 			// 何も出さんよりは、持っとるもんを出すで。
@@ -499,13 +491,17 @@ func contentRangeMatchesStart(header string, wantStart int64) bool {
 	return err == nil && start == wantStart
 }
 
-func readBody(resp *http.Response) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDatSize+1))
+func readLimited(r io.Reader, limit int64, label string) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("read dat body: %w", err)
+		return nil, fmt.Errorf("read %s: %w", label, err)
 	}
-	if len(body) > maxDatSize {
-		return nil, fmt.Errorf("dat body exceeds %d bytes", maxDatSize)
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("%s exceeds %d bytes", label, limit)
 	}
 	return body, nil
+}
+
+func readBody(resp *http.Response) ([]byte, error) {
+	return readLimited(resp.Body, maxDatSize, "dat body")
 }

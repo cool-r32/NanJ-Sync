@@ -63,12 +63,12 @@ func (s *stubPoster) Invalidate() { s.invalidated = true }
 // nil やったら書き込み無効やで。
 func (s *Server) setPosterForTest(poster threadPoster) {
 	if poster == nil {
-		s.posters = nil
-		s.posterFactory = nil
+		s.poster.byUser = nil
+		s.poster.factory = nil
 		return
 	}
-	s.posters = map[string]threadPoster{"user": poster}
-	s.posterFactory = func(username string) (threadPoster, error) {
+	s.poster.byUser = map[string]threadPoster{"user": poster}
+	s.poster.factory = func(username string) (threadPoster, error) {
 		return poster, nil
 	}
 }

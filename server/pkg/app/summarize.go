@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -79,30 +78,30 @@ func (s *Server) SetLLMService(client *llm.Client) {
 }
 
 func (s *Server) forgetSummarizeJobs(username string) {
-	s.summarizeMu.Lock()
-	defer s.summarizeMu.Unlock()
-	if s.summarizeEpoch == nil {
-		s.summarizeEpoch = make(map[string]int64)
+	s.summarize.mu.Lock()
+	defer s.summarize.mu.Unlock()
+	if s.summarize.epoch == nil {
+		s.summarize.epoch = make(map[string]int64)
 	}
-	s.summarizeEpoch[username]++
-	for id, job := range s.summarizeJobs {
+	s.summarize.epoch[username]++
+	for id, job := range s.summarize.jobs {
 		if job.Username == username {
-			delete(s.summarizeJobs, id)
+			delete(s.summarize.jobs, id)
 		}
 	}
 }
 
 func (s *Server) pruneSummarizeJobsLocked(now time.Time) {
-	for id, job := range s.summarizeJobs {
+	for id, job := range s.summarize.jobs {
 		if job.Status != summarizeStatusRunning && !job.FinishedAt.IsZero() && now.Sub(job.FinishedAt) > summarizeJobTTL {
-			delete(s.summarizeJobs, id)
+			delete(s.summarize.jobs, id)
 		}
 	}
-	for len(s.summarizeJobs) >= summarizeMaxStoredJobs {
+	for len(s.summarize.jobs) >= summarizeMaxStoredJobs {
 		var oldestID string
 		var oldestTime time.Time
 		found := false
-		for id, job := range s.summarizeJobs {
+		for id, job := range s.summarize.jobs {
 			if job.Status == summarizeStatusRunning {
 				continue
 			}
@@ -115,7 +114,7 @@ func (s *Server) pruneSummarizeJobsLocked(now time.Time) {
 		if !found {
 			break
 		}
-		delete(s.summarizeJobs, oldestID)
+		delete(s.summarize.jobs, oldestID)
 	}
 }
 
@@ -125,13 +124,6 @@ func generateSummarizeJobID() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(raw), nil
-}
-
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
 }
 
 func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
@@ -231,11 +223,11 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
-	s.summarizeMu.Lock()
+	s.summarize.mu.Lock()
 	s.pruneSummarizeJobsLocked(now)
 	runningUser := 0
 	runningGlobal := 0
-	for _, j := range s.summarizeJobs {
+	for _, j := range s.summarize.jobs {
 		if j.Status == summarizeStatusRunning {
 			runningGlobal++
 			if j.Username == username {
@@ -244,26 +236,26 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if runningUser >= summarizeMaxPerUser {
-		s.summarizeMu.Unlock()
+		s.summarize.mu.Unlock()
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "もう要約ジョブが走っとるで。終わるまで待ってや"})
 		return
 	}
 	if runningGlobal >= summarizeMaxGlobal {
-		s.summarizeMu.Unlock()
+		s.summarize.mu.Unlock()
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "いまサーバー側で他の要約が混み合っとるで。少し待ってから試してや"})
 		return
 	}
 	jobID, err := generateSummarizeJobID()
 	if err != nil {
-		s.summarizeMu.Unlock()
+		s.summarize.mu.Unlock()
 		log.Printf("summarize: job ID 生成失敗: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "ジョブの開始に失敗したわ"})
 		return
 	}
-	if s.summarizeJobs == nil {
-		s.summarizeJobs = make(map[string]*summarizeJob)
+	if s.summarize.jobs == nil {
+		s.summarize.jobs = make(map[string]*summarizeJob)
 	}
-	epoch := s.summarizeEpoch[username]
+	epoch := s.summarize.epoch[username]
 	job := &summarizeJob{
 		ID:        jobID,
 		Username:  username,
@@ -279,8 +271,8 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 	} else {
 		job.TotalUnread = totalTarget
 	}
-	s.summarizeJobs[jobID] = job
-	s.summarizeMu.Unlock()
+	s.summarize.jobs[jobID] = job
+	s.summarize.mu.Unlock()
 
 	title := result.Thread.Title
 	if title == "" {
@@ -309,12 +301,12 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 		summary, serr := summarizer.Summarize(ctx, input)
 		elapsed := time.Since(started).Round(time.Millisecond)
 
-		s.summarizeMu.Lock()
-		defer s.summarizeMu.Unlock()
-		if s.summarizeEpoch[username] != epoch {
+		s.summarize.mu.Lock()
+		defer s.summarize.mu.Unlock()
+		if s.summarize.epoch[username] != epoch {
 			return
 		}
-		cur, exists := s.summarizeJobs[jobID]
+		cur, exists := s.summarize.jobs[jobID]
 		if !exists {
 			return
 		}
@@ -362,10 +354,10 @@ func (s *Server) handleSummarizeStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.summarizeMu.Lock()
-	job, exists := s.summarizeJobs[jobID]
-	if !exists || job.Username != username || job.Epoch != s.summarizeEpoch[username] {
-		s.summarizeMu.Unlock()
+	s.summarize.mu.Lock()
+	job, exists := s.summarize.jobs[jobID]
+	if !exists || job.Username != username || job.Epoch != s.summarize.epoch[username] {
+		s.summarize.mu.Unlock()
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "ジョブが見つからへんわ"})
 		return
 	}
@@ -380,7 +372,7 @@ func (s *Server) handleSummarizeStatus(w http.ResponseWriter, r *http.Request) {
 		UsedPosts:   job.UsedPosts,
 		Truncated:   job.Truncated,
 	}
-	s.summarizeMu.Unlock()
+	s.summarize.mu.Unlock()
 
 	writeJSON(w, http.StatusOK, resp)
 }

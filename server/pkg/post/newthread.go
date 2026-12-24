@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"html"
-	"io"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -26,18 +24,16 @@ import (
 // から抜く。抜けへんかったら subject.txt でタイトル一致の
 // 最新スレを探すんや。UPLIFT・どんぐりの選択は返信と同じ
 // PostOptions で運ぶで。したらばは対象外や (16 は 5ch だけ)。
-
-// newThreadInfo は、classify/storePending/Confirm へ「これは
-// 新規スレ立ての送信や」と伝えるためのもんや。
+// newThreadInfo は classify/storePending/Confirm へ新規スレ立て送信を伝える構造体や。
 type newThreadInfo struct {
 	boardURL string // 板トップ URL (https://<host>/<board>/)
 	board    string // 板ディレクトリ
 	subject  string // スレタイ
 }
 
-// CreateThread は板に新しいスレッドを立てるやつや。boardURL は
-// 板トップ URL、subject はスレタイ、message は >>1 の本文や。
-// 成功したら Result.ThreadURL は新しいスレの URL になるで。
+var newThreadLinkRegexp = regexp.MustCompile(`(?i)/test/read\.cgi/([a-zA-Z0-9_-]+)/(\d{9,})/`)
+
+// CreateThread は板に新しいスレッドを立てるやつや。
 func (s *Service) CreateThread(ctx context.Context, boardURL, subject, name, mail, message string, opts PostOptions) (*Result, error) {
 	loc, ok := dat.ParseBoardURL(boardURL)
 	if !ok || dat.IsShitarabaURL(boardURL) || dat.IsShitarabaHost(boardURL) {
@@ -66,32 +62,30 @@ func (s *Service) CreateThread(ctx context.Context, boardURL, subject, name, mai
 	return s.resolveNewThreadResult(ctx, nt, result), nil
 }
 
-// fetchNewThreadForm は板ページを読んで、板が出した新規スレッド
-// 作成フォームを bbs.cgi の URL と欄の並びごと取るやつや。
-// 欄は配信された順序のまま、タイトル/名前/メール/本文だけ
-// 読み手の値で差し替えるんや。
+// resolveNewThreadResult は、新規スレ立ての成功結果で新しいスレの
+// URL がまだ板 URL のままやったら、subject.txt でタイトル一致の
+// 最新スレを探して埋めるやつや (WishList 16)。見つからへんかったら
+// 立てたはずやのに場所が分からん旨のエラーにするんや — 黙って
+// 重複投稿するより、板の一覧で確認してもらう方がええからな。
+func (s *Service) resolveNewThreadResult(ctx context.Context, nt *newThreadInfo, result *Result) *Result {
+	if result.Kind != KindSuccess || result.ThreadURL != nt.boardURL {
+		return result
+	}
+	if resolved, err := s.resolveNewThreadSubject(ctx, nt); err == nil {
+		result.ThreadURL = resolved
+		result.Subject = nt.subject
+		return result
+	} else {
+		return &Result{Kind: KindError, ThreadURL: nt.boardURL, Message: "スレは立てたはずやのに、新しいスレの場所が分からへんかったわ。板の一覧でタイトルを確認してや", Detail: err.Error()}
+	}
+}
+
 func (s *Service) fetchNewThreadForm(ctx context.Context, boardURL, subject, name, mail, message string) (string, []formField, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, boardURL, nil)
+	raw, err := s.getBoundedPage(ctx, boardURL, "board page")
 	if err != nil {
-		return "", nil, fmt.Errorf("build board request: %w", err)
-	}
-	req.Header.Set("User-Agent", s.userAgent())
-	resp, err := s.httpClient().Do(req)
-	if err != nil {
-		return "", nil, fmt.Errorf("fetch board page: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", nil, fmt.Errorf("fetch board page: status %d", resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-	if err != nil {
-		return "", nil, fmt.Errorf("read board page: %w", err)
-	}
-	if len(raw) > maxResponseSize {
-		return "", nil, fmt.Errorf("board page exceeds %d bytes", maxResponseSize)
+		return "", nil, err
 	}
 	return extractNewThreadForm(dat.DecodeSJIS(raw), boardURL, subject, name, mail, message)
 }
@@ -134,17 +128,14 @@ func extractNewThreadForm(page, boardURL, subject, name, mail, message string) (
 	return "", nil, fmt.Errorf("board page has no new-thread form")
 }
 
-// newThreadLinkPattern は成功ページから新しいスレへのリンクを
-// 抜くためのもんや。板ディレクトリと 9 桁以上のスレキーで絞るんや。
-func newThreadLinkPattern(board string) *regexp.Regexp {
-	return regexp.MustCompile(`(?i)/test/read\.cgi/` + regexp.QuoteMeta(board) + `/(\d{9,})/`)
-}
-
-// extractNewThreadLink は成功ページから新しいスレの URL を抜く
-// やつや。href の相対リンクは bbs.cgi の URL に対して解決するんや。
-// 見つからへんかったら "" や。
 func extractNewThreadLink(page, target, board string) string {
-	match := newThreadLinkPattern(board).FindString(page)
+	var match string
+	for _, m := range newThreadLinkRegexp.FindAllStringSubmatch(page, -1) {
+		if strings.EqualFold(m[1], board) {
+			match = m[0]
+			break
+		}
+	}
 	if match == "" {
 		return ""
 	}
@@ -170,25 +161,9 @@ func (s *Service) resolveNewThreadSubject(ctx context.Context, nt *newThreadInfo
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, loc.SubjectURL(), nil)
+	raw, err := s.getBoundedPage(ctx, loc.SubjectURL(), "subject.txt")
 	if err != nil {
-		return "", fmt.Errorf("build subject request: %w", err)
-	}
-	req.Header.Set("User-Agent", s.userAgent())
-	resp, err := s.httpClient().Do(req)
-	if err != nil {
-		return "", fmt.Errorf("fetch subject.txt: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("fetch subject.txt: status %d", resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-	if err != nil {
-		return "", fmt.Errorf("read subject.txt: %w", err)
-	}
-	if len(raw) > maxResponseSize {
-		return "", fmt.Errorf("subject.txt exceeds %d bytes", maxResponseSize)
+		return "", err
 	}
 	// 5ch は送信時に SJIS 変換（〜→～、非対応文字→&#...;）と前後空白の正規化を
 	// 行うため、比較側も同じラウンドトリップ正規化で照合するで。

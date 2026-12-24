@@ -590,9 +590,9 @@ func TestBoardsAndMenuUseSubAndNavLinks(t *testing.T) {
 	}
 }
 
-// TestHeroTrashLinkIsTextLink (§4.1・§2.4.1 D-3 (a)):
-// ヒーローの「ゴミ箱やん」は a タグなのにボタン風だったものを
-// 素のテキストリンクにする。一覧・未読の両方で確かめる。
+// TestHeroTrashLinkIsTextLink: 一覧・未読のヒーロー上部の重複していた
+// 「ゴミ箱やん」リンクは削除され、下部タブバーのリンクへ一本化されている
+// ことを確かめる。
 func TestHeroTrashLinkIsTextLink(t *testing.T) {
 	aEditToggle := regexp.MustCompile(`<a[^>]*class="edit-toggle"`)
 	for _, tc := range []struct {
@@ -608,11 +608,21 @@ func TestHeroTrashLinkIsTextLink(t *testing.T) {
 			if code != http.StatusOK {
 				t.Fatalf("status = %d, want 200", code)
 			}
-			if !strings.Contains(body, `<a href="/trash">ゴミ箱やん</a>`) {
-				t.Errorf("hero trash link should be a plain <a href=\"/trash\">ゴミ箱やん</a>")
+			heroStart := strings.Index(body, `<section class="hero">`)
+			heroEnd := strings.Index(body[heroStart:], `</section>`)
+			if heroStart < 0 || heroEnd < 0 {
+				t.Fatalf("hero section not found")
+			}
+			hero := body[heroStart : heroStart+heroEnd]
+			if strings.Contains(hero, `/trash`) || strings.Contains(hero, `ゴミ箱やん`) {
+				t.Errorf("hero section should no longer contain duplicate trash link: %s", hero)
+			}
+			tabStart := strings.Index(body, `<nav class="tabbar"`)
+			if tabStart < 0 || !strings.Contains(body[tabStart:], `<a href="/trash">ゴミ箱やん</a>`) {
+				t.Errorf("tabbar should keep <a href=\"/trash\">ゴミ箱やん</a>")
 			}
 			if aEditToggle.MatchString(body) {
-				t.Errorf("page should not contain an <a> with class=\"edit-toggle\" (trash link must be a text link)")
+				t.Errorf("page should not contain an <a> with class=\"edit-toggle\"")
 			}
 		})
 	}
