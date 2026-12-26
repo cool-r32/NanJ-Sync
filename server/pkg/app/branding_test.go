@@ -24,7 +24,7 @@ func TestPagesCarrySync2chServerBranding(t *testing.T) {
 	get := func(path string, handler http.HandlerFunc) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		handler(rec, req)
 		if rec.Code != http.StatusOK {
@@ -36,7 +36,9 @@ func TestPagesCarrySync2chServerBranding(t *testing.T) {
 	admin := get("/", srv.handleAdminPage)
 	for _, want := range []string{
 		"<title>なんJ Sync</title>",
-		"<h1>なんJ Sync",
+		"<h1>スレ一覧やで</h1>",
+		`<header class="app-header">`,
+		`<a class="app-header-brand" href="/">なんJ Sync`,
 		// フォークのクレジットや：上流へのリンクと、このフォークのリポジトリやで。
 		`href="https://github.com/romtenma/monasync"`,
 		`href="https://github.com/cool-r32/NanJ-Sync"`,
@@ -53,6 +55,8 @@ func TestPagesCarrySync2chServerBranding(t *testing.T) {
 	settings := get("/settings", srv.handleSettingsPage)
 	for _, want := range []string{
 		"<title>なんJ Sync — 設定やで</title>",
+		`<header class="app-header">`,
+		`<a class="app-header-brand" href="/">なんJ Sync`,
 		`href="https://github.com/romtenma/monasync"`,
 		`href="https://github.com/cool-r32/NanJ-Sync"`,
 	} {
@@ -62,16 +66,25 @@ func TestPagesCarrySync2chServerBranding(t *testing.T) {
 	}
 
 	boards := get("/boards", srv.handleBoardsPage)
+	if !strings.Contains(boards, `<header class="app-header">`) || !strings.Contains(boards, `<a class="app-header-brand" href="/">なんJ Sync`) {
+		t.Errorf("boards page missing app header branding")
+	}
 	if !strings.Contains(boards, "<title>なんJ Sync — 板一覧やで</title>") {
 		t.Errorf("boards page title not renamed")
 	}
 
 	trash := get("/trash", srv.handleTrashPage)
+	if !strings.Contains(trash, `<header class="app-header">`) || !strings.Contains(trash, `<a class="app-header-brand" href="/">なんJ Sync`) {
+		t.Errorf("trash page missing app header branding")
+	}
 	if !strings.Contains(trash, "<title>なんJ Sync — ゴミ箱やで</title>") {
 		t.Errorf("trash page title not renamed")
 	}
 
 	unread := get("/?unread=1", srv.handleAdminPage)
+	if !strings.Contains(unread, `<header class="app-header">`) || !strings.Contains(unread, `<a class="app-header-brand" href="/">なんJ Sync`) {
+		t.Errorf("unread page missing app header branding")
+	}
 	if !strings.Contains(unread, "<title>なんJ Sync — 未読やで</title>") {
 		t.Errorf("unread page title not renamed")
 	}
@@ -96,8 +109,11 @@ func TestHeroTitleDoesNotBreakKaomoji(t *testing.T) {
 	srv := newTabBarTestServer(t)
 
 	list := getAdminBody(t, srv)
-	if !strings.Contains(list, `<h1>なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></h1>`) {
-		t.Errorf("list h1 should wrap the kaomoji in a nowrap span")
+	if !strings.Contains(list, `<a class="app-header-brand" href="/">なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></a>`) {
+		t.Errorf("app header brand should wrap the kaomoji in a nowrap span")
+	}
+	if !strings.Contains(list, `<h1>スレ一覧やで</h1>`) {
+		t.Errorf("list h1 should be スレ一覧やで")
 	}
 	// media query は削除済みであること（§2.6.1・§2.6.2）。
 	// ステップ1・2 では admin.go 自身の media query が残っていた

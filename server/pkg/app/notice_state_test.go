@@ -83,7 +83,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 		t.Run("filter_and_ng", func(t *testing.T) {
 			srv := ngViewerServer(t, false)
 			req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL+"&filter=name&fv="+neturl.QueryEscape("名無しさん"), nil)
-			req.Header.Set("Authorization", basicAuth("user", "pass"))
+			attachDefaultSession(t, srv, req)
 			rec := httptest.NewRecorder()
 			srv.handleThreadView(rec, req)
 			if rec.Code != http.StatusOK {
@@ -145,7 +145,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 			t.Helper()
 			srv := newBoardTestServer(t)
 			req := httptest.NewRequest(http.MethodGet, "/board?from="+neturl.QueryEscape(viewerThreadURL)+query, nil)
-			req.Header.Set("Authorization", basicAuth("user", "pass"))
+			attachDefaultSession(t, srv, req)
 			rec := httptest.NewRecorder()
 			srv.handleBoardPage(rec, req)
 			if rec.Code != http.StatusOK {
@@ -181,7 +181,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 		getUsers := func(t *testing.T, target string) string {
 			t.Helper()
 			srv := multiUserServer(t)
-			req := usersAuthedRequest(http.MethodGet, target, "bob", "bob-pass", nil)
+			req := usersAuthedRequest(t, srv, http.MethodGet, target, "bob", "bob-pass", nil)
 			rec := httptest.NewRecorder()
 			srv.handleUsers(rec, req)
 			if rec.Code != http.StatusOK {
@@ -228,7 +228,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 			}},
 		}}
 		req := httptest.NewRequest(http.MethodGet, "/boards/menu", nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleMenuPage(rec, req)
 		if rec.Code != http.StatusOK {
@@ -266,7 +266,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 			}
 			srv, _ := newPostingServer(t, poster)
 			rec := httptest.NewRecorder()
-			srv.handleNewThreadConfirm(rec, authedRequest(http.MethodPost, "/threads/new/confirm", neturl.Values{"token": {"tok-1"}}))
+			srv.handleNewThreadConfirm(rec, authedRequest(t, srv, http.MethodPost, "/threads/new/confirm", neturl.Values{"token": {"tok-1"}}))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 			}
@@ -279,7 +279,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 			srv, _ := newPostingServer(t, &stubPoster{})
 			form := neturl.Values{"board": {newThreadBoardURL}, "subject": {""}, "message": {"hello"}}
 			rec := httptest.NewRecorder()
-			srv.handleNewThread(rec, authedRequest(http.MethodPost, "/threads/new", form))
+			srv.handleNewThread(rec, authedRequest(t, srv, http.MethodPost, "/threads/new", form))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 			}
@@ -316,7 +316,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 			srv, _ := newPostingServer(t, poster)
 			form := neturl.Values{"url": {postableThreadURL}, "message": {"テストです"}}
 			rec := httptest.NewRecorder()
-			srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+			srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 			}
@@ -335,7 +335,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 			srv, _ := newPostingServer(t, poster)
 			form := neturl.Values{"url": {postableThreadURL}, "name": {"n"}, "mail": {""}, "message": {"本文そのまま"}}
 			rec := httptest.NewRecorder()
-			srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+			srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 			}
@@ -359,7 +359,7 @@ func TestFailureRedirectsUseErrorParam(t *testing.T) {
 	post := func(t *testing.T, srv *Server, path, username, password string, form neturl.Values) *httptest.ResponseRecorder {
 		t.Helper()
 		form.Set("csrf", "test-token")
-		req := usersAuthedRequest(http.MethodPost, path, username, password, form)
+		req := usersAuthedRequest(t, srv, http.MethodPost, path, username, password, form)
 		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "test-token"})
 		rec := httptest.NewRecorder()
 		srv.handler().ServeHTTP(rec, req)

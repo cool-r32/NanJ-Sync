@@ -75,6 +75,7 @@ type boardPageData struct {
 	Threads   []boardThreadRow
 	Username  string
 	TabBar    template.HTML
+	AppHeader template.HTML
 	FontStyle template.HTML
 	Theme     string
 	CSRFToken string
@@ -98,6 +99,7 @@ var (
 func buildBoardPageTemplate() string {
 	tmpl := normalizeLF(rawBoardPageTmpl)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
 	tmpl = replaceOnceOrPanic(tmpl, "/*__BOARD_NOTICE_JS__*/", autoDismissNoticeJS("board-message"))
@@ -106,7 +108,8 @@ func buildBoardPageTemplate() string {
 
 func buildBoardErrorTemplate() string {
 	tmpl := normalizeLF(rawBoardErrorTmpl)
-	return replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	return replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 }
 
 // handleBoardPage は板のライブなスレ一覧 (subject.txt から、
@@ -123,7 +126,7 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -256,6 +259,7 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 		Threads:      rows,
 		Username:     username,
 		TabBar:       tabBarHTML(tabBoards, totalUnread(stored)),
+		AppHeader:    s.appHeader(r),
 		FontStyle:    s.fontStyle(r.Context()),
 		Theme:        s.themeName(r.Context()),
 		CSRFToken:    csrfTokenFromContext(r),
@@ -272,7 +276,7 @@ func (s *Server) handleAddThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -339,10 +343,11 @@ func (s *Server) handleAddThread(w http.ResponseWriter, r *http.Request) {
 
 type boardErrorData struct {
 	Message   string
+	AppHeader template.HTML
 	FontStyle template.HTML
 	Theme     string
 }
 
 func (s *Server) renderBoardError(w http.ResponseWriter, r *http.Request, status int, message string) {
-	renderHTML(w, status, false, boardErrorTmpl, boardErrorData{Message: message, FontStyle: s.fontStyle(r.Context()), Theme: s.themeName(r.Context())}, "板エラー画面描けんかったわ")
+	renderHTML(w, status, false, boardErrorTmpl, boardErrorData{Message: message, AppHeader: s.appHeader(r), FontStyle: s.fontStyle(r.Context()), Theme: s.themeName(r.Context())}, "板エラー画面描けんかったわ")
 }

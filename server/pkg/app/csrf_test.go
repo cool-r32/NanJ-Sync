@@ -21,6 +21,8 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 	srv := multiUserServer(t)
 	handler := srv.handler()
 	paths := []string{
+		"/login",
+		"/logout",
 		"/settings",
 		"/settings/users",
 		"/threads/check-fresh",
@@ -37,9 +39,12 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 		"/threads/restore",
 		"/threads/purge",
 	}
+	aliceSess := loginSessionCookie(t, srv, "alice", "alice-pass")
 	for _, path := range paths {
 		// トークン無し POST は 403 や (認証済みでもや)。
-		req := usersAuthedRequest(http.MethodPost, path, "alice", "alice-pass", url.Values{})
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(""))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(aliceSess)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
@@ -47,8 +52,9 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 		}
 		// cookie とフォーム欄が一致したら CSRF では弾かれへん
 		// (ハンドラ側の検証で 400 等になるのは構わへん)。
-		req = usersAuthedRequest(http.MethodPost, path, "alice", "alice-pass",
-			url.Values{"csrf": {"test-token"}})
+		req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{"csrf": {"test-token"}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(aliceSess)
 		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "test-token"})
 		rec = httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -56,7 +62,9 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 			t.Errorf("POST %s with CSRF form token rejected: %d %s", path, rec.Code, rec.Body.String())
 		}
 		// ヘッダ提示でも通るんや (JS fetch 用や)。
-		req = usersAuthedRequest(http.MethodPost, path, "alice", "alice-pass", url.Values{})
+		req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(""))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(aliceSess)
 		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "test-token"})
 		req.Header.Set(csrfHeaderName, "test-token")
 		rec = httptest.NewRecorder()
@@ -68,7 +76,7 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 	// 同期 API は専ブラ用で対象外や: トークン無しでも CSRF では
 	// 弾かれへん。
 	for _, path := range []string{"/api/sync", "/api/sync1", "/api/sync3"} {
-		req := usersAuthedRequest(http.MethodPost, path, "alice", "alice-pass", url.Values{})
+		req := basicAuthedRequest(http.MethodPost, path, "alice", "alice-pass", url.Values{})
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code == http.StatusForbidden {
@@ -82,7 +90,7 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 func TestCSRFTokenIssuedAndEmbedded(t *testing.T) {
 	srv := multiUserServer(t)
 	handler := srv.handler()
-	req := usersAuthedRequest(http.MethodGet, "/settings", "alice", "alice-pass", nil)
+	req := usersAuthedRequest(t, srv, http.MethodGet, "/settings", "alice", "alice-pass", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -151,7 +159,7 @@ func TestThreadViewCrossSiteGetHasNoSideEffects(t *testing.T) {
 	get := func(headers map[string]string) {
 		req := httptest.NewRequest(http.MethodGet,
 			"/thread?url="+url.QueryEscape(viewerThreadURL)+"&view=tree", nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		for k, v := range headers {
 			req.Header.Set(k, v)
 		}
@@ -187,7 +195,7 @@ func TestThreadViewCrossSiteGetHasNoSideEffects(t *testing.T) {
 	// 通常表示の同一オリジン GET は既読を末尾まで進めるんや。
 	req := httptest.NewRequest(http.MethodGet,
 		"/thread?url="+url.QueryEscape(viewerThreadURL)+"&view=normal", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)

@@ -23,7 +23,7 @@ func TestFontSizeSettingAppliesToEveryPage(t *testing.T) {
 	get := func(path string, handler http.HandlerFunc) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		handler(rec, req)
 		if rec.Code != http.StatusOK {
@@ -46,7 +46,7 @@ func TestFontSizeSettingAppliesToEveryPage(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -80,7 +80,7 @@ func TestFontSizeSettingAppliesToEveryPage(t *testing.T) {
 	form.Set("font_size", "10")
 	req = httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -110,7 +110,7 @@ func TestFontSizeSettingWinsUnderHai(t *testing.T) {
 		}
 		req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleSettings(rec, req)
 		if rec.Code != http.StatusSeeOther {
@@ -120,7 +120,7 @@ func TestFontSizeSettingWinsUnderHai(t *testing.T) {
 	get := func(path string) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleAdminPage(rec, req)
 		if rec.Code != http.StatusOK {

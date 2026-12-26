@@ -61,7 +61,7 @@ func (s *Server) handleStarChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}

@@ -171,7 +171,7 @@ func newIDCountTestServer(t *testing.T) *Server {
 func getIDCountView(t *testing.T, srv *Server, query string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(viewerThreadURL)+query, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {

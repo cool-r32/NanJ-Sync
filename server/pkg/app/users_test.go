@@ -36,7 +36,7 @@ func multiUserServer(t *testing.T) *Server {
 	return New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 }
 
-func usersAuthedRequest(method, target, username, password string, form url.Values) *http.Request {
+func basicAuthedRequest(method, target, username, password string, form url.Values) *http.Request {
 	var body *strings.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())
@@ -49,6 +49,24 @@ func usersAuthedRequest(method, target, username, password string, form url.Valu
 	}
 	if username != "" {
 		req.Header.Set("Authorization", basicAuth(username, password))
+	}
+	return req
+}
+
+func usersAuthedRequest(t *testing.T, srv *Server, method, target, username, password string, form url.Values) *http.Request {
+	t.Helper()
+	var body *strings.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	} else {
+		body = strings.NewReader("")
+	}
+	req := httptest.NewRequest(method, target, body)
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if username != "" {
+		attachSession(t, srv, req, username, password)
 	}
 	return req
 }
@@ -69,7 +87,7 @@ func TestAuthenticateDBAndEnvFallback(t *testing.T) {
 		{"user", "wrong", false, false},
 	}
 	for _, tc := range cases {
-		req := usersAuthedRequest(http.MethodGet, "/", tc.username, tc.password, nil)
+		req := basicAuthedRequest(http.MethodGet, "/api/sync", tc.username, tc.password, nil)
 		rec := httptest.NewRecorder()
 		username, ok := srv.authenticate(rec, req)
 		if ok != tc.wantOK {
@@ -100,7 +118,7 @@ func TestEnvFallbackSurvivesDBChanges(t *testing.T) {
 		t.Fatalf("SetUserPassword(user): %v", err)
 	}
 	for _, password := range []string{"pass", "new-pass"} {
-		req := usersAuthedRequest(http.MethodGet, "/", "user", password, nil)
+		req := basicAuthedRequest(http.MethodGet, "/api/sync", "user", password, nil)
 		if _, ok := srv.authenticate(httptest.NewRecorder(), req); !ok {
 			t.Errorf("authenticate(user, %q) failed, want ok", password)
 		}
@@ -109,7 +127,7 @@ func TestEnvFallbackSurvivesDBChanges(t *testing.T) {
 	if err := srv.store.DeleteUser(ctx, "user"); err != nil {
 		t.Fatalf("DeleteUser(user): %v", err)
 	}
-	req := usersAuthedRequest(http.MethodGet, "/", "user", "pass", nil)
+	req := basicAuthedRequest(http.MethodGet, "/api/sync", "user", "pass", nil)
 	if _, ok := srv.authenticate(httptest.NewRecorder(), req); !ok {
 		t.Errorf("env fallback login after DB delete failed, want ok (recovery)")
 	}
@@ -122,21 +140,21 @@ func TestUsersPageAdminOnly(t *testing.T) {
 	srv := multiUserServer(t)
 
 	// 通常ユーザーは 403 や。
-	req := usersAuthedRequest(http.MethodGet, "/settings/users", "alice", "alice-pass", nil)
+	req := usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "alice", "alice-pass", nil)
 	rec := httptest.NewRecorder()
 	srv.handleUsers(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("alice GET /settings/users = %d, want 403", rec.Code)
 	}
 	// 未認証は 401 や。
-	req = usersAuthedRequest(http.MethodGet, "/settings/users", "", "", nil)
+	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "", "", nil)
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous GET /settings/users = %d, want 401", rec.Code)
 	}
 	// 管理者は一覧が見えるんや。
-	req = usersAuthedRequest(http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
+	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
 	if rec.Code != http.StatusOK {
@@ -161,7 +179,7 @@ func TestUsersPageAdminOnly(t *testing.T) {
 
 	// CSRF トークン無しの POST は 403 や。
 	form := url.Values{"action": {"create"}, "username": {"carol"}, "password": {"carol-pass"}}
-	req = usersAuthedRequest(http.MethodPost, "/settings/users", "bob", "bob-pass", form)
+	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
 	if rec.Code != http.StatusForbidden {
@@ -173,21 +191,20 @@ func TestUsersPageAdminOnly(t *testing.T) {
 
 	// トークン付きなら作れるんや。作ったユーザーはすぐログインできるで。
 	form.Set("csrf", csrf)
-	req = usersAuthedRequest(http.MethodPost, "/settings/users", "bob", "bob-pass", form)
+	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("POST create carol = %d, want 303: %s", rec.Code, rec.Body.String())
 	}
-	req = usersAuthedRequest(http.MethodGet, "/", "carol", "carol-pass", nil)
-	if _, ok := srv.authenticate(httptest.NewRecorder(), req); !ok {
+	if c := loginSessionCookie(t, srv, "carol", "carol-pass"); c == nil {
 		t.Fatalf("carol cannot log in after creation")
 	}
 
 	// 通常ユーザーの POST も 403 や (CSRF が合っとってもや)。
 	form = url.Values{"action": {"delete"}, "username": {"bob"}, "csrf": {csrf}}
-	req = usersAuthedRequest(http.MethodPost, "/settings/users", "alice", "alice-pass", form)
+	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "alice", "alice-pass", form)
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
@@ -211,7 +228,7 @@ func TestSettingsSavedPerUser(t *testing.T) {
 		"bbsmenu_url_1":         {"https://menu.example/bbsmenu.html"},
 		"return":                {"settings"},
 	}
-	req := usersAuthedRequest(http.MethodPost, "/settings", "alice", "alice-pass", form)
+	req := usersAuthedRequest(t, srv, http.MethodPost, "/settings", "alice", "alice-pass", form)
 	rec := httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -251,12 +268,12 @@ func TestMenuPageUsesRequesterSetting(t *testing.T) {
 	stub := &stubMenuFetcher{}
 	srv.menu = stub
 
-	req := usersAuthedRequest(http.MethodGet, "/boards/menu", "alice", "alice-pass", nil)
+	req := usersAuthedRequest(t, srv, http.MethodGet, "/boards/menu", "alice", "alice-pass", nil)
 	srv.handleMenuPage(httptest.NewRecorder(), req)
 	if stub.configured != "https://alice.example/bbsmenu.html" {
 		t.Fatalf("menu configured = %q, want alice's setting", stub.configured)
 	}
-	req = usersAuthedRequest(http.MethodGet, "/boards/menu", "bob", "bob-pass", nil)
+	req = usersAuthedRequest(t, srv, http.MethodGet, "/boards/menu", "bob", "bob-pass", nil)
 	srv.handleMenuPage(httptest.NewRecorder(), req)
 	if stub.configured != "" {
 		t.Fatalf("menu configured for bob = %q, want empty (his own setting)", stub.configured)
@@ -319,7 +336,7 @@ func TestFreshStatusIsolatedPerUser(t *testing.T) {
 	if got := srv.freshStatusSnapshot("bob"); got.EverRan || got.Checked != 0 {
 		t.Fatalf("bob fresh status = %+v, want empty (alice's must not leak)", got)
 	}
-	req := usersAuthedRequest(http.MethodGet, "/api/fresh-check/status", "bob", "bob-pass", nil)
+	req := usersAuthedRequest(t, srv, http.MethodGet, "/api/fresh-check/status", "bob", "bob-pass", nil)
 	rec := httptest.NewRecorder()
 	srv.handleFreshCheckStatus(rec, req)
 	if strings.Contains(rec.Body.String(), `"checked":7`) {
@@ -334,7 +351,7 @@ func TestSuperAdminInvisibleFromBelow(t *testing.T) {
 	srv := multiUserServer(t)
 
 	// bob の一覧に user の行はあらへん。
-	req := usersAuthedRequest(http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
+	req := usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
 	rec := httptest.NewRecorder()
 	srv.handleUsers(rec, req)
 	if rec.Code != http.StatusOK {
@@ -345,7 +362,7 @@ func TestSuperAdminInvisibleFromBelow(t *testing.T) {
 		t.Errorf("bob can see the super admin row")
 	}
 	// 本人 (環境変数の組) からは明示して見えるんや。
-	req = usersAuthedRequest(http.MethodGet, "/settings/users", "user", "pass", nil)
+	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "user", "pass", nil)
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
 	if !strings.Contains(rec.Body.String(), "スーパー管理者やで（環境変数）") {
@@ -359,7 +376,7 @@ func TestSuperAdminInvisibleFromBelow(t *testing.T) {
 			"password": {"hacked"}, "csrf": {"tok"},
 		}
 		form.Set("action", action)
-		req = usersAuthedRequest(http.MethodPost, "/settings/users", "bob", "bob-pass", form)
+		req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 		rec = httptest.NewRecorder()
 		srv.handleUsers(rec, req)
@@ -374,7 +391,7 @@ func TestSuperAdminInvisibleFromBelow(t *testing.T) {
 	// 本人でも削除・降格はできへん (環境変数側の管理や)。
 	for _, action := range []string{"delete", "demote"} {
 		form := url.Values{"action": {action}, "username": {"user"}, "csrf": {"tok"}}
-		req = usersAuthedRequest(http.MethodPost, "/settings/users", "user", "pass", form)
+		req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "user", "pass", form)
 		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 		rec = httptest.NewRecorder()
 		srv.handleUsers(rec, req)
@@ -385,7 +402,7 @@ func TestSuperAdminInvisibleFromBelow(t *testing.T) {
 	}
 	// 本人のパスワード変更は通るんや。
 	form := url.Values{"action": {"password"}, "username": {"user"}, "password": {"new-pass"}, "csrf": {"tok"}}
-	req = usersAuthedRequest(http.MethodPost, "/settings/users", "user", "pass", form)
+	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "user", "pass", form)
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
@@ -399,7 +416,7 @@ func TestCreateUserCollidingWithEnvUserRejected(t *testing.T) {
 	srv := multiUserServer(t) // 環境変数ユーザーは user や
 	for _, name := range []string{"User", "USER"} {
 		form := url.Values{"action": {"create"}, "username": {name}, "password": {"x"}, "csrf": {"tok"}}
-		req := usersAuthedRequest(http.MethodPost, "/settings/users", "bob", "bob-pass", form)
+		req := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 		rec := httptest.NewRecorder()
 		srv.handleUsers(rec, req)
@@ -409,7 +426,7 @@ func TestCreateUserCollidingWithEnvUserRejected(t *testing.T) {
 	}
 	// DB ユーザー同士の衝突も画面経由で弾かれるんや。
 	form := url.Values{"action": {"create"}, "username": {"Alice"}, "password": {"x"}, "csrf": {"tok"}}
-	req := usersAuthedRequest(http.MethodPost, "/settings/users", "bob", "bob-pass", form)
+	req := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 	rec := httptest.NewRecorder()
 	srv.handleUsers(rec, req)
@@ -435,7 +452,7 @@ func TestDeleteUserRemovesJarAndFreshState(t *testing.T) {
 	})
 
 	form := url.Values{"action": {"delete"}, "username": {"alice"}, "csrf": {"tok"}}
-	req := usersAuthedRequest(http.MethodPost, "/settings/users", "bob", "bob-pass", form)
+	req := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 	rec := httptest.NewRecorder()
 	srv.handleUsers(rec, req)
@@ -479,7 +496,7 @@ func TestCreateUserBlockedByLeftoverJar(t *testing.T) {
 	create := func(name string) {
 		t.Helper()
 		form := url.Values{"action": {"create"}, "username": {name}, "password": {"x"}, "csrf": {"tok"}}
-		req := usersAuthedRequest(http.MethodPost, "/settings/users", "bob", "bob-pass", form)
+		req := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 		srv.handleUsers(httptest.NewRecorder(), req)
 	}
@@ -534,7 +551,7 @@ func TestDeleteUserInvalidatesPoster(t *testing.T) {
 	}
 
 	form := url.Values{"action": {"delete"}, "username": {"alice"}, "csrf": {"tok"}}
-	req := usersAuthedRequest(http.MethodPost, "/settings/users", "bob", "bob-pass", form)
+	req := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 	srv.handleUsers(httptest.NewRecorder(), req)
 

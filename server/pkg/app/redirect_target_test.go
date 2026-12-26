@@ -49,7 +49,7 @@ func TestHandlersReturnToUnreadMode(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		handler(rec, req)
 		return rec

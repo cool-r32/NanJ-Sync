@@ -13,7 +13,7 @@ import (
 var perUserTables = []string{
 	"threads", "deleted_threads", "clients", "settings",
 	"account_extra_groups", "sync_logs",
-	"read_history", "post_history", "ng_rules",
+	"read_history", "post_history", "ng_rules", "sessions",
 }
 
 type columnMigration struct {
@@ -152,6 +152,16 @@ func (s *Store) migrate(ctx context.Context) error {
 			created_at TEXT NOT NULL,
 			PRIMARY KEY (username, kind, value)
 		);
+
+		-- WebUI セッション (トークン本体は置かず SHA-256 ハッシュのみ保存)
+		CREATE TABLE IF NOT EXISTS sessions (
+			token_hash TEXT PRIMARY KEY,
+			username TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			expires_at TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS sessions_username
+			ON sessions (username);
 	`)
 	if err != nil {
 		return fmt.Errorf("migrate sqlite: %w", err)

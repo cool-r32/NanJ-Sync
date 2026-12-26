@@ -28,9 +28,10 @@
     .board-name a { color: var(--accent-strong); font-weight: 700; }
     .host { color: var(--muted); font-size: 0.85rem; }
     .unread-badge { display: inline-block; min-width: 2.2em; text-align: center; padding: 2px 8px; font-weight: 700; font-size: 0.85rem; }
-/*__TAB_BAR_CSS__*/  </style>
+/*__APP_HEADER_CSS__*//*__TAB_BAR_CSS__*/  </style>
 </head>
 <body>
+  {{.AppHeader}}
   <main class="shell">
     <!-- 誘導リンクも h1 の上の nav.links に置く（統一性レビュー
          F1）：ページ最上部は「今の画面を離れる操作」の場所として

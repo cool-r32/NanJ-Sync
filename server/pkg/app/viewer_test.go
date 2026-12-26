@@ -83,7 +83,7 @@ func TestHandleThreadViewRendersAndWritesBack(t *testing.T) {
 	seedViewerThread(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 
@@ -142,7 +142,19 @@ func TestHandleThreadViewTitleIsTheFiveChLink(t *testing.T) {
 		}
 		// ヘッダーも、ヘッダーのリンクグループも、メタ行も、
 		// ページ内隣接ナビも、ページのどこにもあらへんのや。
-		for _, gone := range []string{"<header", "5chで開く", "← お気に入り一覧", "未読スレ", `class="meta"`} {
+		// 共通ヘッダは <main> の外に 1 つだけ出し、旧スレ内ナビの
+		// <header> やメタ行・隣接ナビは <main> の中にも外にもあらへんのや。
+		mainIdx := strings.Index(body, `<main class="shell`)
+		if mainIdx < 0 {
+			t.Fatalf("%s: missing <main class=\"shell", path)
+		}
+		if !strings.Contains(body[:mainIdx], `<header class="app-header">`) {
+			t.Fatalf("%s: common app-header should appear before <main>", path)
+		}
+		if strings.Contains(body[mainIdx:], "<header") {
+			t.Fatalf("%s: <main> should not contain old inline <header>", path)
+		}
+		for _, gone := range []string{"5chで開く", "← お気に入り一覧", "未読スレ", `class="meta"`} {
 			if strings.Contains(body, gone) {
 				t.Fatalf("%s: page should not contain %q (header navigation is removed)", path, gone)
 			}
@@ -197,7 +209,7 @@ func TestHandleThreadViewRendersBBSEscapedBodies(t *testing.T) {
 	seedViewerThread(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 
@@ -236,7 +248,7 @@ func TestHandleThreadViewRendersDecoratedNames(t *testing.T) {
 	seedViewerThread(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 
@@ -280,7 +292,7 @@ func TestHandleThreadViewRejectsNonFavorite(t *testing.T) {
 		{"https://egg.5ch.io/test/read.cgi/software/1740000001/", "cross-site"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/thread?url="+tc.target, nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		req.Header.Set("Sec-Fetch-Site", tc.secFetchSite)
 		rec := httptest.NewRecorder()
 		srv.handleThreadView(rec, req)
@@ -315,7 +327,7 @@ func TestHandleSettingsTogglesDeletionSync(t *testing.T) {
 	form := strings.NewReader("deletion_sync_enabled=1")
 	req := httptest.NewRequest(http.MethodPost, "/settings", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusSeeOther {

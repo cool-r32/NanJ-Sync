@@ -44,6 +44,7 @@ type menuSourceSection struct {
 type menuPageData struct {
 	Menus     []menuSourceSection
 	TabBar    template.HTML
+	AppHeader template.HTML
 	FontStyle template.HTML
 	Theme     string
 }
@@ -56,6 +57,7 @@ var menuPageTmpl = template.Must(template.New("menu-page").Funcs(template.FuncMa
 func buildMenuPageTemplate() string {
 	tmpl := normalizeLF(rawMenuPageTmpl)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
 	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
 }
@@ -67,7 +69,7 @@ func (s *Server) handleMenuPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -120,6 +122,7 @@ func (s *Server) handleMenuPage(w http.ResponseWriter, r *http.Request) {
 	renderHTML(w, http.StatusOK, true, menuPageTmpl, menuPageData{
 		Menus:     sections,
 		TabBar:    tabBarHTML(tabBoards, s.unreadTotal(r.Context(), username)),
+		AppHeader: s.appHeader(r),
 		FontStyle: s.fontStyle(r.Context()),
 		Theme:     s.themeName(r.Context()),
 	}, "メニュー画面描けんかったわ")

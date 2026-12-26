@@ -47,6 +47,7 @@ type postFormData struct {
 	// 既定はチェック済み、エラー再表示でも保持されるで
 	ShowDonguri bool
 	UseDonguri  bool
+	AppHeader   template.HTML
 	FontStyle   template.HTML
 	Theme       string
 	CSRFToken   string
@@ -59,7 +60,8 @@ var postFormTmpl = template.Must(template.New("post-form").Parse(buildPostFormTe
 
 func buildPostFormTemplate() string {
 	tmpl := normalizeLF(rawPostFormTmpl)
-	return replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	return replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 }
 
 type postConfirmData struct {
@@ -69,6 +71,7 @@ type postConfirmData struct {
 	BodyHTML    template.HTML
 	Token       string
 	SubmitLabel string
+	AppHeader   template.HTML
 	FontStyle   template.HTML
 	Theme       string
 	CSRFToken   string
@@ -81,13 +84,15 @@ var postConfirmTmpl = template.Must(template.New("post-confirm").Parse(buildPost
 
 func buildPostConfirmTemplate() string {
 	tmpl := normalizeLF(rawPostConfirmTmpl)
-	return replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	return replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 }
 
 type postResultData struct {
 	URL       string // スレ URL や。不明なとき (トークン期限切れ) は "" や
 	Message   string
 	Detail    string
+	AppHeader template.HTML
 	FontStyle template.HTML
 	Theme     string
 }
@@ -99,7 +104,8 @@ var postResultTmpl = template.Must(template.New("post-result").Parse(buildPostRe
 
 func buildPostResultTemplate() string {
 	tmpl := normalizeLF(rawPostResultTmpl)
-	return replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	return replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 }
 
 // handlePost はお気に入りスレ1件の書き込みフォーム (GET) と
@@ -116,7 +122,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePostForm(w http.ResponseWriter, r *http.Request) {
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -231,7 +237,7 @@ func (s *Server) resolvePostOptions(r *http.Request, username, targetURL string)
 }
 
 func (s *Server) handlePostSubmit(w http.ResponseWriter, r *http.Request) {
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -282,7 +288,7 @@ func (s *Server) handlePostConfirm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -337,6 +343,7 @@ func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, usern
 			Title:     title,
 			URL:       result.ThreadURL,
 			Message:   result.Message,
+			AppHeader: s.appHeader(r),
 			FontStyle: s.fontStyle(r.Context()),
 			Theme:     s.themeName(r.Context()),
 			CSRFToken: csrfTokenFromContext(r),
@@ -423,6 +430,7 @@ func (s *Server) renderPostForm(w http.ResponseWriter, r *http.Request, data pos
 	// どんぐりのチェックボックスは同じ条件で出るんや
 	data.ShowUplift = s.upliftCheckboxOffered(usernameFromContext(r.Context()), data.URL)
 	data.ShowDonguri = s.donguriCheckboxOffered(usernameFromContext(r.Context()), data.URL)
+	data.AppHeader = s.appHeader(r)
 	data.FontStyle = s.fontStyle(r.Context())
 	data.Theme = s.themeName(r.Context())
 	data.CSRFToken = csrfTokenFromContext(r)
@@ -430,6 +438,7 @@ func (s *Server) renderPostForm(w http.ResponseWriter, r *http.Request, data pos
 }
 
 func (s *Server) renderPostResult(w http.ResponseWriter, r *http.Request, data postResultData) {
+	data.AppHeader = s.appHeader(r)
 	data.FontStyle = s.fontStyle(r.Context())
 	data.Theme = s.themeName(r.Context())
 	renderHTML(w, http.StatusOK, false, postResultTmpl, data, "書き込み結果画面描けんかったわ")
@@ -438,6 +447,7 @@ func (s *Server) renderPostResult(w http.ResponseWriter, r *http.Request, data p
 func (s *Server) renderPostUnsupported(w http.ResponseWriter, r *http.Request) {
 	renderHTML(w, http.StatusBadRequest, false, postResultTmpl, postResultData{
 		Message:   "この掲示板の形式には書き込み対応しとらんのや",
+		AppHeader: s.appHeader(r),
 		FontStyle: s.fontStyle(r.Context()),
 		Theme:     s.themeName(r.Context()),
 	}, "書き込み非対応画面描けんかったわ")
@@ -446,6 +456,7 @@ func (s *Server) renderPostUnsupported(w http.ResponseWriter, r *http.Request) {
 func (s *Server) renderPostUnavailable(w http.ResponseWriter, r *http.Request) {
 	renderHTML(w, http.StatusServiceUnavailable, false, postResultTmpl, postResultData{
 		Message:   "書き込みはこのサーバーでは使えんのや",
+		AppHeader: s.appHeader(r),
 		FontStyle: s.fontStyle(r.Context()),
 		Theme:     s.themeName(r.Context()),
 	}, "書き込み無効画面描けんかったわ")

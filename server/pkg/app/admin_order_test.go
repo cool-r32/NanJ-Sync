@@ -158,7 +158,7 @@ func TestAdminPageScriptKeepsServerOrderOnLoad(t *testing.T) {
 
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 	httpReq := httptest.NewRequest(http.MethodGet, "/", nil)
-	httpReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, httpReq)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, httpReq)
 	if rec.Code != http.StatusOK {
@@ -251,7 +251,7 @@ func TestHandleAdminPageListsInDisplayOrder(t *testing.T) {
 	}
 
 	httpReq := httptest.NewRequest(http.MethodGet, "/", nil)
-	httpReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, httpReq)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, httpReq)
 	if rec.Code != http.StatusOK {
@@ -313,7 +313,7 @@ func TestHandleAdminPageHidesRawThreadURL(t *testing.T) {
 	}
 
 	httpReq := httptest.NewRequest(http.MethodGet, "/", nil)
-	httpReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, httpReq)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, httpReq)
 	if rec.Code != http.StatusOK {

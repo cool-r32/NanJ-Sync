@@ -59,7 +59,7 @@ func TestHandleThumb(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, target, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -88,7 +88,7 @@ func TestHandleThumbCrossSiteBlocked(t *testing.T) {
 	// cross-site の <img> は認証が通っとっても 403 で、取得自体が
 	// 走らへんのや (キャッシュ枠を埋められへんようにやで)。
 	req := httptest.NewRequest(http.MethodGet, target, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	rec := httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, req)
@@ -102,7 +102,7 @@ func TestHandleThumbCrossSiteBlocked(t *testing.T) {
 	// Fetch Metadata が無い古いブラウザでも、他ホストの Referer
 	// なら弾くんや。
 	req = httptest.NewRequest(http.MethodGet, target, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	req.Header.Set("Referer", "https://evil.example/page")
 	rec = httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, req)
@@ -117,7 +117,7 @@ func TestHandleThumbCrossSiteBlocked(t *testing.T) {
 	// (none) は従来通り通るんや。
 	for _, site := range []string{"same-origin", "none"} {
 		req = httptest.NewRequest(http.MethodGet, target, nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		req.Header.Set("Sec-Fetch-Site", site)
 		rec = httptest.NewRecorder()
 		srv.handler().ServeHTTP(rec, req)
@@ -139,7 +139,7 @@ func TestHandleThumbRejectsBadInput(t *testing.T) {
 		"/thumb?url=" + url.QueryEscape("file:///etc/passwd"),
 	} {
 		req := httptest.NewRequest(http.MethodGet, target, nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
@@ -152,7 +152,7 @@ func TestHandleThumbRejectsBadInput(t *testing.T) {
 
 	// POST は受け付けへんのや。
 	req := httptest.NewRequest(http.MethodPost, "/thumb?url="+url.QueryEscape("https://example.com/a.png"), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {
@@ -167,7 +167,7 @@ func TestHandleThumbUpstreamErrors(t *testing.T) {
 	stub.img = thumb.Image{}
 	stub.err = thumb.ErrBlocked
 	req := httptest.NewRequest(http.MethodGet, target, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -176,7 +176,7 @@ func TestHandleThumbUpstreamErrors(t *testing.T) {
 
 	stub.err = errors.New("upstream boom")
 	req = httptest.NewRequest(http.MethodGet, target, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadGateway {
@@ -190,7 +190,7 @@ func TestHandleThumbUpstreamErrors(t *testing.T) {
 	stub.img = thumb.Image{Body: []byte{0x89, 'P', 'N', 'G'}, ContentType: "image/png"}
 	stub.err = errors.New("cache boom")
 	req = httptest.NewRequest(http.MethodGet, target, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -203,7 +203,7 @@ func TestHandleThumbDisabled(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 	req := httptest.NewRequest(http.MethodGet, "/thumb?url="+url.QueryEscape("https://example.com/a.png"), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
@@ -222,7 +222,7 @@ func TestThreadViewThumbs(t *testing.T) {
 		t.Helper()
 		seedViewerThread(t, srv)
 		req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleThreadView(rec, req)
 		if rec.Code != http.StatusOK {
@@ -284,7 +284,7 @@ func TestSettingsThumbSavedPerUser(t *testing.T) {
 		"thumb_enabled": {"1"},
 		"return":        {"settings"},
 	}
-	req := usersAuthedRequest(http.MethodPost, "/settings", "alice", "alice-pass", form)
+	req := usersAuthedRequest(t, srv, http.MethodPost, "/settings", "alice", "alice-pass", form)
 	rec := httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -305,7 +305,7 @@ func TestSettingsThumbSavedPerUser(t *testing.T) {
 	}
 
 	// 設定画面にもチェック状態が出るんや。
-	req = usersAuthedRequest(http.MethodGet, "/settings", "alice", "alice-pass", nil)
+	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings", "alice", "alice-pass", nil)
 	rec = httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	body := rec.Body.String()
@@ -327,7 +327,7 @@ func TestUserDeleteRecreateThumbWiring(t *testing.T) {
 	post := func(form url.Values) {
 		t.Helper()
 		form.Set("csrf", "tok")
-		req := usersAuthedRequest(http.MethodPost, "/settings/users", "bob", "bob-pass", form)
+		req := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 		rec := httptest.NewRecorder()
 		srv.handleUsers(rec, req)

@@ -99,7 +99,7 @@ func TestViewerHTMLSnapshots(t *testing.T) {
 			run: func(t *testing.T) string {
 				srv := newSnapshotServer(t, nil, 2, 5, dat.SourceDat)
 				req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(snapThreadURL), nil)
-				req.Header.Set("Authorization", basicAuth("user", "pass"))
+				attachDefaultSession(t, srv, req)
 				rec := httptest.NewRecorder()
 				srv.handleThreadView(rec, req)
 				if rec.Code != http.StatusOK {
@@ -113,7 +113,7 @@ func TestViewerHTMLSnapshots(t *testing.T) {
 			run: func(t *testing.T) string {
 				srv := newSnapshotServer(t, nil, 5, 5, dat.SourceDat)
 				req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(snapThreadURL), nil)
-				req.Header.Set("Authorization", basicAuth("user", "pass"))
+				attachDefaultSession(t, srv, req)
 				rec := httptest.NewRecorder()
 				srv.handleThreadView(rec, req)
 				if rec.Code != http.StatusOK {
@@ -127,7 +127,7 @@ func TestViewerHTMLSnapshots(t *testing.T) {
 			run: func(t *testing.T) string {
 				srv := newSnapshotServer(t, nil, 2, 5, dat.SourceDat)
 				req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(snapThreadURL)+"&filter=id&fv=IDAAAA01", nil)
-				req.Header.Set("Authorization", basicAuth("user", "pass"))
+				attachDefaultSession(t, srv, req)
 				rec := httptest.NewRecorder()
 				srv.handleThreadView(rec, req)
 				if rec.Code != http.StatusOK {
@@ -141,7 +141,7 @@ func TestViewerHTMLSnapshots(t *testing.T) {
 			run: func(t *testing.T) string {
 				srv := newSnapshotServer(t, nil, 3, 5, dat.SourceDat)
 				req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(snapThreadURL)+"&view=tree", nil)
-				req.Header.Set("Authorization", basicAuth("user", "pass"))
+				attachDefaultSession(t, srv, req)
 				rec := httptest.NewRecorder()
 				srv.handleThreadView(rec, req)
 				if rec.Code != http.StatusOK {
@@ -155,7 +155,7 @@ func TestViewerHTMLSnapshots(t *testing.T) {
 			run: func(t *testing.T) string {
 				srv := newSnapshotServer(t, nil, 5, 5, dat.SourceOyster)
 				req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(snapDeadThreadURL), nil)
-				req.Header.Set("Authorization", basicAuth("user", "pass"))
+				attachDefaultSession(t, srv, req)
 				rec := httptest.NewRecorder()
 				srv.handleThreadView(rec, req)
 				if rec.Code != http.StatusOK {
@@ -170,7 +170,7 @@ func TestViewerHTMLSnapshots(t *testing.T) {
 				srv := newSnapshotServer(t, nil, 0, 5, dat.SourceDat)
 				sig := srv.signThreadLink("user", snapUnregThreadURL)
 				req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(snapUnregThreadURL)+"&sig="+url.QueryEscape(sig), nil)
-				req.Header.Set("Authorization", basicAuth("user", "pass"))
+				attachDefaultSession(t, srv, req)
 				req.Header.Set("Sec-Fetch-Site", "same-origin")
 				rec := httptest.NewRecorder()
 				srv.handleThreadView(rec, req)
@@ -191,7 +191,7 @@ func TestViewerHTMLSnapshots(t *testing.T) {
 					t.Fatalf("SetNGChainAboon: %v", err)
 				}
 				req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(snapThreadURL), nil)
-				req.Header.Set("Authorization", basicAuth("user", "pass"))
+				attachDefaultSession(t, srv, req)
 				rec := httptest.NewRecorder()
 				srv.handleThreadView(rec, req)
 				if rec.Code != http.StatusOK {

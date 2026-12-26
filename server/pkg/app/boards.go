@@ -65,6 +65,7 @@ func aggregateBoards(threads []store.ThreadRecord) []boardIndexEntry {
 type boardsPageData struct {
 	Boards    []boardIndexEntry
 	TabBar    template.HTML
+	AppHeader template.HTML
 	FontStyle template.HTML
 	Theme     string
 }
@@ -77,6 +78,7 @@ var boardsPageTmpl = template.Must(template.New("boards-page").Funcs(template.Fu
 func buildBoardsPageTemplate() string {
 	tmpl := normalizeLF(rawBoardsPageTmpl)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
 	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
 }
@@ -91,7 +93,7 @@ func (s *Server) handleBoardsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -107,6 +109,7 @@ func (s *Server) handleBoardsPage(w http.ResponseWriter, r *http.Request) {
 	renderHTML(w, http.StatusOK, true, boardsPageTmpl, boardsPageData{
 		Boards:    aggregateBoards(threads),
 		TabBar:    tabBarHTML(tabBoards, totalUnread(threads)),
+		AppHeader: s.appHeader(r),
 		FontStyle: s.fontStyle(r.Context()),
 		Theme:     s.themeName(r.Context()),
 	}, "板一覧画面描けんかったわ")

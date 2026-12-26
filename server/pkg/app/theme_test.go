@@ -28,7 +28,7 @@ func TestThemeSettingAppliesToEveryPage(t *testing.T) {
 	get := func(path string, handler http.HandlerFunc) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		handler(rec, req)
 		if rec.Code != http.StatusOK {
@@ -40,7 +40,7 @@ func TestThemeSettingAppliesToEveryPage(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleSettings(rec, req)
 		if rec.Code != http.StatusSeeOther {
@@ -63,7 +63,7 @@ func TestThemeSettingAppliesToEveryPage(t *testing.T) {
 			t.Errorf("GET %s does not carry data-theme=\"light\" by default", path)
 		}
 	}
-	if body := get("/", srv.handleAdminPage); !strings.Contains(body, "· v1.6.0</footer>") {
+	if body := get("/", srv.handleAdminPage); !strings.Contains(body, "· v1.7.0</footer>") {
 		t.Errorf("admin page footer does not show the app version")
 	}
 
@@ -364,14 +364,14 @@ func TestThemeOnRemainingPages(t *testing.T) {
 	if err := bsrv.store.SetTheme(ctx, "user", "dark"); err != nil {
 		t.Fatal(err)
 	}
-	code, body := probeGet(t, bsrv.handleBoardPage, "/board?from="+url.QueryEscape(viewerThreadURL))
+	code, body := probeGet(t, bsrv, bsrv.handleBoardPage, "/board?from="+url.QueryEscape(viewerThreadURL))
 	probeWantTheme(t, "board page (from)", code, body)
-	code, body = probeGet(t, bsrv.handleBoardPage, "/board?boardurl="+url.QueryEscape("https://example.com/board/"))
+	code, body = probeGet(t, bsrv, bsrv.handleBoardPage, "/board?boardurl="+url.QueryEscape("https://example.com/board/"))
 	probeWantTheme(t, "board page (menu mode)", code, body)
 
 	esrv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, bsrv.store)
 	esrv.subject = stubSubjectFetcher{err: errors.New("boom")}
-	code, body = probeGet(t, esrv.handleBoardPage, "/board?from="+url.QueryEscape(viewerThreadURL))
+	code, body = probeGet(t, esrv, esrv.handleBoardPage, "/board?from="+url.QueryEscape(viewerThreadURL))
 	probeWantTheme(t, "board error page", code, body)
 
 	msrv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, bsrv.store)
@@ -380,18 +380,18 @@ func TestThemeOnRemainingPages(t *testing.T) {
 			{Name: "テスト", Boards: []dat.MenuBoard{{Name: "板", Location: dat.Location{Scheme: "https", Host: "example.com", Board: "board"}}}},
 		}},
 	}}
-	code, body = probeGet(t, msrv.handleMenuPage, "/boards/menu")
+	code, body = probeGet(t, msrv, msrv.handleMenuPage, "/boards/menu")
 	probeWantTheme(t, "menu page", code, body)
 
 	vsrv := newFilterTestServer(t)
 	if err := vsrv.store.SetTheme(ctx, "user", "dark"); err != nil {
 		t.Fatal(err)
 	}
-	code, body = probeGet(t, vsrv.handleThreadView, "/thread?url="+url.QueryEscape(viewerThreadURL))
+	code, body = probeGet(t, vsrv, vsrv.handleThreadView, "/thread?url="+url.QueryEscape(viewerThreadURL))
 	probeWantTheme(t, "thread view", code, body)
 
 	vsrv.dat = stubDatFetcher{err: errors.New("boom")}
-	code, body = probeGet(t, vsrv.handleThreadView, "/thread?url="+url.QueryEscape(viewerThreadURL))
+	code, body = probeGet(t, vsrv, vsrv.handleThreadView, "/thread?url="+url.QueryEscape(viewerThreadURL))
 	probeWantTheme(t, "thread error page", code, body)
 
 	// 履歴ページ (WishList 18) もダークで描けることや。20 の
@@ -401,9 +401,9 @@ func TestThemeOnRemainingPages(t *testing.T) {
 	if err := hsrv.store.SetTheme(ctx, "user", "dark"); err != nil {
 		t.Fatal(err)
 	}
-	code, body = probeGet(t, hsrv.handleHistoryPage, "/history")
+	code, body = probeGet(t, hsrv, hsrv.handleHistoryPage, "/history")
 	probeWantTheme(t, "history page (read)", code, body)
-	code, body = probeGet(t, hsrv.handleHistoryPage, "/history?kind=post")
+	code, body = probeGet(t, hsrv, hsrv.handleHistoryPage, "/history?kind=post")
 	probeWantTheme(t, "history page (post)", code, body)
 
 	poster := &stubPoster{postResult: &post.Result{
@@ -420,13 +420,13 @@ func TestThemeOnRemainingPages(t *testing.T) {
 	if err := psrv.store.SetTheme(ctx, "user", "dark"); err != nil {
 		t.Fatal(err)
 	}
-	code, body = probeGet(t, psrv.handlePostForm, "/threads/post?url="+url.QueryEscape(postableThreadURL))
+	code, body = probeGet(t, psrv, psrv.handlePostForm, "/threads/post?url="+url.QueryEscape(postableThreadURL))
 	probeWantTheme(t, "post form", code, body)
 
 	form := url.Values{"name": {""}, "mail": {""}, "message": {"hello"}}
 	req := httptest.NewRequest(http.MethodPost, "/threads/post?url="+url.QueryEscape(postableThreadURL), strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, psrv, req)
 	rec := httptest.NewRecorder()
 	psrv.handlePostSubmit(rec, req)
 	probeWantTheme(t, "post confirm", rec.Code, rec.Body.String())
@@ -443,34 +443,34 @@ func TestThemeOnRemainingPages(t *testing.T) {
 			SubmitLabel: "スレを立てるで",
 		},
 	}
-	code, body = probeGet(t, psrv.handleNewThreadForm, "/threads/new?board="+url.QueryEscape("https://example.com/board/"))
+	code, body = probeGet(t, psrv, psrv.handleNewThreadForm, "/threads/new?board="+url.QueryEscape("https://example.com/board/"))
 	probeWantTheme(t, "new thread form", code, body)
 
 	nform := url.Values{"board": {"https://example.com/board/"}, "subject": {"タイトル"}, "name": {""}, "mail": {""}, "message": {"hello"}}
 	nreq := httptest.NewRequest(http.MethodPost, "/threads/new", strings.NewReader(nform.Encode()))
 	nreq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	nreq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, psrv, nreq)
 	nrec := httptest.NewRecorder()
 	psrv.handleNewThreadSubmit(nrec, nreq)
 	probeWantTheme(t, "new thread confirm", nrec.Code, nrec.Body.String())
 
 	nsrv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, psrv.store)
 	seedPostingThread(t, nsrv)
-	code, body = probeGet(t, nsrv.handlePostForm, "/threads/post?url="+url.QueryEscape(postableThreadURL))
+	code, body = probeGet(t, nsrv, nsrv.handlePostForm, "/threads/post?url="+url.QueryEscape(postableThreadURL))
 	probeWantTheme(t, "post result (unavailable)", code, body)
 
 	usrv := multiUserServer(t)
 	if err := usrv.store.SetTheme(ctx, "user", "dark"); err != nil {
 		t.Fatal(err)
 	}
-	ureq := usersAuthedRequest(http.MethodGet, "/settings/users", "user", "pass", nil)
+	ureq := usersAuthedRequest(t, usrv, http.MethodGet, "/settings/users", "user", "pass", nil)
 	urec := httptest.NewRecorder()
 	usrv.handleUsers(urec, ureq)
 	probeWantTheme(t, "users page", urec.Code, urec.Body.String())
 
 	// 設定画面フッターのバージョン表示や。
-	_, sbody := probeGet(t, bsrv.handleSettingsPage, "/settings")
-	if !strings.Contains(sbody, "· v1.6.0</footer>") {
+	_, sbody := probeGet(t, bsrv, bsrv.handleSettingsPage, "/settings")
+	if !strings.Contains(sbody, "· v1.7.0</footer>") {
 		t.Errorf("settings page footer does not show the app version")
 	}
 
@@ -484,7 +484,7 @@ func TestThemeOnRemainingPages(t *testing.T) {
 	}
 	preq := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(sform.Encode()))
 	preq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	preq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, bsrv, preq)
 	prec := httptest.NewRecorder()
 	bsrv.handleSettings(prec, preq)
 	if prec.Code != http.StatusSeeOther {
@@ -504,7 +504,7 @@ func TestSettingsPageShowsEffectiveTheme(t *testing.T) {
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 30}, st)
 
 	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleSettingsPage(rec, req)
 	if rec.Code != http.StatusOK {
@@ -547,7 +547,7 @@ func TestSettingsThemeEndpoint(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/settings/theme", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleSettingsTheme(rec, req)
 	if rec.Code != http.StatusOK {
@@ -569,7 +569,7 @@ func TestSettingsThemeEndpoint(t *testing.T) {
 
 	// POST は 405 や。
 	post := httptest.NewRequest(http.MethodPost, "/settings/theme", nil)
-	post.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, post)
 	postRec := httptest.NewRecorder()
 	srv.handleSettingsTheme(postRec, post)
 	if postRec.Code != http.StatusMethodNotAllowed {
@@ -588,7 +588,7 @@ func TestThreadViewHasThemeRepaintOnPageshow(t *testing.T) {
 
 	// 通常表示のスレ画面や。
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape("https://example.com/test/read.cgi/board/200/"), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {

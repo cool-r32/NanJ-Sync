@@ -21,10 +21,10 @@ import (
 
 const probeFontRule = "<style id=\"font-scale-style\">html { font-size: 50%; }</style>"
 
-func probeGet(t *testing.T, handler http.HandlerFunc, path string) (int, string) {
+func probeGet(t *testing.T, srv *Server, handler http.HandlerFunc, path string) (int, string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	handler(rec, req)
 	return rec.Code, rec.Body.String()
@@ -52,14 +52,14 @@ func TestFontStyleOnRemainingPages(t *testing.T) {
 	if err := bsrv.store.SetFontSizePercent(ctx, "user", 50); err != nil {
 		t.Fatal(err)
 	}
-	code, body := probeGet(t, bsrv.handleBoardPage, "/board?from="+url.QueryEscape(viewerThreadURL))
+	code, body := probeGet(t, bsrv, bsrv.handleBoardPage, "/board?from="+url.QueryEscape(viewerThreadURL))
 	probeWantFont(t, "board page (from)", code, body)
-	code, body = probeGet(t, bsrv.handleBoardPage, "/board?boardurl="+url.QueryEscape("https://example.com/board/"))
+	code, body = probeGet(t, bsrv, bsrv.handleBoardPage, "/board?boardurl="+url.QueryEscape("https://example.com/board/"))
 	probeWantFont(t, "board page (menu mode)", code, body)
 
 	esrv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, bsrv.store)
 	esrv.subject = stubSubjectFetcher{err: errors.New("boom")}
-	code, body = probeGet(t, esrv.handleBoardPage, "/board?from="+url.QueryEscape(viewerThreadURL))
+	code, body = probeGet(t, esrv, esrv.handleBoardPage, "/board?from="+url.QueryEscape(viewerThreadURL))
 	probeWantFont(t, "board error page", code, body)
 
 	// メニューブラウザや。
@@ -69,7 +69,7 @@ func TestFontStyleOnRemainingPages(t *testing.T) {
 			{Name: "テスト", Boards: []dat.MenuBoard{{Name: "板", Location: dat.Location{Scheme: "https", Host: "example.com", Board: "board"}}}},
 		}},
 	}}
-	code, body = probeGet(t, msrv.handleMenuPage, "/boards/menu")
+	code, body = probeGet(t, msrv, msrv.handleMenuPage, "/boards/menu")
 	probeWantFont(t, "menu page", code, body)
 
 	// スレ表示とそのエラーページや。
@@ -77,11 +77,11 @@ func TestFontStyleOnRemainingPages(t *testing.T) {
 	if err := vsrv.store.SetFontSizePercent(ctx, "user", 50); err != nil {
 		t.Fatal(err)
 	}
-	code, body = probeGet(t, vsrv.handleThreadView, "/thread?url="+url.QueryEscape(viewerThreadURL))
+	code, body = probeGet(t, vsrv, vsrv.handleThreadView, "/thread?url="+url.QueryEscape(viewerThreadURL))
 	probeWantFont(t, "thread view", code, body)
 
 	vsrv.dat = stubDatFetcher{err: errors.New("boom")}
-	code, body = probeGet(t, vsrv.handleThreadView, "/thread?url="+url.QueryEscape(viewerThreadURL))
+	code, body = probeGet(t, vsrv, vsrv.handleThreadView, "/thread?url="+url.QueryEscape(viewerThreadURL))
 	probeWantFont(t, "thread error page", code, body)
 
 	// 書き込みページや：フォーム、確認、結果やで。
@@ -97,13 +97,13 @@ func TestFontStyleOnRemainingPages(t *testing.T) {
 	if err := psrv.store.SetFontSizePercent(ctx, "user", 50); err != nil {
 		t.Fatal(err)
 	}
-	code, body = probeGet(t, psrv.handlePostForm, "/threads/post?url="+url.QueryEscape(postableThreadURL))
+	code, body = probeGet(t, psrv, psrv.handlePostForm, "/threads/post?url="+url.QueryEscape(postableThreadURL))
 	probeWantFont(t, "post form", code, body)
 
 	form := url.Values{"name": {""}, "mail": {""}, "message": {"hello"}}
 	req := httptest.NewRequest(http.MethodPost, "/threads/post?url="+url.QueryEscape(postableThreadURL), strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, psrv, req)
 	rec := httptest.NewRecorder()
 	psrv.handlePostSubmit(rec, req)
 	probeWantFont(t, "post confirm", rec.Code, rec.Body.String())
@@ -111,7 +111,7 @@ func TestFontStyleOnRemainingPages(t *testing.T) {
 	// 結果ページや：書き込み無効やと直接描かれるんや。
 	nsrv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, psrv.store)
 	seedPostingThread(t, nsrv)
-	code, body = probeGet(t, nsrv.handlePostForm, "/threads/post?url="+url.QueryEscape(postableThreadURL))
+	code, body = probeGet(t, nsrv, nsrv.handlePostForm, "/threads/post?url="+url.QueryEscape(postableThreadURL))
 	probeWantFont(t, "post result (unavailable)", code, body)
 }
 
@@ -176,7 +176,7 @@ func TestAddThreadPrefersFromOverBoardURL(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/threads/add", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleAddThread(rec, req)
 	if rec.Code != http.StatusSeeOther {

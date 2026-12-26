@@ -40,7 +40,7 @@ func treeDatResult() *dat.Result {
 func getThreadView(t *testing.T, srv *Server, target string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, target, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {

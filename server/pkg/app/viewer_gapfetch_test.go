@@ -136,7 +136,7 @@ func (f *gapFixture) record(t *testing.T) store.ThreadRecord {
 func (f *gapFixture) view(t *testing.T) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(f.threadURL), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, f.srv, req)
 	rec := httptest.NewRecorder()
 	f.srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {

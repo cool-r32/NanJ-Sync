@@ -46,7 +46,7 @@ func TestTransientNoticesAutoDismiss(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	settingsSrv := New(config.Config{User: "user", Password: "pass", DailyLimit: 30}, st)
 	req := httptest.NewRequest(http.MethodGet, "/settings?message="+url.QueryEscape("保存したで"), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, settingsSrv, req)
 	rec := httptest.NewRecorder()
 	settingsSrv.handleSettingsPage(rec, req)
 	settingsBody := rec.Body.String()
@@ -102,7 +102,7 @@ func TestMessageQueryStrippedOnAllPages(t *testing.T) {
 	})
 	t.Run("users", func(t *testing.T) {
 		srv := multiUserServer(t)
-		req := usersAuthedRequest(http.MethodGet, "/settings/users?message="+url.QueryEscape("追加したで"), "bob", "bob-pass", nil)
+		req := usersAuthedRequest(t, srv, http.MethodGet, "/settings/users?message="+url.QueryEscape("追加したで"), "bob", "bob-pass", nil)
 		rec := httptest.NewRecorder()
 		srv.handleUsers(rec, req)
 		check(t, "users", rec.Body.String())

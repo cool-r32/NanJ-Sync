@@ -29,7 +29,7 @@ func TestReviewPostSubmitErrorRedisplayKeepsCheckedUpliftChoice(t *testing.T) {
 
 	form := url.Values{"url": {postableThreadURL}, "message": {"本文"}, "uplift": {"1"}}
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}

@@ -18,6 +18,7 @@ type trashPageData struct {
 	Error     string
 	Trashed   []store.DeletedThreadRecord
 	TabBar    template.HTML
+	AppHeader template.HTML
 	FontStyle template.HTML
 	Theme     string
 	CSRFToken string
@@ -31,6 +32,7 @@ var trashPageTmpl = template.Must(template.New("trash-page").Parse(buildTrashPag
 func buildTrashPageTemplate() string {
 	tmpl := normalizeLF(rawTrashPageTmpl)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
 	return replaceOnceOrPanic(tmpl, "/*__NOTICE_JS__*/", autoDismissNoticeJS("trash-message"))
@@ -42,7 +44,7 @@ func (s *Server) handleTrashPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -63,6 +65,7 @@ func (s *Server) handleTrashPage(w http.ResponseWriter, r *http.Request) {
 		Error:     r.URL.Query().Get("error"),
 		Trashed:   trashed,
 		TabBar:    tabBarHTML(tabTrash, s.unreadTotal(r.Context(), username)),
+		AppHeader: s.appHeader(r),
 		FontStyle: s.fontStyle(r.Context()),
 		Theme:     s.themeName(r.Context()),
 		CSRFToken: csrfTokenFromContext(r),
@@ -75,7 +78,7 @@ func (s *Server) handleRestoreThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -110,7 +113,7 @@ func (s *Server) handlePurgeThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}

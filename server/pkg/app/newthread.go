@@ -40,6 +40,7 @@ type newThreadFormData struct {
 	// 既定はチェック済み、エラー再表示でも保持されるで
 	ShowDonguri bool
 	UseDonguri  bool
+	AppHeader   template.HTML
 	FontStyle   template.HTML
 	Theme       string
 	CSRFToken   string
@@ -52,7 +53,8 @@ var newThreadFormTmpl = template.Must(template.New("new-thread-form").Funcs(temp
 
 func buildNewThreadFormTemplate() string {
 	tmpl := normalizeLF(rawNewThreadFormTmpl)
-	return replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	return replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 }
 
 type newThreadConfirmData struct {
@@ -62,6 +64,7 @@ type newThreadConfirmData struct {
 	BodyHTML    template.HTML
 	Token       string
 	SubmitLabel string
+	AppHeader   template.HTML
 	FontStyle   template.HTML
 	Theme       string
 	CSRFToken   string
@@ -74,7 +77,8 @@ var newThreadConfirmTmpl = template.Must(template.New("new-thread-confirm").Func
 
 func buildNewThreadConfirmTemplate() string {
 	tmpl := normalizeLF(rawNewThreadConfirmTmpl)
-	return replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	return replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 }
 
 // handleNewThread は板の新規スレ立てフォーム (GET) と送信 (POST)
@@ -91,7 +95,7 @@ func (s *Server) handleNewThread(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNewThreadForm(w http.ResponseWriter, r *http.Request) {
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -125,7 +129,7 @@ func (s *Server) handleNewThreadForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNewThreadSubmit(w http.ResponseWriter, r *http.Request) {
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -181,7 +185,7 @@ func (s *Server) handleNewThreadConfirm(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -252,6 +256,7 @@ func (s *Server) renderNewThreadOutcome(w http.ResponseWriter, r *http.Request, 
 			Subject:   subject,
 			BoardURL:  boardURL,
 			Message:   result.Message,
+			AppHeader: s.appHeader(r),
 			FontStyle: s.fontStyle(r.Context()),
 			Theme:     s.themeName(r.Context()),
 			CSRFToken: csrfTokenFromContext(r),
@@ -305,6 +310,7 @@ func (s *Server) renderNewThreadForm(w http.ResponseWriter, r *http.Request, dat
 	// どんぐりのチェックボックスは同じ条件で出るんや
 	data.ShowUplift = s.upliftCheckboxOffered(usernameFromContext(r.Context()), data.BoardURL)
 	data.ShowDonguri = s.donguriCheckboxOffered(usernameFromContext(r.Context()), data.BoardURL)
+	data.AppHeader = s.appHeader(r)
 	data.FontStyle = s.fontStyle(r.Context())
 	data.Theme = s.themeName(r.Context())
 	data.CSRFToken = csrfTokenFromContext(r)

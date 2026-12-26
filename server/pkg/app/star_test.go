@@ -31,7 +31,7 @@ func TestHandleStarChange(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/threads/star", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		if authed {
-			req.Header.Set("Authorization", basicAuth("user", "pass"))
+			attachDefaultSession(t, srv, req)
 		}
 		rec := httptest.NewRecorder()
 		srv.handleStarChange(rec, req)
@@ -40,7 +40,7 @@ func TestHandleStarChange(t *testing.T) {
 
 	// GET は 405 や。
 	req := httptest.NewRequest(http.MethodGet, "/threads/star", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleStarChange(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -176,7 +176,7 @@ func TestHandleSyncStarScenariosEndToEnd(t *testing.T) {
 		form := url.Values{"url": {threadURL}, "rank": {"4"}}
 		req := httptest.NewRequest(http.MethodPost, "/threads/star", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleStarChange(rec, req)
 		if rec.Code != http.StatusSeeOther {

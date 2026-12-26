@@ -26,7 +26,7 @@ func TestHandleThreadViewMarksNewPosts(t *testing.T) {
 	seedViewerThread(t, srv) // read = 2 や。DAT スタブはレス5件を出すで
 
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {
@@ -71,7 +71,7 @@ func TestHandleThreadViewFirstReadMarksAllNew(t *testing.T) {
 	}
 
 	httpReq := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-	httpReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, httpReq)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, httpReq)
 	if rec.Code != http.StatusOK {
@@ -196,7 +196,7 @@ func seedNeighborThreads(t *testing.T, srv *Server) {
 func openThread(t *testing.T, srv *Server, threadURL string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+threadURL, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {

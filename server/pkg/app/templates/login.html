@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>なんJ Sync — ログインやで</title>
+  <!--__THEME_STYLE_HTML__-->
+  <style>
+    * { box-sizing: border-box; }
+    .panel {
+      border: 1px solid var(--line);
+      padding: 18px;
+    }
+    .login-field {
+      margin-top: 12px;
+    }
+    .login-field:first-of-type {
+      margin-top: 0;
+    }
+    .login-field label {
+      display: block;
+      font-size: 0.92rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .login-field input {
+      font: inherit;
+      width: 100%;
+      max-width: 560px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      background: var(--input-bg);
+      color: var(--ink);
+    }
+    .login-error {
+      margin: 0 0 12px;
+      color: var(--danger);
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <h1>なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></h1>
+    <section class="panel">
+      {{if .Error}}<p class="login-error" role="alert">{{.Error}}</p>{{end}}
+      <form method="post" action="/login">
+        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <input type="hidden" name="next" value="{{.Next}}">
+        <div class="login-field">
+          <label for="login-username">ユーザー名</label>
+          <input type="text" id="login-username" name="username" value="{{.Username}}" autocomplete="username" autofocus required>
+        </div>
+        <div class="login-field">
+          <label for="login-password">パスワード</label>
+          <input type="password" id="login-password" name="password" autocomplete="current-password" required>
+        </div>
+        <div style="margin-top: 16px;">
+          <button type="submit" class="save-button">ログインするで</button>
+        </div>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

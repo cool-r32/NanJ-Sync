@@ -85,10 +85,11 @@
         min-width: 560px;
       }
     }
-/*__THREAD_CARDS_CSS__*//*__TAB_BAR_CSS__*/  </style>
+/*__THREAD_CARDS_CSS__*//*__APP_HEADER_CSS__*//*__TAB_BAR_CSS__*/  </style>
   <script>/*__THREAD_CARDS_SCRIPT__*/</script>
 </head>
 <body>
+  {{.AppHeader}}
   <main class="shell">
     <section class="hero">
       <div>
@@ -96,7 +97,7 @@
         <h1>未読やで</h1>
         <p class="sub">{{len .Threads}} スレ ／ 未読は合計 {{.TotalUnread}} 件やで</p>
         {{else}}
-        <h1>なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></h1>
+        <h1>スレ一覧やで</h1>
         <p class="sub">今の状態を見て、いらんもんはブラウザから消せるで</p>
         {{end}}
       </div>

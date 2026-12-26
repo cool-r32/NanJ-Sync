@@ -23,7 +23,7 @@ func TestSettingsCheckFreshOnOpenSavedPerUser(t *testing.T) {
 		"check_fresh_on_open": {"1"},
 		"return":              {"settings"},
 	}
-	req := usersAuthedRequest(http.MethodPost, "/settings", "alice", "alice-pass", form)
+	req := usersAuthedRequest(t, srv, http.MethodPost, "/settings", "alice", "alice-pass", form)
 	rec := httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -38,7 +38,7 @@ func TestSettingsCheckFreshOnOpenSavedPerUser(t *testing.T) {
 	}
 
 	// 設定画面にもチェック状態が出るんや。
-	req = usersAuthedRequest(http.MethodGet, "/settings", "alice", "alice-pass", nil)
+	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings", "alice", "alice-pass", nil)
 	rec = httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	body := rec.Body.String()
@@ -52,7 +52,7 @@ func TestSettingsCheckFreshOnOpenSavedPerUser(t *testing.T) {
 		"font_size":    {"100"},
 		"return":       {"settings"},
 	}
-	req = usersAuthedRequest(http.MethodPost, "/settings", "alice", "alice-pass", form)
+	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings", "alice", "alice-pass", form)
 	rec = httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -92,7 +92,7 @@ func TestHandleThreadViewCheckFreshOnOpen(t *testing.T) {
 	getThread := func(t *testing.T, srv *Server) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleThreadView(rec, req)
 		return rec

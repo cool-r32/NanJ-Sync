@@ -45,7 +45,7 @@ func TestHandleAdminPageShowArchived(t *testing.T) {
 	getPage := func() string {
 		t.Helper()
 		httpReq := httptest.NewRequest(http.MethodGet, "/", nil)
-		httpReq.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, httpReq)
 		rec := httptest.NewRecorder()
 		srv.handleAdminPage(rec, httpReq)
 		if rec.Code != http.StatusOK {
@@ -129,7 +129,7 @@ func TestHandleAdminPageUnreadTotalExcludesHiddenArchived(t *testing.T) {
 	}
 
 	httpReq := httptest.NewRequest(http.MethodGet, "/?unread=1", nil)
-	httpReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, httpReq)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, httpReq)
 	if rec.Code != http.StatusOK {
@@ -159,7 +159,7 @@ func TestHandleShowArchived(t *testing.T) {
 	post := func(form url.Values) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/threads/show-archived", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleShowArchived(rec, req)
 		return rec
@@ -167,7 +167,7 @@ func TestHandleShowArchived(t *testing.T) {
 
 	// GET は 405 や。
 	req := httptest.NewRequest(http.MethodGet, "/threads/show-archived", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleShowArchived(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -212,7 +212,7 @@ func TestViewerRecordsArchived(t *testing.T) {
 	srv.dat = stubDatFetcher{result: oysterResult}
 
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {
@@ -229,7 +229,7 @@ func TestViewerRecordsArchived(t *testing.T) {
 	// 現行 DAT が取れたら印は外れるで。
 	srv.dat = stubDatFetcher{result: sampleDatResult()}
 	req = httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {
@@ -328,7 +328,7 @@ func TestHandleAdminPageFullThreadIsDead(t *testing.T) {
 	getPage := func() string {
 		t.Helper()
 		httpReq := httptest.NewRequest(http.MethodGet, "/", nil)
-		httpReq.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, httpReq)
 		rec := httptest.NewRecorder()
 		srv.handleAdminPage(rec, httpReq)
 		if rec.Code != http.StatusOK {
@@ -351,7 +351,7 @@ func TestHandleAdminPageFullThreadIsDead(t *testing.T) {
 	// OFF にしたら1000件のスレだけ隠れるで。
 	post := httptest.NewRequest(http.MethodPost, "/threads/show-archived", strings.NewReader(""))
 	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	post.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, post)
 	rec := httptest.NewRecorder()
 	srv.handleShowArchived(rec, post)
 	if rec.Code != http.StatusSeeOther {
@@ -384,7 +384,7 @@ func TestViewerRecordsFullThread(t *testing.T) {
 
 	srv.dat = stubDatFetcher{result: datResultWithPosts(1000)}
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {
@@ -405,7 +405,7 @@ func TestViewerRecordsFullThread(t *testing.T) {
 	// 999件なら印は外れるで。
 	srv.dat = stubDatFetcher{result: datResultWithPosts(999)}
 	req = httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {

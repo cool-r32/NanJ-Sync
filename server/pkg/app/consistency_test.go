@@ -162,7 +162,7 @@ func TestConsistencyNoticeFontSizeUnified(t *testing.T) {
 	})
 	t.Run("users", func(t *testing.T) {
 		srv := multiUserServer(t)
-		req := usersAuthedRequest(http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
+		req := usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
 		rec := httptest.NewRecorder()
 		srv.handleUsers(rec, req)
 		assertNoOldRule(t, "users", rec.Body.String())
@@ -183,13 +183,13 @@ func TestConsistencyNoticeFontSizeUnified(t *testing.T) {
 	t.Run("newthread form", func(t *testing.T) {
 		srv, _ := newPostingServer(t, &stubPoster{})
 		rec := httptest.NewRecorder()
-		srv.handleNewThread(rec, authedRequest(http.MethodGet, "/threads/new?board="+url.QueryEscape(newThreadBoardURL), nil))
+		srv.handleNewThread(rec, authedRequest(t, srv, http.MethodGet, "/threads/new?board="+url.QueryEscape(newThreadBoardURL), nil))
 		assertNoOldRule(t, "newthread form", rec.Body.String())
 	})
 	t.Run("post form", func(t *testing.T) {
 		srv, _ := newPostingServer(t, &stubPoster{})
 		rec := httptest.NewRecorder()
-		srv.handlePost(rec, authedRequest(http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil))
+		srv.handlePost(rec, authedRequest(t, srv, http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil))
 		assertNoOldRule(t, "post form", rec.Body.String())
 	})
 	t.Run("newthread confirm", func(t *testing.T) {

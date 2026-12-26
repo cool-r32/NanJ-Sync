@@ -19,7 +19,7 @@ func TestHandleNewThreadFormRenders(t *testing.T) {
 	srv, _ := newPostingServer(t, poster)
 
 	rec := httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodGet, "/threads/new?board="+url.QueryEscape(newThreadBoardURL), nil))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodGet, "/threads/new?board="+url.QueryEscape(newThreadBoardURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -42,7 +42,7 @@ func TestHandleNewThreadFormHidesCheckboxesWhenNotOffered(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
 
 	rec := httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodGet, "/threads/new?board="+url.QueryEscape(newThreadBoardURL), nil))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodGet, "/threads/new?board="+url.QueryEscape(newThreadBoardURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -59,7 +59,7 @@ func TestHandleNewThreadSubmitValidation(t *testing.T) {
 	// タイトル無し
 	form := url.Values{"board": {newThreadBoardURL}, "subject": {""}, "message": {"hello"}}
 	rec := httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodPost, "/threads/new", form))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodPost, "/threads/new", form))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "タイトル入れてや") {
 		t.Fatalf("empty subject: status = %d, body = %q", rec.Code, rec.Body.String())
 	}
@@ -70,7 +70,7 @@ func TestHandleNewThreadSubmitValidation(t *testing.T) {
 	// 本文無し
 	form = url.Values{"board": {newThreadBoardURL}, "subject": {"タイトル"}, "message": {""}}
 	rec = httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodPost, "/threads/new", form))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodPost, "/threads/new", form))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "本文入れてや") {
 		t.Fatalf("empty message: status = %d, body = %q", rec.Code, rec.Body.String())
 	}
@@ -88,7 +88,7 @@ func TestHandleNewThreadSubmitSuccess(t *testing.T) {
 		"message": {"hello"}, "uplift": {"1"}, "donguri": {"1"},
 	}
 	rec := httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodPost, "/threads/new", form))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodPost, "/threads/new", form))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -136,7 +136,7 @@ func TestHandleNewThreadSubmitUpliftOff(t *testing.T) {
 		"board": {newThreadBoardURL}, "subject": {"タイトル"}, "message": {"hello"},
 	}
 	rec := httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodPost, "/threads/new", form))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodPost, "/threads/new", form))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
 	}
@@ -156,7 +156,7 @@ func TestHandleNewThreadSubmitKeepsHistoricalBehaviorWhenNotOffered(t *testing.T
 		"board": {newThreadBoardURL}, "subject": {"タイトル"}, "message": {"hello"},
 	}
 	rec := httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodPost, "/threads/new", form))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodPost, "/threads/new", form))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
 	}
@@ -182,7 +182,7 @@ func TestHandleNewThreadConfirmRenders(t *testing.T) {
 
 	form := url.Values{"token": {"tok-1"}}
 	rec := httptest.NewRecorder()
-	srv.handleNewThreadConfirm(rec, authedRequest(http.MethodPost, "/threads/new/confirm", form))
+	srv.handleNewThreadConfirm(rec, authedRequest(t, srv, http.MethodPost, "/threads/new/confirm", form))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -209,7 +209,7 @@ func TestHandleNewThreadConfirmSuccessRedirects(t *testing.T) {
 
 	form := url.Values{"token": {"tok-1"}}
 	rec := httptest.NewRecorder()
-	srv.handleNewThreadConfirm(rec, authedRequest(http.MethodPost, "/threads/new/confirm", form))
+	srv.handleNewThreadConfirm(rec, authedRequest(t, srv, http.MethodPost, "/threads/new/confirm", form))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -243,20 +243,20 @@ func TestHandleNewThreadBadBoard(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
 
 	rec := httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodGet, "/threads/new?board="+url.QueryEscape("https://example.com/a/b"), nil))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodGet, "/threads/new?board="+url.QueryEscape("https://example.com/a/b"), nil))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("non-board URL: status = %d, want 400", rec.Code)
 	}
 
 	rec = httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodGet, "/threads/new?board="+url.QueryEscape("https://jbbs.shitaraba.net/bbs/read.cgi/computer/12345/1234567890/"), nil))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodGet, "/threads/new?board="+url.QueryEscape("https://jbbs.shitaraba.net/bbs/read.cgi/computer/12345/1234567890/"), nil))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("Shitaraba URL: status = %d, want 400", rec.Code)
 	}
 
 	srv.setPosterForTest(nil)
 	rec = httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodGet, "/threads/new?board="+url.QueryEscape(newThreadBoardURL), nil))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodGet, "/threads/new?board="+url.QueryEscape(newThreadBoardURL), nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no poster: status = %d, want 503", rec.Code)
 	}
@@ -267,7 +267,7 @@ func TestHandleBoardPageOffersNewThreadLink(t *testing.T) {
 	srv.setPosterForTest(&stubPoster{})
 
 	rec := httptest.NewRecorder()
-	srv.handleBoardPage(rec, authedRequest(http.MethodGet, "/board?boardurl="+url.QueryEscape(newThreadBoardURL), nil))
+	srv.handleBoardPage(rec, authedRequest(t, srv, http.MethodGet, "/board?boardurl="+url.QueryEscape(newThreadBoardURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -278,7 +278,7 @@ func TestHandleBoardPageOffersNewThreadLink(t *testing.T) {
 	// 書き込み無効やとリンクは出えへん。
 	srv.setPosterForTest(nil)
 	rec = httptest.NewRecorder()
-	srv.handleBoardPage(rec, authedRequest(http.MethodGet, "/board?boardurl="+url.QueryEscape(newThreadBoardURL), nil))
+	srv.handleBoardPage(rec, authedRequest(t, srv, http.MethodGet, "/board?boardurl="+url.QueryEscape(newThreadBoardURL), nil))
 	if strings.Contains(rec.Body.String(), "/threads/new?board=") {
 		t.Errorf("board page shows the new-thread link with no poster")
 	}
@@ -289,7 +289,7 @@ func TestHandleBoardPageHidesNewThreadLinkForShitaraba(t *testing.T) {
 	srv.setPosterForTest(&stubPoster{})
 
 	rec := httptest.NewRecorder()
-	srv.handleBoardPage(rec, authedRequest(http.MethodGet, "/board?from="+url.QueryEscape("https://jbbs.shitaraba.net/bbs/read.cgi/computer/12345/1234567890/"), nil))
+	srv.handleBoardPage(rec, authedRequest(t, srv, http.MethodGet, "/board?from="+url.QueryEscape("https://jbbs.shitaraba.net/bbs/read.cgi/computer/12345/1234567890/"), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}

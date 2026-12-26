@@ -44,7 +44,7 @@ func TestHandleBoardPageMarksRegisteredAndOffersAdd(t *testing.T) {
 	srv := newBoardTestServer(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/board?from="+url.QueryEscape(viewerThreadURL), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleBoardPage(rec, req)
 
@@ -89,7 +89,7 @@ func TestHandleBoardPageEscapesSubjectTitles(t *testing.T) {
 	seedViewerThread(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/board?from="+url.QueryEscape(viewerThreadURL), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleBoardPage(rec, req)
 	if rec.Code != http.StatusOK {
@@ -121,7 +121,7 @@ func TestHandleBoardPageRejectsUnparseableFrom(t *testing.T) {
 	srv := newBoardTestServer(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/board?from="+url.QueryEscape("https://example.com/not-a-thread"), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleBoardPage(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -135,7 +135,7 @@ func TestHandleBoardPageUnavailableWithoutSubjectFetcher(t *testing.T) {
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 
 	req := httptest.NewRequest(http.MethodGet, "/board?from="+url.QueryEscape(viewerThreadURL), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleBoardPage(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
@@ -154,7 +154,7 @@ func TestHandleAddThreadRegistersProtectedFavorite(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/threads/add", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleAddThread(rec, req)
 
@@ -181,7 +181,7 @@ func TestHandleAddThreadRegistersProtectedFavorite(t *testing.T) {
 	rec2 := httptest.NewRecorder()
 	req2 := httptest.NewRequest(http.MethodPost, "/threads/add", strings.NewReader(form.Encode()))
 	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req2.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req2)
 	srv.handleAddThread(rec2, req2)
 	if rec2.Code != http.StatusSeeOther {
 		t.Fatalf("duplicate add status = %d, want 303", rec2.Code)
@@ -203,7 +203,7 @@ func TestHandleAddThreadRejectsNonThreadURL(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/threads/add", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleAddThread(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -299,7 +299,7 @@ func TestAdminPageShowsBoardLinks(t *testing.T) {
 	seedViewerThread(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, req)
 	if rec.Code != http.StatusOK {
@@ -345,7 +345,7 @@ func TestHandleBoardPageFilterAndSortMarkup(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
-			req.Header.Set("Authorization", basicAuth("user", "pass"))
+			attachDefaultSession(t, srv, req)
 			rec := httptest.NewRecorder()
 			srv.handleBoardPage(rec, req)
 			if rec.Code != http.StatusOK {

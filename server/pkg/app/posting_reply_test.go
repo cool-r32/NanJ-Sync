@@ -32,7 +32,7 @@ func replyDatResult() *dat.Result {
 func postFormBody(t *testing.T, srv *Server, target string) (int, string) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodGet, target, nil))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodGet, target, nil))
 	return rec.Code, rec.Body.String()
 }
 

@@ -134,6 +134,7 @@ type viewerPageData struct {
 	CanSummarizeAll    bool
 	SummarizeStart     int
 	// FontStyle は全体のフォントサイズの断片や (WishList 02)
+	AppHeader template.HTML
 	FontStyle template.HTML
 	Theme     string
 }
@@ -222,6 +223,7 @@ func buildViewerPageTemplate() string {
 	tmpl := normalizeLF(rawViewerPageTmpl)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__VIEWER_CSS__*/", viewerCSS)
+	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__VIEWER_NOTICE_JS__*/", autoDismissNoticeJS("thread-message"))
 	sections := parseNamedSections(viewerJS)
 	for _, name := range []string{"toolbar", "thumb", "aboon", "search", "floatbar", "tree-seen", "anchor-popup", "bfcache"} {
@@ -236,7 +238,8 @@ func buildViewerPageTemplate() string {
 
 func buildViewerErrorTemplate() string {
 	tmpl := normalizeLF(rawViewerErrorTmpl)
-	return replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	return replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 }
 
 // handleThreadView はお気に入りスレ1件をブラウザに描いて、取得が
@@ -680,6 +683,7 @@ func (st *threadViewState) buildPageData() viewerPageData {
 		CanSummarizeUnread: st.isFavorite && st.s.llm != nil && summarizeStart > 0 && !st.filterActive,
 		CanSummarizeAll:    st.isFavorite && st.s.llm != nil && st.total > 0,
 		SummarizeStart:     summarizeStart,
+		AppHeader:          st.s.appHeader(st.r),
 		FontStyle:          st.s.fontStyle(st.r.Context()),
 		Theme:              st.s.themeName(st.r.Context()),
 	}
@@ -705,7 +709,7 @@ func (s *Server) handleThreadView(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -743,7 +747,7 @@ func (s *Server) handleThreadViewed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -790,10 +794,11 @@ func (s *Server) handleThreadViewed(w http.ResponseWriter, r *http.Request) {
 type viewerErrorData struct {
 	URL       string
 	Message   string
+	AppHeader template.HTML
 	FontStyle template.HTML
 	Theme     string
 }
 
 func (s *Server) renderViewerError(w http.ResponseWriter, r *http.Request, status int, threadURL, message string) {
-	renderHTML(w, status, false, viewerErrorTmpl, viewerErrorData{URL: threadURL, Message: message, FontStyle: s.fontStyle(r.Context()), Theme: s.themeName(r.Context())}, "スレのエラー画面描けんかったわ")
+	renderHTML(w, status, false, viewerErrorTmpl, viewerErrorData{URL: threadURL, Message: message, AppHeader: s.appHeader(r), FontStyle: s.fontStyle(r.Context()), Theme: s.themeName(r.Context())}, "スレのエラー画面描けんかったわ")
 }

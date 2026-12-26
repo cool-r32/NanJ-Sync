@@ -47,7 +47,7 @@ func newSummarizeTestServer(t *testing.T, sum threadSummarizer) *Server {
 	return srv
 }
 
-func postSummarizeCSRF(t *testing.T, h http.Handler, username, password string, form url.Values, secFetchSite string) *httptest.ResponseRecorder {
+func postSummarizeCSRF(t *testing.T, srv *Server, username, password string, form url.Values, secFetchSite string) *httptest.ResponseRecorder {
 	t.Helper()
 	const token = "test-csrf-token-1234"
 	formCopy := url.Values{}
@@ -60,22 +60,23 @@ func postSummarizeCSRF(t *testing.T, h http.Handler, username, password string, 
 	req.Header.Set("X-CSRF-Token", token)
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: token})
 	if username != "" {
-		req.Header.Set("Authorization", basicAuth(username, password))
+		attachSession(t, srv, req, username, password)
 	}
 	if secFetchSite != "" {
 		req.Header.Set("Sec-Fetch-Site", secFetchSite)
 	}
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	srv.handler().ServeHTTP(rec, req)
 	return rec
 }
 
 func waitSummarizeDone(t *testing.T, srv *Server, username, password, jobID string) summarizeStatusResponse {
 	t.Helper()
+	sess := loginSessionCookie(t, srv, username, password)
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		req := httptest.NewRequest(http.MethodGet, "/threads/summarize/status?job_id="+url.QueryEscape(jobID), nil)
-		req.Header.Set("Authorization", basicAuth(username, password))
+		req.AddCookie(sess)
 		rec := httptest.NewRecorder()
 		srv.handleSummarizeStatus(rec, req)
 		if rec.Code != http.StatusOK {
@@ -176,7 +177,7 @@ func TestSummarizeSecurityAndValidation(t *testing.T) {
 	h := srv.handler()
 
 	// Auth required
-	rec := postSummarizeCSRF(t, h, "", "", url.Values{"url": {viewerThreadURL}, "start": {"1"}}, "same-origin")
+	rec := postSummarizeCSRF(t, srv, "", "", url.Values{"url": {viewerThreadURL}, "start": {"1"}}, "same-origin")
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("no auth: status = %d, want 401", rec.Code)
 	}
@@ -184,7 +185,7 @@ func TestSummarizeSecurityAndValidation(t *testing.T) {
 	// CSRF required
 	req := httptest.NewRequest(http.MethodPost, "/threads/summarize", strings.NewReader("url="+url.QueryEscape(viewerThreadURL)+"&start=1"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	csrfRec := httptest.NewRecorder()
 	h.ServeHTTP(csrfRec, req)
 	if csrfRec.Code != http.StatusForbidden {
@@ -192,27 +193,27 @@ func TestSummarizeSecurityAndValidation(t *testing.T) {
 	}
 
 	// Cross-site blocked
-	rec = postSummarizeCSRF(t, h, "user", "pass", url.Values{"url": {viewerThreadURL}, "start": {"1"}}, "cross-site")
+	rec = postSummarizeCSRF(t, srv, "user", "pass", url.Values{"url": {viewerThreadURL}, "start": {"1"}}, "cross-site")
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("cross-site: status = %d, want 403", rec.Code)
 	}
 
 	// Non-favorite thread rejected
-	rec = postSummarizeCSRF(t, h, "user", "pass", url.Values{"url": {"https://example.com/test/read.cgi/board/999/"}, "start": {"1"}}, "same-origin")
+	rec = postSummarizeCSRF(t, srv, "user", "pass", url.Values{"url": {"https://example.com/test/read.cgi/board/999/"}, "start": {"1"}}, "same-origin")
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("non-favorite: status = %d, want 404", rec.Code)
 	}
 
 	// Out-of-range start rejected
 	for _, start := range []string{"0", "-1", "abc", "6"} {
-		rec = postSummarizeCSRF(t, h, "user", "pass", url.Values{"url": {viewerThreadURL}, "start": {start}}, "same-origin")
+		rec = postSummarizeCSRF(t, srv, "user", "pass", url.Values{"url": {viewerThreadURL}, "start": {start}}, "same-origin")
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("start=%q: status = %d, want 400", start, rec.Code)
 		}
 	}
 
 	// Invalid mode rejected
-	rec = postSummarizeCSRF(t, h, "user", "pass", url.Values{"url": {viewerThreadURL}, "mode": {"invalid"}}, "same-origin")
+	rec = postSummarizeCSRF(t, srv, "user", "pass", url.Values{"url": {viewerThreadURL}, "mode": {"invalid"}}, "same-origin")
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("invalid mode: status = %d, want 400", rec.Code)
 	}
@@ -225,7 +226,7 @@ func TestSummarizeAsyncFlowAndPlainText(t *testing.T) {
 		},
 	}
 	srv := newSummarizeTestServer(t, sum)
-	rec := postSummarizeCSRF(t, srv.handler(), "user", "pass", url.Values{"url": {viewerThreadURL}, "start": {"3"}}, "same-origin")
+	rec := postSummarizeCSRF(t, srv, "user", "pass", url.Values{"url": {viewerThreadURL}, "start": {"3"}}, "same-origin")
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("start status = %d, want 202: %s", rec.Code, rec.Body.String())
 	}
@@ -272,7 +273,7 @@ func TestSummarizeTruncatesToNewest200Posts(t *testing.T) {
 	srv.llm = sum
 	seedViewerThreadRead(t, srv, 10, 250)
 
-	rec := postSummarizeCSRF(t, srv.handler(), "user", "pass", url.Values{"url": {viewerThreadURL}, "start": {"11"}}, "same-origin")
+	rec := postSummarizeCSRF(t, srv, "user", "pass", url.Values{"url": {viewerThreadURL}, "start": {"11"}}, "same-origin")
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202: %s", rec.Code, rec.Body.String())
 	}
@@ -328,8 +329,7 @@ func TestSummarizeUserIsolationAndConcurrencyLimits(t *testing.T) {
 		}
 	}
 
-	h := srv.handler()
-	recA := postSummarizeCSRF(t, h, "alice", "alice-pass", url.Values{"url": {viewerThreadURL}, "start": {"2"}}, "same-origin")
+	recA := postSummarizeCSRF(t, srv, "alice", "alice-pass", url.Values{"url": {viewerThreadURL}, "start": {"2"}}, "same-origin")
 	if recA.Code != http.StatusAccepted {
 		t.Fatalf("alice start = %d, want 202", recA.Code)
 	}
@@ -339,14 +339,14 @@ func TestSummarizeUserIsolationAndConcurrencyLimits(t *testing.T) {
 	_ = json.NewDecoder(recA.Body).Decode(&startedA)
 
 	// 同一ユーザーの同時2件目は 429
-	recA2 := postSummarizeCSRF(t, h, "alice", "alice-pass", url.Values{"url": {viewerThreadURL}, "start": {"2"}}, "same-origin")
+	recA2 := postSummarizeCSRF(t, srv, "alice", "alice-pass", url.Values{"url": {viewerThreadURL}, "start": {"2"}}, "same-origin")
 	if recA2.Code != http.StatusTooManyRequests {
 		t.Errorf("alice second concurrent = %d, want 429", recA2.Code)
 	}
 
 	// 他ユーザーから alice のジョブは引けない (404)
 	statusReq := httptest.NewRequest(http.MethodGet, "/threads/summarize/status?job_id="+url.QueryEscape(startedA.JobID), nil)
-	statusReq.Header.Set("Authorization", basicAuth("bob", "bob-pass"))
+	attachSession(t, srv, statusReq, "bob", "bob-pass")
 	statusRec := httptest.NewRecorder()
 	srv.handleSummarizeStatus(statusRec, statusRecWriterCheck(statusRec, statusReq))
 	if statusRec.Code != http.StatusNotFound {
@@ -354,11 +354,11 @@ func TestSummarizeUserIsolationAndConcurrencyLimits(t *testing.T) {
 	}
 
 	// 全体2件目 (bob) は OK、3件目 (carol) は 429
-	recB := postSummarizeCSRF(t, h, "bob", "bob-pass", url.Values{"url": {viewerThreadURL}, "start": {"2"}}, "same-origin")
+	recB := postSummarizeCSRF(t, srv, "bob", "bob-pass", url.Values{"url": {viewerThreadURL}, "start": {"2"}}, "same-origin")
 	if recB.Code != http.StatusAccepted {
 		t.Fatalf("bob start = %d, want 202", recB.Code)
 	}
-	recC := postSummarizeCSRF(t, h, "carol", "carol-pass", url.Values{"url": {viewerThreadURL}, "start": {"2"}}, "same-origin")
+	recC := postSummarizeCSRF(t, srv, "carol", "carol-pass", url.Values{"url": {viewerThreadURL}, "start": {"2"}}, "same-origin")
 	if recC.Code != http.StatusTooManyRequests {
 		t.Errorf("carol third global concurrent = %d, want 429", recC.Code)
 	}
@@ -372,7 +372,7 @@ func TestSummarizeUserIsolationAndConcurrencyLimits(t *testing.T) {
 	// ユーザー削除相当でジョブが消える
 	srv.forgetSummarizeJobs("alice")
 	afterDelReq := httptest.NewRequest(http.MethodGet, "/threads/summarize/status?job_id="+url.QueryEscape(startedA.JobID), nil)
-	afterDelReq.Header.Set("Authorization", basicAuth("alice", "alice-pass"))
+	attachSession(t, srv, afterDelReq, "alice", "alice-pass")
 	afterDelRec := httptest.NewRecorder()
 	srv.handleSummarizeStatus(afterDelRec, afterDelReq)
 	if afterDelRec.Code != http.StatusNotFound {
@@ -391,7 +391,7 @@ func TestSummarizeErrorReported(t *testing.T) {
 		},
 	}
 	srv := newSummarizeTestServer(t, sum)
-	rec := postSummarizeCSRF(t, srv.handler(), "user", "pass", url.Values{"url": {viewerThreadURL}, "start": {"2"}}, "same-origin")
+	rec := postSummarizeCSRF(t, srv, "user", "pass", url.Values{"url": {viewerThreadURL}, "start": {"2"}}, "same-origin")
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202", rec.Code)
 	}
@@ -414,7 +414,7 @@ func TestSummarizeAllModeSendsFullThreadWithoutCap(t *testing.T) {
 		}
 		srv := newSummarizeTestServer(t, sum)
 		// seedViewerThread は read=2, count=5（未読あり）やが、mode=all は 1..5 を送るで。
-		rec := postSummarizeCSRF(t, srv.handler(), "user", "pass", url.Values{"url": {viewerThreadURL}, "mode": {"all"}}, "same-origin")
+		rec := postSummarizeCSRF(t, srv, "user", "pass", url.Values{"url": {viewerThreadURL}, "mode": {"all"}}, "same-origin")
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("start status = %d, want 202: %s", rec.Code, rec.Body.String())
 		}
@@ -458,7 +458,7 @@ func TestSummarizeAllModeSendsFullThreadWithoutCap(t *testing.T) {
 		srv.llm = sum
 		seedViewerThreadRead(t, srv, 260, 260) // 全既読スレ
 
-		rec := postSummarizeCSRF(t, srv.handler(), "user", "pass", url.Values{"url": {viewerThreadURL}, "mode": {"all"}}, "same-origin")
+		rec := postSummarizeCSRF(t, srv, "user", "pass", url.Values{"url": {viewerThreadURL}, "mode": {"all"}}, "same-origin")
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("status = %d, want 202: %s", rec.Code, rec.Body.String())
 		}
@@ -472,7 +472,7 @@ func TestSummarizeAllModeSendsFullThreadWithoutCap(t *testing.T) {
 		}
 		// 生 JSON で total_unread が含まれず total_posts / used_posts / truncated が期待どおりであることを確認するで。
 		statusReq := httptest.NewRequest(http.MethodGet, "/threads/summarize/status?job_id="+url.QueryEscape(started.JobID), nil)
-		statusReq.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, statusReq)
 		statusRec := httptest.NewRecorder()
 		srv.handleSummarizeStatus(statusRec, statusReq)
 		raw := statusRec.Body.String()
@@ -545,7 +545,7 @@ func TestSummarizeTimeoutByMode(t *testing.T) {
 				},
 			}
 			srv := newSummarizeTestServer(t, sum)
-			rec := postSummarizeCSRF(t, srv.handler(), "user", "pass", tc.form, "same-origin")
+			rec := postSummarizeCSRF(t, srv, "user", "pass", tc.form, "same-origin")
 			if rec.Code != http.StatusAccepted {
 				t.Fatalf("start status = %d, want 202: %s", rec.Code, rec.Body.String())
 			}

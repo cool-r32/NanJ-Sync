@@ -21,7 +21,7 @@ func TestHandleThreadViewSearchBox(t *testing.T) {
 	seedViewerThread(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {

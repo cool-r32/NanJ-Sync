@@ -71,9 +71,10 @@ func TestPhase4ConfirmPageSetsCSPAndRejectsCrossSiteBoardAndMenu(t *testing.T) {
 	h := srv.handler()
 
 	// POST /threads/post -> 確認画面に CSP ヘッダが付くこと
+	adminSess := loginSessionCookie(t, srv, "admin", "secret")
 	form := url.Values{"url": {threadURL}, "message": {"本文"}, "csrf": {"c1"}}
 	req := httptest.NewRequest(http.MethodPost, "http://example.local/threads/post", strings.NewReader(form.Encode()))
-	req.SetBasicAuth("admin", "secret")
+	req.AddCookie(adminSess)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "c1"})
 	rec := httptest.NewRecorder()
@@ -88,7 +89,7 @@ func TestPhase4ConfirmPageSetsCSPAndRejectsCrossSiteBoardAndMenu(t *testing.T) {
 		"/boards/menu",
 	} {
 		r := httptest.NewRequest(http.MethodGet, "http://example.local"+path, nil)
-		r.SetBasicAuth("admin", "secret")
+		r.AddCookie(adminSess)
 		r.Header.Set("Sec-Fetch-Site", "cross-site")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -109,9 +110,10 @@ func TestPhase4UpdateThreadRejectsNegativeAndFreshStatusNoStore(t *testing.T) {
 	srv := New(config.Config{User: "admin", Password: "secret"}, st)
 	h := srv.handler()
 
+	adminSess := loginSessionCookie(t, srv, "admin", "secret")
 	form := url.Values{"url": {threadURL}, "read": {"-5"}, "now": {"0"}, "count": {"10"}, "csrf": {"c1"}}
 	req := httptest.NewRequest(http.MethodPost, "http://example.local/threads/update", strings.NewReader(form.Encode()))
-	req.SetBasicAuth("admin", "secret")
+	req.AddCookie(adminSess)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "c1"})
@@ -122,7 +124,7 @@ func TestPhase4UpdateThreadRejectsNegativeAndFreshStatusNoStore(t *testing.T) {
 	}
 
 	statusReq := httptest.NewRequest(http.MethodGet, "http://example.local/threads/check-fresh/status", nil)
-	statusReq.SetBasicAuth("admin", "secret")
+	statusReq.AddCookie(adminSess)
 	statusRec := httptest.NewRecorder()
 	h.ServeHTTP(statusRec, statusReq)
 	if cc := statusRec.Header().Get("Cache-Control"); cc != "no-store" {
@@ -152,8 +154,9 @@ func TestPhase4ViewerNGPopupWithoutPostingAndNGReturnToAndAboonCount(t *testing.
 	}
 	h := srv.handler()
 
+	adminSess := loginSessionCookie(t, srv, "admin", "secret")
 	req := httptest.NewRequest(http.MethodGet, "http://example.local/thread?url="+url.QueryEscape(threadURL), nil)
-	req.SetBasicAuth("admin", "secret")
+	req.AddCookie(adminSess)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -167,7 +170,7 @@ func TestPhase4ViewerNGPopupWithoutPostingAndNGReturnToAndAboonCount(t *testing.
 	ret := "/thread?view=tree&url=" + url.QueryEscape(threadURL) + "&message=olderr#res1"
 	form := url.Values{"kind": {"id"}, "value": {"abc"}, "return_to": {ret}, "csrf": {"c1"}}
 	ngReq := httptest.NewRequest(http.MethodPost, "http://example.local/settings/ng/add", strings.NewReader(form.Encode()))
-	ngReq.SetBasicAuth("admin", "secret")
+	ngReq.AddCookie(adminSess)
 	ngReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	ngReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "c1"})
 	ngRec := httptest.NewRecorder()

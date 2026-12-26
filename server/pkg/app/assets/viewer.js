@@ -1,20 +1,28 @@
 // --- section:toolbar ---
-      // 固定帯の実高さを --toolbar-height に入れて、初期ジャンプ・#resN 着地・
+      // 固定ヘッダと帯の実高さを --app-header-height / --toolbar-height に入れて、
+      // ツールバーの sticky オフセット・初期ジャンプ・#resN 着地・
       // ツリー表示の既読追跡（IntersectionObserver）の余白に使うで。
       (() => {
+        const appHeader = document.querySelector('header.app-header');
         const toolbar = document.getElementById('thread-toolbar');
         if (!toolbar) { return; }
+        let lastHeaderHeight = -1;
         let lastHeight = -1;
         const syncHeight = () => {
+          const headerH = appHeader ? Math.round(appHeader.getBoundingClientRect().height * 100) / 100 : 0;
           const h = Math.ceil(toolbar.getBoundingClientRect().height);
-          if (h === lastHeight) { return; }
+          if (headerH === lastHeaderHeight && h === lastHeight) { return; }
+          lastHeaderHeight = headerH;
           lastHeight = h;
+          document.documentElement.style.setProperty('--app-header-height', headerH + 'px');
           document.documentElement.style.setProperty('--toolbar-height', h + 'px');
-          window.dispatchEvent(new CustomEvent('nanjsync:toolbar-resize', { detail: { height: h } }));
+          window.dispatchEvent(new CustomEvent('nanjsync:toolbar-resize', { detail: { height: h, headerHeight: headerH } }));
         };
         syncHeight();
         if ('ResizeObserver' in window) {
-          new ResizeObserver(syncHeight).observe(toolbar);
+          const ro = new ResizeObserver(syncHeight);
+          if (appHeader) { ro.observe(appHeader); }
+          ro.observe(toolbar);
         }
         window.addEventListener('resize', syncHeight);
         window.addEventListener('load', syncHeight);
@@ -282,11 +290,12 @@
           schedule();
         }
       };
-      const readToolbarHeight = () => {
-        const raw = window.getComputedStyle(document.documentElement).getPropertyValue('--toolbar-height');
+      const readCSSPx = (name) => {
+        const raw = window.getComputedStyle(document.documentElement).getPropertyValue(name);
         const parsed = parseFloat(raw);
-        return Number.isFinite(parsed) && parsed > 0 ? Math.ceil(parsed) : 0;
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
       };
+      const readToolbarHeight = () => Math.ceil(readCSSPx('--app-header-height') + readCSSPx('--toolbar-height'));
       const posts = document.querySelectorAll('article.post[id^="res"]');
       let observer = null;
       let observedTopMargin = -1;

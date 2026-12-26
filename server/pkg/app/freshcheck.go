@@ -289,7 +289,7 @@ func (s *Server) handleFreshCheckStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -310,7 +310,7 @@ func (s *Server) handleFreshCheckStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}

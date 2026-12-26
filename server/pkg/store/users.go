@@ -337,7 +337,7 @@ func (s *Store) VerifyUserPassword(ctx context.Context, username string, passwor
 }
 
 // SetUserPassword はユーザーのパスワードを変えるんや。ソルトも
-// 新しく振り直すで。
+// 新しく振り直して、そのユーザーの全セッションを破棄するで。
 func (s *Store) SetUserPassword(ctx context.Context, username string, password string) error {
 	if password == "" {
 		return fmt.Errorf("password is required")
@@ -350,9 +350,29 @@ func (s *Store) SetUserPassword(ctx context.Context, username string, password s
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
-	if err := s.execUserUpdate(ctx, `
-		UPDATE users SET password_hash = ?, salt = ? WHERE username = ?
-	`, hash, salt, username); err != nil {
+	err = s.withWriteTx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `
+			UPDATE users SET password_hash = ?, salt = ? WHERE username = ?
+		`, hash, salt, username)
+		if err != nil {
+			return fmt.Errorf("update user: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("update user rows: %w", err)
+		}
+		if affected == 0 {
+			return ErrUserNotFound
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE username = ?`, username); err != nil {
+			return fmt.Errorf("revoke user sessions: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit password update: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	s.invalidateAuthCache(username)

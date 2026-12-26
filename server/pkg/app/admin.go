@@ -30,6 +30,7 @@ type adminPageData struct {
 	FontStyle      template.HTML
 	Theme          string
 	CSRFToken      string
+	AppHeader      template.HTML
 }
 
 //go:embed templates/admin.html
@@ -41,6 +42,7 @@ func buildAdminPageTemplate() string {
 	tmpl := normalizeLF(rawAdminPageTmpl)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__THREAD_CARDS_CSS__*/", threadCardsCSS)
+	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__THREAD_CARDS_SCRIPT__*/", threadCardsScript)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__ADMIN_NOTICE_JS__*/", autoDismissNoticeJS("admin-message", "fresh-result"))
@@ -217,7 +219,7 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -314,6 +316,7 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		UnreadOnly:     unreadOnly,
 		TotalUnread:    displayTotalUnread,
 		TabBar:         tabBarHTML(tab, totalUnread(threads)),
+		AppHeader:      s.appHeader(r),
 		FontStyle:      s.fontStyle(r.Context()),
 		Theme:          s.themeName(r.Context()),
 		CSRFToken:      csrfTokenFromContext(r),
@@ -348,7 +351,7 @@ func (s *Server) handleShowArchived(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -370,7 +373,7 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -405,7 +408,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}

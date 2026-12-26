@@ -173,7 +173,7 @@ func TestSettingsNGIDCountThresholdForm(t *testing.T) {
 	ctx := context.Background()
 
 	// 既定値 0 が設定画面に表示される。
-	req := usersAuthedRequest(http.MethodGet, "/settings", "alice", "alice-pass", nil)
+	req := usersAuthedRequest(t, srv, http.MethodGet, "/settings", "alice", "alice-pass", nil)
 	rec := httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusOK {
@@ -186,7 +186,7 @@ func TestSettingsNGIDCountThresholdForm(t *testing.T) {
 	// 1 はそのまま保存・表示される（消費側で無効扱い）。
 	postForm := func(user, pass string, form url.Values) {
 		t.Helper()
-		r := usersAuthedRequest(http.MethodPost, "/settings", user, pass, form)
+		r := usersAuthedRequest(t, srv, http.MethodPost, "/settings", user, pass, form)
 		w := httptest.NewRecorder()
 		srv.handleSettings(w, r)
 		if w.Code != http.StatusSeeOther {
@@ -197,7 +197,7 @@ func TestSettingsNGIDCountThresholdForm(t *testing.T) {
 	if got, _ := srv.store.NGIDCountThreshold(ctx, "alice"); got != 1 {
 		t.Fatalf("stored threshold after saving 1 = %d, want 1", got)
 	}
-	req = usersAuthedRequest(http.MethodGet, "/settings", "alice", "alice-pass", nil)
+	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings", "alice", "alice-pass", nil)
 	rec = httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if !strings.Contains(rec.Body.String(), `value="1"`) || !strings.Contains(rec.Body.String(), `name="ng_id_count_threshold"`) {

@@ -40,6 +40,7 @@ type usersPageData struct {
 	Users     []userRow
 	CSRFToken string
 	TabBar    template.HTML
+	AppHeader template.HTML
 	FontStyle template.HTML
 	Theme     string
 }
@@ -60,6 +61,7 @@ var usersPageTmpl = template.Must(template.New("users-page").Parse(buildUsersPag
 func buildUsersPageTemplate() string {
 	tmpl := normalizeLF(rawUsersPageTmpl)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
 	return replaceOnceOrPanic(tmpl, "/*__NOTICE_JS__*/", autoDismissNoticeJS("users-message"))
@@ -115,6 +117,7 @@ func (s *Server) renderUsersPage(w http.ResponseWriter, r *http.Request, usernam
 		Users:     rows,
 		CSRFToken: token,
 		TabBar:    tabBarHTML(tabSettings, s.unreadTotal(r.Context(), username)),
+		AppHeader: appHeaderHTML(username, token),
 		FontStyle: s.fontStyle(r.Context()),
 		Theme:     s.themeName(r.Context()),
 	}, "ユーザー管理画面描けんかったわ")

@@ -13,7 +13,6 @@ import (
 )
 
 type settingsPageData struct {
-	Username            string
 	IsAdmin             bool
 	Message             string
 	DeletionSyncEnabled bool
@@ -29,6 +28,7 @@ type settingsPageData struct {
 	NGRules             []store.NGRule
 	BBSMenuSlots        []bbsMenuSlot
 	TabBar              template.HTML
+	AppHeader           template.HTML
 	FontStyle           template.HTML
 	CSRFToken           string
 }
@@ -99,6 +99,7 @@ var settingsPageTmpl = template.Must(template.New("settings-page").Parse(buildSe
 func buildSettingsPageTemplate() string {
 	tmpl := normalizeLF(rawSettingsPageTmpl)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
 	return replaceOnceOrPanic(tmpl, "/*__NOTICE_JS__*/", autoDismissNoticeJS("settings-message"))
@@ -107,7 +108,7 @@ func buildSettingsPageTemplate() string {
 // handleSettingsPage は設定画面を描くやつや (GET /settings)。
 // 保存済み設定を今の状態のまま見せるで
 func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -175,7 +176,6 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 	// 黙って書き戻すような固まったページはあかん — それに
 	// タブバーの未読合計も今の数字を保つで
 	renderHTML(w, http.StatusOK, true, settingsPageTmpl, settingsPageData{
-		Username:            username,
 		IsAdmin:             isAdminFromContext(r.Context()),
 		Message:             r.URL.Query().Get("message"),
 		DeletionSyncEnabled: deletionSyncEnabled,
@@ -191,6 +191,7 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		NGRules:             ngRules,
 		BBSMenuSlots:        bbsMenuSlots(bbsMenuURLs),
 		TabBar:              tabBarHTML(tabSettings, s.unreadTotal(r.Context(), username)),
+		AppHeader:           s.appHeader(r),
 		FontStyle:           s.fontStyle(r.Context()),
 		CSRFToken:           csrfTokenFromContext(r),
 	}, "設定画面描けんかったわ")
@@ -207,7 +208,7 @@ func (s *Server) handleSettingsTheme(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
-	if _, ok := s.authenticate(w, r); !ok {
+	if _, ok := s.authenticateSession(w, r); !ok {
 		return
 	}
 	percent, err := s.store.FontSizePercent(r.Context(), usernameFromContext(r.Context()))
@@ -233,7 +234,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}

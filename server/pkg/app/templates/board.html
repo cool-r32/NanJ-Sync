@@ -36,9 +36,10 @@
     form.add { margin: 0; }
     button.add { border: 0; font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
     .thread-title a { color: var(--accent-strong); font-weight: 700; }
-/*__TAB_BAR_CSS__*/  </style>
+/*__APP_HEADER_CSS__*//*__TAB_BAR_CSS__*/  </style>
 </head>
 <body>
+  {{.AppHeader}}
   <main class="shell">
     <nav class="links"><a href="/">← お気に入り一覧やで</a>{{if .NewThreadURL}}<a href="/threads/new?board={{urlquery .NewThreadURL}}">新規スレを立てるで</a>{{end}}</nav>
     <h1>{{.Board}} 板のスレ一覧やで</h1>

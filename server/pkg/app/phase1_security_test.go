@@ -111,8 +111,9 @@ func TestUsersCreateCaseCollisionDoesNotDeleteExistingJar(t *testing.T) {
 	h := srv.handler()
 
 	// 初回 GET /settings/users で Set-Cookie が1回だけ発行されること (L2)
+	adminSess := loginSessionCookie(t, srv, "admin", "secret")
 	getReq := httptest.NewRequest(http.MethodGet, "http://example.local/settings/users", nil)
-	getReq.SetBasicAuth("admin", "secret")
+	getReq.AddCookie(adminSess)
 	getRec := httptest.NewRecorder()
 	h.ServeHTTP(getRec, getReq)
 	if got := len(getRec.Result().Cookies()); got != 1 {
@@ -123,7 +124,7 @@ func TestUsersCreateCaseCollisionDoesNotDeleteExistingJar(t *testing.T) {
 	// "Alice" (大文字小文字衝突) の作成を試みても alice の jar が消えないこと (M2)
 	form := url.Values{"action": {"create"}, "username": {"Alice"}, "password": {"pw2"}, "csrf": {tok}}
 	postReq := httptest.NewRequest(http.MethodPost, "http://example.local/settings/users", strings.NewReader(form.Encode()))
-	postReq.SetBasicAuth("admin", "secret")
+	postReq.AddCookie(adminSess)
 	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	postReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: tok})
 	postRec := httptest.NewRecorder()
@@ -151,9 +152,9 @@ func TestSuperAdminRateLimitedAndIPv6PrefixCap(t *testing.T) {
 	srv := New(config.Config{User: "admin", Password: "secret"}, st)
 	h := srv.handler()
 
-	// 同一 /64 プレフィックス内の別 /128 から 30 回失敗するとレート制限されること
+	// 同一 /64 プレフィックス内の別 /128 から 30 回失敗するとレート制限されること (同期 API Basic 認証)
 	for i := 0; i < authFailMaxPerWindow; i++ {
-		req := httptest.NewRequest(http.MethodGet, "http://example.local/", nil)
+		req := httptest.NewRequest(http.MethodPost, "http://example.local/api/sync", strings.NewReader(`<sync2ch_request sync_number="0"/>`))
 		req.RemoteAddr = "[2001:db8:abcd:1234::1]:12345"
 		req.SetBasicAuth("admin", "wrong")
 		rec := httptest.NewRecorder()
@@ -163,7 +164,7 @@ func TestSuperAdminRateLimitedAndIPv6PrefixCap(t *testing.T) {
 		}
 	}
 	// スーパー管理者の正しい資格であっても同一 /64 からは 429 で遮断されること
-	req := httptest.NewRequest(http.MethodGet, "http://example.local/", nil)
+	req := httptest.NewRequest(http.MethodPost, "http://example.local/api/sync", strings.NewReader(`<sync2ch_request sync_number="0"/>`))
 	req.RemoteAddr = "[2001:db8:abcd:1234::99]:54321"
 	req.SetBasicAuth("admin", "secret")
 	rec := httptest.NewRecorder()
@@ -194,8 +195,9 @@ func TestNGAddReturnToRejectsUserinfo(t *testing.T) {
 	srv := New(config.Config{User: "admin", Password: "secret"}, st)
 	h := srv.handler()
 
+	adminSess := loginSessionCookie(t, srv, "admin", "secret")
 	getReq := httptest.NewRequest(http.MethodGet, "http://example.local/settings", nil)
-	getReq.SetBasicAuth("admin", "secret")
+	getReq.AddCookie(adminSess)
 	getRec := httptest.NewRecorder()
 	h.ServeHTTP(getRec, getReq)
 	tok := getRec.Result().Cookies()[0].Value
@@ -207,7 +209,7 @@ func TestNGAddReturnToRejectsUserinfo(t *testing.T) {
 		"csrf":      {tok},
 	}
 	postReq := httptest.NewRequest(http.MethodPost, "http://example.local/settings/ng/add", strings.NewReader(form.Encode()))
-	postReq.SetBasicAuth("admin", "secret")
+	postReq.AddCookie(adminSess)
 	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	postReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: tok})
 	postRec := httptest.NewRecorder()
@@ -228,9 +230,10 @@ func TestSecurityHeadersAppliedToAllResponses(t *testing.T) {
 	srv := New(config.Config{User: "admin", Password: "secret"}, st)
 	h := srv.handler()
 
-	for _, path := range []string{"/healthz", "/", "/settings"} {
+	adminSess := loginSessionCookie(t, srv, "admin", "secret")
+	for _, path := range []string{"/healthz", "/login", "/", "/settings"} {
 		req := httptest.NewRequest(http.MethodGet, "http://example.local"+path, nil)
-		req.SetBasicAuth("admin", "secret")
+		req.AddCookie(adminSess)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {

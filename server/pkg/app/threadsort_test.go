@@ -21,7 +21,7 @@ func TestThreadSortStateSavedAndRestored(t *testing.T) {
 	seedNeighborThreads(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, req)
 	if rec.Code != http.StatusOK {
@@ -82,7 +82,7 @@ func TestAdminSortBarShowsOnlyTwoButtons(t *testing.T) {
 	for _, path := range []string{"/", "/?unread=1"} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
-			req.Header.Set("Authorization", basicAuth("user", "pass"))
+			attachDefaultSession(t, srv, req)
 			rec := httptest.NewRecorder()
 			srv.handleAdminPage(rec, req)
 			if rec.Code != http.StatusOK {
@@ -158,7 +158,7 @@ func TestFreshPollReloadHasEditModeGuard(t *testing.T) {
 		"user": {Running: true, Total: 3, Checked: 1},
 	}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, req)
 	if rec.Code != http.StatusOK {

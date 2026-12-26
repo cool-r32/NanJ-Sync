@@ -43,7 +43,7 @@ func TestHandleMenuPageListsBoards(t *testing.T) {
 	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/boards/menu", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleMenuPage(rec, req)
 
@@ -62,7 +62,7 @@ func TestHandleMenuPageListsBoards(t *testing.T) {
 	}
 	// 板一覧はここへリンクしとるで。
 	req = httptest.NewRequest(http.MethodGet, "/boards", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleBoardsPage(rec, req)
 	if !strings.Contains(rec.Body.String(), `href="/boards/menu"`) {
@@ -79,7 +79,7 @@ func TestHandleBoardPageMenuMode(t *testing.T) {
 
 	boardURL := "https://example.com/board/"
 	req := httptest.NewRequest(http.MethodGet, "/board?boardurl="+url.QueryEscape(boardURL), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleBoardPage(rec, req)
 
@@ -106,7 +106,7 @@ func TestHandleBoardPageMenuMode(t *testing.T) {
 	}
 	req = httptest.NewRequest(http.MethodPost, "/threads/add", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleAddThread(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -119,7 +119,7 @@ func TestHandleBoardPageMenuMode(t *testing.T) {
 
 	// board top やない boardurl は弾かれるんや。
 	req = httptest.NewRequest(http.MethodGet, "/board?boardurl="+url.QueryEscape("https://example.com/test/read.cgi/board/1/"), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleBoardPage(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -143,7 +143,7 @@ func TestSettingsSaveBBSMenuURL(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -156,7 +156,7 @@ func TestSettingsSaveBBSMenuURL(t *testing.T) {
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/settings", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleSettingsPage(rec, req)
 	if !strings.Contains(rec.Body.String(), `value="https://example.com/custom-menu.html"`) {
@@ -183,7 +183,7 @@ func TestHandleMenuPageTwoMenus(t *testing.T) {
 	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/boards/menu", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleMenuPage(rec, req)
 
@@ -223,7 +223,7 @@ func TestHandleMenuPageOneMenuFailed(t *testing.T) {
 	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/boards/menu", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleMenuPage(rec, req)
 
@@ -252,7 +252,7 @@ func TestHandleMenuPageAllMenusFailed(t *testing.T) {
 	}}
 
 	req := httptest.NewRequest(http.MethodGet, "/boards/menu", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleMenuPage(rec, req)
 
@@ -278,7 +278,7 @@ func TestSettingsPageShowsFiveMenuSlots(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleSettingsPage(rec, req)
 	body := rec.Body.String()
@@ -316,7 +316,7 @@ func TestSettingsPagePrefillsDefaultMenuURL(t *testing.T) {
 
 	get := func() string {
 		req := httptest.NewRequest(http.MethodGet, "/settings", nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleSettingsPage(rec, req)
 		if rec.Code != http.StatusOK {
@@ -327,7 +327,7 @@ func TestSettingsPagePrefillsDefaultMenuURL(t *testing.T) {
 	post := func(form url.Values) {
 		req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleSettings(rec, req)
 		if rec.Code != http.StatusSeeOther {
@@ -397,7 +397,7 @@ func TestSettingsSaveMultipleMenuURLs(t *testing.T) {
 		t.Fatalf("SetBBSMenuURL: %v", err)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleSettingsPage(rec, req)
 	if !strings.Contains(rec.Body.String(), `name="bbsmenu_url_1" value="https://legacy.example/menu.html"`) {
@@ -416,7 +416,7 @@ func TestSettingsSaveMultipleMenuURLs(t *testing.T) {
 	}
 	req = httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -428,7 +428,7 @@ func TestSettingsSaveMultipleMenuURLs(t *testing.T) {
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/settings", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleSettingsPage(rec, req)
 	body := rec.Body.String()
@@ -459,7 +459,7 @@ func TestSettingsSaveLegacySingleField(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -492,7 +492,7 @@ func TestSettingsSaveMenuSlotNewlineStripped(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -515,7 +515,7 @@ func TestSettingsSaveMenuSlotNewlineStripped(t *testing.T) {
 	// スロット1には join された1行の値、スロット2には
 	// 自分の URL、スロット3はまだ空や。
 	req = httptest.NewRequest(http.MethodGet, "/settings", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleSettingsPage(rec, req)
 	body := rec.Body.String()

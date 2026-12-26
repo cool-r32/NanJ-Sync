@@ -122,7 +122,8 @@ func seedPostingThread(t *testing.T, srv *Server) {
 	}
 }
 
-func authedRequest(method, target string, form url.Values) *http.Request {
+func authedRequest(t *testing.T, srv *Server, method, target string, form url.Values) *http.Request {
+	t.Helper()
 	var body *strings.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())
@@ -133,7 +134,7 @@ func authedRequest(method, target string, form url.Values) *http.Request {
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	return req
 }
 
@@ -141,7 +142,7 @@ func TestHandlePostFormRenders(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
 
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
@@ -158,7 +159,7 @@ func TestHandlePostFormGuards(t *testing.T) {
 
 	// 保存済みお気に入りやない → 404 や（書き込みプロキシはあらへん）。
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodGet, "/threads/post?url="+url.QueryEscape("https://example.com/test/read.cgi/board/999/"), nil))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodGet, "/threads/post?url="+url.QueryEscape("https://example.com/test/read.cgi/board/999/"), nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown thread status = %d, want 404", rec.Code)
 	}
@@ -166,7 +167,7 @@ func TestHandlePostFormGuards(t *testing.T) {
 	// 書き込み無効 → 503 のページや。
 	srv.setPosterForTest(nil)
 	rec = httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("disabled status = %d, want 503", rec.Code)
 	}
@@ -195,7 +196,7 @@ func TestHandlePostSubmitSuccessRedirectsToThread(t *testing.T) {
 		"message": {"テストです"},
 	}
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303: %s", rec.Code, rec.Body.String())
 	}
@@ -213,7 +214,7 @@ func TestHandlePostSubmitEmptyMessageStays(t *testing.T) {
 
 	form := url.Values{"url": {postableThreadURL}, "message": {"  "}}
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (form redisplay)", rec.Code)
 	}
@@ -236,7 +237,7 @@ func TestHandlePostSubmitErrorRedisplaysForm(t *testing.T) {
 
 	form := url.Values{"url": {postableThreadURL}, "name": {"n"}, "mail": {""}, "message": {"本文そのまま"}}
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -254,7 +255,7 @@ func TestHandlePostSubmitTransportErrorRedisplaysForm(t *testing.T) {
 
 	form := url.Values{"url": {postableThreadURL}, "message": {"消えたら困る本文"}}
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -282,7 +283,7 @@ func TestHandlePostConfirmationRelayAndConfirm(t *testing.T) {
 
 	form := url.Values{"url": {postableThreadURL}, "message": {"テストです"}}
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("submit status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
@@ -295,7 +296,7 @@ func TestHandlePostConfirmationRelayAndConfirm(t *testing.T) {
 
 	confirmForm := url.Values{"token": {"token-abc"}}
 	rec = httptest.NewRecorder()
-	srv.handlePostConfirm(rec, authedRequest(http.MethodPost, "/threads/post/confirm", confirmForm))
+	srv.handlePostConfirm(rec, authedRequest(t, srv, http.MethodPost, "/threads/post/confirm", confirmForm))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("confirm status = %d, want 303: %s", rec.Code, rec.Body.String())
 	}
@@ -315,7 +316,7 @@ func TestHandlePostConfirmErrorShowsResultPage(t *testing.T) {
 	srv, _ := newPostingServer(t, poster)
 
 	rec := httptest.NewRecorder()
-	srv.handlePostConfirm(rec, authedRequest(http.MethodPost, "/threads/post/confirm", url.Values{"token": {"stale"}}))
+	srv.handlePostConfirm(rec, authedRequest(t, srv, http.MethodPost, "/threads/post/confirm", url.Values{"token": {"stale"}}))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -328,7 +329,7 @@ func TestThreadViewShowsPostLinkOnlyWhenEnabled(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
 
 	rec := httptest.NewRecorder()
-	srv.handleThreadView(rec, authedRequest(http.MethodGet, "/thread?url="+postableThreadURL, nil))
+	srv.handleThreadView(rec, authedRequest(t, srv, http.MethodGet, "/thread?url="+postableThreadURL, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("view status = %d", rec.Code)
 	}
@@ -338,7 +339,7 @@ func TestThreadViewShowsPostLinkOnlyWhenEnabled(t *testing.T) {
 
 	srv.setPosterForTest(nil)
 	rec = httptest.NewRecorder()
-	srv.handleThreadView(rec, authedRequest(http.MethodGet, "/thread?url="+postableThreadURL, nil))
+	srv.handleThreadView(rec, authedRequest(t, srv, http.MethodGet, "/thread?url="+postableThreadURL, nil))
 	if strings.Contains(rec.Body.String(), "/threads/post?url=") {
 		t.Error("thread page must not link to the compose form when posting is disabled")
 	}
@@ -366,7 +367,7 @@ func TestHandlePostUnsupportedBoardForm(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodGet, "/threads/post?url="+url.QueryEscape(unsupportedURL), nil))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodGet, "/threads/post?url="+url.QueryEscape(unsupportedURL), nil))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("compose status = %d, want 400: %s", rec.Code, rec.Body.String())
 	}
@@ -376,7 +377,7 @@ func TestHandlePostUnsupportedBoardForm(t *testing.T) {
 
 	form := url.Values{"url": {unsupportedURL}, "message": {"テスト"}}
 	rec = httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("submit status = %d, want 400", rec.Code)
 	}
@@ -385,7 +386,7 @@ func TestHandlePostUnsupportedBoardForm(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	srv.handleThreadView(rec, authedRequest(http.MethodGet, "/thread?url="+url.QueryEscape(unsupportedURL), nil))
+	srv.handleThreadView(rec, authedRequest(t, srv, http.MethodGet, "/thread?url="+url.QueryEscape(unsupportedURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("view status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -415,7 +416,7 @@ func TestHandlePostShitarabaFormAndSubmit(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodGet, "/threads/post?url="+url.QueryEscape(shitarabaURL), nil))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodGet, "/threads/post?url="+url.QueryEscape(shitarabaURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("compose status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
@@ -432,7 +433,7 @@ func TestHandlePostShitarabaFormAndSubmit(t *testing.T) {
 		"message": {"したらばへのテスト"},
 	}
 	rec = httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("submit status = %d, want 303: %s", rec.Code, rec.Body.String())
 	}

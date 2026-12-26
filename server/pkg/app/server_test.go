@@ -532,7 +532,7 @@ func TestHandleAdminPageShowsStoredThreads(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, req)
 
@@ -584,7 +584,7 @@ func TestHandleDeleteThreadRemovesStoredThread(t *testing.T) {
 	}
 
 	deleteReq := httptest.NewRequest(http.MethodPost, "/threads/delete", strings.NewReader("url=https%3A%2F%2Fexample.com%2Ftest%2Fread.cgi%2Fboard%2F123%2F"))
-	deleteReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, deleteReq)
 	deleteReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	deleteReq.Header.Set("Accept", "application/json")
 	deleteRec := httptest.NewRecorder()
@@ -601,7 +601,7 @@ func TestHandleDeleteThreadRemovesStoredThread(t *testing.T) {
 	}
 
 	pageReq := httptest.NewRequest(http.MethodGet, "/", nil)
-	pageReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, pageReq)
 	pageRec := httptest.NewRecorder()
 	srv.handleAdminPage(pageRec, pageReq)
 

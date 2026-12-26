@@ -29,7 +29,7 @@ func postViewed(t *testing.T, srv *Server, body string) *httptest.ResponseRecord
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/threads/viewed", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadViewed(rec, req)
 	return rec
@@ -137,7 +137,7 @@ func TestHandleThreadViewedRejectsInvalidReports(t *testing.T) {
 
 	// GET は受け付けへんのや（sendBeacon は常時 post するで）。
 	req = httptest.NewRequest(http.MethodGet, "/threads/viewed?url="+viewerThreadURL+"&seen=3", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleThreadViewed(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -159,7 +159,7 @@ func TestAdminPageServedNoStore(t *testing.T) {
 	seedViewerThread(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, req)
 	if rec.Code != http.StatusOK {

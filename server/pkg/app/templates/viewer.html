@@ -6,7 +6,7 @@
   <title>{{.Title}}</title>
   {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
   <style>
-/*__VIEWER_CSS__*/  </style>
+/*__VIEWER_CSS__*//*__APP_HEADER_CSS__*/  </style>
   {{if .JumpTo}}
   <script>
     // URL のフラグメントは読み手が選んだ明示的な着地や (表示
@@ -21,6 +21,7 @@
   {{end}}
 </head>
 <body>
+  {{.AppHeader}}
   <main class="shell{{if .Tree}} tree{{end}}">
     <!-- ヘッダナビはあらへん: 常時表示のフロートバーが一覧 /
          隣 / モード / 書き込みのリンクを持っとるから、ページの

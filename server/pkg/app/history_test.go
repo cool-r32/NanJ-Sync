@@ -180,7 +180,7 @@ func TestPostSubmitRecordsPostHistory(t *testing.T) {
 		"message": {longMessage},
 	}
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d, want 303", rec.Code)
 	}
@@ -211,7 +211,7 @@ func TestPostConfirmSuccessRecordsPostHistory(t *testing.T) {
 	srv, st := newPostingServer(t, poster)
 
 	rec := httptest.NewRecorder()
-	srv.handlePostConfirm(rec, authedRequest(http.MethodPost, "/threads/post/confirm", url.Values{"token": {"token-abc"}}))
+	srv.handlePostConfirm(rec, authedRequest(t, srv, http.MethodPost, "/threads/post/confirm", url.Values{"token": {"token-abc"}}))
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("confirm status = %d, want 303", rec.Code)
 	}
@@ -237,7 +237,7 @@ func TestPostConfirmationAndErrorRecordNoHistory(t *testing.T) {
 	srv, st := newPostingServer(t, poster)
 	form := url.Values{"url": {postableThreadURL}, "message": {"まだ送ってへん本文"}}
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("confirmation status = %d, want 200 (confirm page)", rec.Code)
 	}
@@ -252,7 +252,7 @@ func TestPostConfirmationAndErrorRecordNoHistory(t *testing.T) {
 	// 失敗した投稿も残らへん
 	poster.postResult = &post.Result{Kind: post.KindError, ThreadURL: postableThreadURL, Message: "エラーや"}
 	rec = httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	count, err = st.CountPostHistory(context.Background(), "user")
 	if err != nil {
 		t.Fatalf("CountPostHistory: %v", err)

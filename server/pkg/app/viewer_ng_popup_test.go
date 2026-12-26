@@ -134,7 +134,7 @@ func TestHandleNGAddReturnTo(t *testing.T) {
 	form := strings.NewReader("kind=name&value=%E8%8D%92%E3%82%89%E3%81%97&return_to=" + returnTo)
 	req := httptest.NewRequest(http.MethodPost, "/settings/ng/add", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleNGAdd(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -156,7 +156,7 @@ func TestHandleNGAddReturnTo(t *testing.T) {
 	form = strings.NewReader("kind=id&value=abcdefgh&return_to=https://evil.example/")
 	req = httptest.NewRequest(http.MethodPost, "/settings/ng/add", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleNGAdd(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -170,7 +170,7 @@ func TestHandleNGAddReturnTo(t *testing.T) {
 	form = strings.NewReader("kind=watchoi&value=W1234-abcd")
 	req = httptest.NewRequest(http.MethodPost, "/settings/ng/add", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleNGAdd(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -200,7 +200,7 @@ func TestHandleNGAddReturnToFailure(t *testing.T) {
 	form := strings.NewReader("kind=bogus&value=xxx&return_to=" + returnTo)
 	req := httptest.NewRequest(http.MethodPost, "/settings/ng/add", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleNGAdd(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -229,7 +229,7 @@ func TestSettingsPageListsWatchoiKind(t *testing.T) {
 		t.Fatalf("AddNGRule watchoi: %v", err)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleSettingsPage(rec, req)
 	if rec.Code != http.StatusOK {

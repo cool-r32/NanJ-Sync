@@ -463,7 +463,7 @@ func TestFooterOnAllTabPages(t *testing.T) {
 
 	t.Run("users", func(t *testing.T) {
 		srv := multiUserServer(t)
-		req := usersAuthedRequest(http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
+		req := usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
 		rec := httptest.NewRecorder()
 		srv.handleUsers(rec, req)
 		if rec.Code != http.StatusOK {
@@ -732,7 +732,7 @@ func TestViewerModeIndicator(t *testing.T) {
 // こともあわせて確かめる。
 func TestUsersSubDangerPadding(t *testing.T) {
 	srv := multiUserServer(t)
-	req := usersAuthedRequest(http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
+	req := usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
 	rec := httptest.NewRecorder()
 	srv.handleUsers(rec, req)
 	if rec.Code != http.StatusOK {

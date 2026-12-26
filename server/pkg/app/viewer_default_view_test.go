@@ -187,7 +187,7 @@ func TestHandleThreadViewToggleStoresGlobalMode(t *testing.T) {
 
 	// 設定やんのページには同じ保存値が出るで。
 	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleSettings(rec, req)
 	if rec.Code != http.StatusOK {
@@ -288,7 +288,7 @@ func TestHandleSettingsStoresDefaultView(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleSettings(rec, req)
 		if rec.Code != http.StatusSeeOther {
@@ -306,7 +306,7 @@ func TestHandleSettingsStoresDefaultView(t *testing.T) {
 	settingsBody := func() string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/settings", nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleSettings(rec, req)
 		if rec.Code != http.StatusOK {

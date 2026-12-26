@@ -227,6 +227,8 @@ func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleAdminPage)
 	mux.HandleFunc("/healthz", s.handleHealthz)
+	mux.HandleFunc("/login", s.handleLogin)
+	mux.HandleFunc("/logout", s.handleLogout)
 	mux.HandleFunc("/thread", s.handleThreadView)
 	mux.HandleFunc("/thumb", s.handleThumb)
 	mux.HandleFunc("/unread", s.handleUnreadRedirect)
@@ -298,6 +300,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 // handleUnreadRedirect は古い /unread を /?unread=1 へ送るやつや
 // (一時的なリダイレクト 302 や。恒久化はあとで決める)。
 func (s *Server) handleUnreadRedirect(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.authenticateSession(w, r); !ok {
+		return
+	}
 	http.Redirect(w, r, "/?unread=1", http.StatusFound)
 }
 

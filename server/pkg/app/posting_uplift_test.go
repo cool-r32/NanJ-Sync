@@ -22,7 +22,7 @@ func TestPostFormUpliftCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
 	poster := &stubPoster{upliftEnabled: true}
 	srv, _ := newPostingServer(t, poster)
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
@@ -38,7 +38,7 @@ func TestPostFormUpliftCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
 	poster2 := &stubPoster{}
 	srv2, _ := newPostingServer(t, poster2)
 	rec = httptest.NewRecorder()
-	srv2.handlePost(rec, authedRequest(http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil))
+	srv2.handlePost(rec, authedRequest(t, srv2, http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
@@ -66,7 +66,7 @@ func TestPostFormUpliftCheckboxNotOfferedForShitaraba(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodGet, "/threads/post?url="+url.QueryEscape(shitarabaURL), nil))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodGet, "/threads/post?url="+url.QueryEscape(shitarabaURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
@@ -82,7 +82,7 @@ func TestPostSubmitUpliftChoiceReachesPoster(t *testing.T) {
 		t.Helper()
 		srv, _ := newPostingServer(t, poster)
 		rec := httptest.NewRecorder()
-		srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+		srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 		if rec.Code != http.StatusSeeOther {
 			t.Fatalf("status = %d, want 303: %s", rec.Code, rec.Body.String())
 		}
@@ -134,7 +134,7 @@ func TestPostSubmitErrorRedisplayKeepsUpliftChoice(t *testing.T) {
 
 	form := url.Values{"url": {postableThreadURL}, "message": {"本文"}}
 	rec := httptest.NewRecorder()
-	srv.handlePost(rec, authedRequest(http.MethodPost, "/threads/post", form))
+	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}

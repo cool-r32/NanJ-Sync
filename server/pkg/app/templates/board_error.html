@@ -21,9 +21,10 @@
        エラー画面は来た画面が特定できず、帰還やないためや。 */
     .warn { padding: 12px 16px; }
     a { color: var(--accent-strong); font-weight: 700; }
-  </style>
+/*__APP_HEADER_CSS__*/  </style>
 </head>
 <body>
+  {{.AppHeader}}
   <main class="shell">
     <nav class="links"><a href="/">お気に入り一覧やで</a></nav>
     <div class="warn"><p><strong>{{.Message}}</strong></p></div>

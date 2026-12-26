@@ -31,9 +31,10 @@
     form.post label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; color: var(--ink); margin-top: 14px; }
     form.post label.check input { width: 1.1rem; height: 1.1rem; margin: 0; }
     form.post button { margin-top: 14px; border: 0; font: inherit; font-weight: 700; cursor: pointer; }
-  </style>
+/*__APP_HEADER_CSS__*/  </style>
 </head>
 <body>
+  {{.AppHeader}}
   <main class="shell">
     <nav class="links"><a href="/thread?url={{urlquery .URL}}">← スレに戻るで</a><a href="/">お気に入り一覧やで</a></nav>
     <h1>書き込みやで</h1>

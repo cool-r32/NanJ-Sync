@@ -179,7 +179,7 @@ func TestFreshCheckStartRejectsConcurrentRunAndReportsStatus(t *testing.T) {
 
 	// ステータスエンドポイントは実行中のジョブを JSON で報告するんや。
 	req := httptest.NewRequest(http.MethodGet, "/threads/check-fresh/status", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleFreshCheckStatus(rec, req)
 	if rec.Code != http.StatusOK {
@@ -208,7 +208,7 @@ func TestFreshCheckStartRejectsConcurrentRunAndReportsStatus(t *testing.T) {
 	// 開始ハンドラは管理画面へリダイレクトで戻るんや（fetcher は
 	// もう解放済みやから、別のジョブも蹴るで）。
 	post := httptest.NewRequest(http.MethodPost, "/threads/check-fresh", nil)
-	post.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, post)
 	postRec := httptest.NewRecorder()
 	srv.handleFreshCheckStart(postRec, post)
 	if postRec.Code != http.StatusSeeOther {
@@ -235,7 +235,7 @@ func TestAdminPageShowsUnreadBadgeAndFreshButton(t *testing.T) {
 	seedNeighborThreads(t, srv) // B: 既読 1 / レス数 4 → 未読 3； C: 既読 0 / レス数 3 → 未読 3 や
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, req)
 	if rec.Code != http.StatusOK {
@@ -319,7 +319,7 @@ func TestFreshResultShowsDBErrorCount(t *testing.T) {
 	getBody := func() string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleAdminPage(rec, req)
 		if rec.Code != http.StatusOK {

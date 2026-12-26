@@ -33,7 +33,7 @@ func seedCardThreads(t *testing.T, srv *Server) string {
 func getAdminBody(t *testing.T, srv *Server) string {
 	t.Helper()
 	httpReq := httptest.NewRequest(http.MethodGet, "/", nil)
-	httpReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, httpReq)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, httpReq)
 	if rec.Code != http.StatusOK {

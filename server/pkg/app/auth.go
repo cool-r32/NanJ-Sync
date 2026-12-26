@@ -130,7 +130,31 @@ func (s *Server) recordAuthFailure(ip string) {
 	s.authFail.fails[ip] = append(kept, now)
 }
 
-// authenticate は Basic 認証を検証するやつや (WishList 06)。
+// verifyCredentials は環境変数の組または DB の users テーブルで資格情報を検証するで。
+// 照合条件を Basic 認証（同期 API 専用）とフォームログインで共通化するんや。
+func (s *Server) verifyCredentials(ctx context.Context, username, password string) (authInfo, bool, error) {
+	// 環境変数ユーザー (MONASYNC_USER/PASSWORD) はスーパー管理者の
+	// フォールバック認証として先に定数時間比較で照合するで。
+	if s.cfg.User != "" &&
+		subtle.ConstantTimeCompare([]byte(username), []byte(s.cfg.User)) == 1 &&
+		subtle.ConstantTimeCompare([]byte(password), []byte(s.cfg.Password)) == 1 {
+		return authInfo{username: username, isAdmin: true}, true, nil
+	}
+	if username != "" {
+		user, verified, err := s.store.VerifyUserPassword(ctx, username, password)
+		if err != nil {
+			return authInfo{}, false, err
+		}
+		if verified {
+			return authInfo{username: user.Username, isAdmin: user.IsAdmin}, true, nil
+		}
+	}
+	return authInfo{}, false, nil
+}
+
+// authenticate は同期 API (/api/sync 系) 専用の Basic 認証検証や (WishList 06)。
+// WebUI ハンドラは authenticateSession を使う（ブラウザが Basic 資格情報を
+// 保持して自動ログインし続けるとログオフが成立しないためや）。
 // 照合先は2つあるんや:
 //
 //   - 環境変数の組 (MONASYNC_USER / MONASYNC_PASSWORD): 現在の
@@ -151,27 +175,15 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (string, b
 			http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 			return "", false
 		}
-		// 環境変数ユーザー (MONASYNC_USER/PASSWORD) はスーパー管理者の
-		// フォールバック認証として先に定数時間比較で照合するで。
-		if s.cfg.User != "" &&
-			subtle.ConstantTimeCompare([]byte(username), []byte(s.cfg.User)) == 1 &&
-			subtle.ConstantTimeCompare([]byte(password), []byte(s.cfg.Password)) == 1 {
-			*r = *r.WithContext(context.WithValue(r.Context(), authContextKey{},
-				authInfo{username: username, isAdmin: true}))
-			return username, true
+		info, verified, err := s.verifyCredentials(r.Context(), username, password)
+		if err != nil {
+			log.Printf("認証の照合でエラーや: %v", err)
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return "", false
 		}
-		if username != "" {
-			user, verified, err := s.store.VerifyUserPassword(r.Context(), username, password)
-			if err != nil {
-				log.Printf("認証の照合でエラーや: %v", err)
-				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-				return "", false
-			}
-			if verified {
-				*r = *r.WithContext(context.WithValue(r.Context(), authContextKey{},
-					authInfo{username: user.Username, isAdmin: user.IsAdmin}))
-				return user.Username, true
-			}
+		if verified {
+			*r = *r.WithContext(context.WithValue(r.Context(), authContextKey{}, info))
+			return info.username, true
 		}
 		s.recordAuthFailure(ip)
 	}
@@ -182,7 +194,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (string, b
 }
 
 func (s *Server) authenticateAdmin(w http.ResponseWriter, r *http.Request) (string, bool) {
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return "", false
 	}

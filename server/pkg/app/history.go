@@ -37,6 +37,7 @@ type historyPageData struct {
 	HasPrev    bool
 	HasNext    bool
 	TabBar     template.HTML
+	AppHeader  template.HTML
 	FontStyle  template.HTML
 	Theme      string
 }
@@ -53,6 +54,7 @@ var historyPageTmpl = template.Must(template.New("history-page").Funcs(template.
 func buildHistoryPageTemplate() string {
 	tmpl := normalizeLF(rawHistoryPageTmpl)
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
+	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
 	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
 }
@@ -66,7 +68,7 @@ func (s *Server) handleHistoryPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, ok := s.authenticate(w, r)
+	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
 	}
@@ -132,6 +134,7 @@ func (s *Server) handleHistoryPage(w http.ResponseWriter, r *http.Request) {
 		HasPrev:    page > 1,
 		HasNext:    page < totalPages,
 		TabBar:     tabBarHTML(tabHistory, s.unreadTotal(ctx, username)),
+		AppHeader:  s.appHeader(r),
 		FontStyle:  s.fontStyle(ctx),
 		Theme:      s.themeName(ctx),
 	}, "履歴画面描けんかったわ")

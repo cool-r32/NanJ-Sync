@@ -56,7 +56,7 @@ func newTabBarTestServer(t *testing.T) *Server {
 func doGet(t *testing.T, srv *Server, path string, handler func(http.ResponseWriter, *http.Request)) (int, http.Header, string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	handler(rec, req)
 	return rec.Code, rec.Header(), rec.Body.String()
@@ -278,7 +278,7 @@ func TestHandleSettingsPageAndReturn(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleSettings(rec, req)
 		if rec.Code != http.StatusSeeOther {
@@ -362,7 +362,7 @@ func TestHandleBoardPageTabBar(t *testing.T) {
 	srv := newBoardTestServer(t) // お気に入り1件や：既読 2 / 5 → 未読 3 や
 
 	req := httptest.NewRequest(http.MethodGet, "/board?from="+url.QueryEscape(viewerThreadURL), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleBoardPage(rec, req)
 	if rec.Code != http.StatusOK {

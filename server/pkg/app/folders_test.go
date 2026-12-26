@@ -86,7 +86,7 @@ func TestHandleAdminPageFolders(t *testing.T) {
 	}
 
 	httpReq := httptest.NewRequest(http.MethodGet, "/", nil)
-	httpReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, httpReq)
 	rec := httptest.NewRecorder()
 	srv.handleAdminPage(rec, httpReq)
 	if rec.Code != http.StatusOK {
@@ -138,7 +138,7 @@ func TestHandleFolderMove(t *testing.T) {
 	post := func(form string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/threads/folder/move", strings.NewReader(form))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Authorization", basicAuth("user", "pass"))
+		attachDefaultSession(t, srv, req)
 		rec := httptest.NewRecorder()
 		srv.handleFolderMove(rec, req)
 		return rec
@@ -146,7 +146,7 @@ func TestHandleFolderMove(t *testing.T) {
 
 	// GET は 405 や。
 	req := httptest.NewRequest(http.MethodGet, "/threads/folder/move", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleFolderMove(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -244,7 +244,7 @@ func TestHandleFolderDelete(t *testing.T) {
 
 	// GET は 405 や。
 	req := httptest.NewRequest(http.MethodGet, "/threads/folder/delete", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleFolderDelete(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -255,7 +255,7 @@ func TestHandleFolderDelete(t *testing.T) {
 	form := url.Values{"folder": {"あとで読む"}}.Encode()
 	req = httptest.NewRequest(http.MethodPost, "/threads/folder/delete", strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleFolderDelete(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -278,7 +278,7 @@ func TestHandleFolderDelete(t *testing.T) {
 	// あらへんフォルダは 303 でメッセージ付きや。
 	req = httptest.NewRequest(http.MethodPost, "/threads/folder/delete", strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleFolderDelete(rec, req)
 	if rec.Code != http.StatusSeeOther {

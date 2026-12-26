@@ -49,7 +49,7 @@ func ngViewerServer(t *testing.T, chain bool) *Server {
 func getNGThreadView(t *testing.T, srv *Server, query string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL+query, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {
@@ -209,7 +209,7 @@ func TestHandleNGAddDelete(t *testing.T) {
 
 	// GET は 405 や。
 	req := httptest.NewRequest(http.MethodGet, "/settings/ng/add", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleNGAdd(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -220,7 +220,7 @@ func TestHandleNGAddDelete(t *testing.T) {
 	form := strings.NewReader("kind=word&value=荒らし")
 	req = httptest.NewRequest(http.MethodPost, "/settings/ng/add", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleNGAdd(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -233,7 +233,7 @@ func TestHandleNGAddDelete(t *testing.T) {
 
 	// 設定画面にルールが出るで。
 	req = httptest.NewRequest(http.MethodGet, "/settings", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleSettingsPage(rec, req)
 	if rec.Code != http.StatusOK {
@@ -247,7 +247,7 @@ func TestHandleNGAddDelete(t *testing.T) {
 	form = strings.NewReader("kind=word&value=荒らし")
 	req = httptest.NewRequest(http.MethodPost, "/settings/ng/delete", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
 	srv.handleNGDelete(rec, req)
 	if rec.Code != http.StatusSeeOther {
@@ -289,7 +289,7 @@ func TestViewerShowsBothArchivedAndFullNotices(t *testing.T) {
 	result.Source = dat.SourceOyster
 	srv.dat = stubDatFetcher{result: result}
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
 	if rec.Code != http.StatusOK {

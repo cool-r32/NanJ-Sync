@@ -38,14 +38,16 @@ func TestViewerStickyToolbarAndTreeObserverMargin(t *testing.T) {
 
 	// 固定帯の CSS と構造（検索バーと要約バーを包み、要約パネルは外にある）
 	for _, want := range []string{
-		`.thread-toolbar { position: sticky; top: 0;`,
+		`.thread-toolbar { position: sticky; top: var(--app-header-height, calc(1.0625rem + 23px));`,
 		`.thread-toolbar-title {`,
 		`text-overflow: ellipsis`,
 		`background: var(--bar-bg`,
-		`scroll-margin-top: calc(var(--toolbar-height, 0px) + 8px);`,
+		`scroll-margin-top: calc(var(--app-header-height, 40px) + var(--toolbar-height, 0px) + 8px);`,
 		`<div class="thread-toolbar" id="thread-toolbar">`,
 		`<div class="thread-toolbar-title" id="thread-toolbar-title">viewer thread</div>`,
+		`document.documentElement.style.setProperty('--app-header-height', headerH + 'px');`,
 		`document.documentElement.style.setProperty('--toolbar-height', h + 'px');`,
+		`readCSSPx('--app-header-height') + readCSSPx('--toolbar-height')`,
 		`nanjsync:toolbar-resize`,
 		`rootMargin: (-topMargin) + 'px 0px 0px 0px'`,
 		`rect.bottom > topOffset && rect.top < window.innerHeight`,
@@ -135,7 +137,7 @@ func TestViewerInternalLinksAndUnregisteredThreadView(t *testing.T) {
 	//     お気に入りには自動追加されず、書き込み・要約・ツリー既読追跡も出えへんで。
 	//     また、表示モード切替と抽出リンクに sig が引き継がれるで。
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(otherThread)+"&sig="+url.QueryEscape(validSig)+"&view=tree", nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	rec := httptest.NewRecorder()
 	srv.handleThreadView(rec, req)
@@ -171,7 +173,7 @@ func TestViewerInternalLinksAndUnregisteredThreadView(t *testing.T) {
 	// (2b) 設定済み BBS MENU に含まれるカスタム板の未登録スレも正当な sig + same-origin なら表示できるで。
 	customSig := srv.signThreadLink("user", customThread)
 	creq := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(customThread)+"&sig="+url.QueryEscape(customSig), nil)
-	creq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, creq)
 	creq.Header.Set("Sec-Fetch-Site", "same-origin")
 	crec := httptest.NewRecorder()
 	srv.handleThreadView(crec, creq)
@@ -261,7 +263,7 @@ func TestViewerInternalLinksAndUnregisteredThreadView(t *testing.T) {
 				path += "&sig=" + url.QueryEscape(tc.sig)
 			}
 			breq := httptest.NewRequest(http.MethodGet, path, nil)
-			breq.Header.Set("Authorization", basicAuth("user", "pass"))
+			attachDefaultSession(t, srv, breq)
 			for k, v := range tc.headers {
 				breq.Header.Set(k, v)
 			}

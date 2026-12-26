@@ -227,7 +227,7 @@ func TestHandleBoardPageShitaraba(t *testing.T) {
 	seedShitarabaThread(t, srv, 4, 4)
 
 	req := httptest.NewRequest(http.MethodGet, "/board?from="+url.QueryEscape(shitarabaThreadURL), nil)
-	req.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.handleBoardPage(rec, req)
 	if rec.Code != http.StatusOK {
@@ -247,7 +247,7 @@ func TestHandleBoardPageShitaraba(t *testing.T) {
 
 	// お気に入りリストは、したらばの行をその板ページへリンクするで。
 	adminReq := httptest.NewRequest(http.MethodGet, "/", nil)
-	adminReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, adminReq)
 	adminRec := httptest.NewRecorder()
 	srv.handleAdminPage(adminRec, adminReq)
 	if !strings.Contains(adminRec.Body.String(), "/board?from="+url.QueryEscape(shitarabaThreadURL)) {
@@ -263,7 +263,7 @@ func TestHandleBoardPageShitaraba(t *testing.T) {
 	}
 	addReq := httptest.NewRequest(http.MethodPost, "/threads/add", strings.NewReader(form.Encode()))
 	addReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	addReq.Header.Set("Authorization", basicAuth("user", "pass"))
+	attachDefaultSession(t, srv, addReq)
 	addRec := httptest.NewRecorder()
 	srv.handleAddThread(addRec, addReq)
 	if addRec.Code != http.StatusSeeOther {

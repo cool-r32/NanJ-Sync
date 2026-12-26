@@ -74,7 +74,7 @@ func TestHandleNewThreadFormPrefillsNextThread(t *testing.T) {
 	srv.dat = stubDatFetcher{result: nextThreadDatResult(), cached: nextThreadDatResult(), fetchCalls: &fetchCalls, cachedCalls: &cachedCalls}
 
 	rec := httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodGet, "/threads/new?board="+url.QueryEscape(nextThreadBoardURL)+"&next="+url.QueryEscape(nextThreadURL), nil))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodGet, "/threads/new?board="+url.QueryEscape(nextThreadBoardURL)+"&next="+url.QueryEscape(nextThreadURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -107,7 +107,7 @@ func TestHandleNewThreadFormDerivesBoardFromNextThread(t *testing.T) {
 	srv.dat = stubDatFetcher{result: nextThreadDatResult(), fetchCalls: &fetchCalls}
 
 	rec := httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodGet, "/threads/new?next="+url.QueryEscape(nextThreadURL), nil))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodGet, "/threads/new?next="+url.QueryEscape(nextThreadURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -130,7 +130,7 @@ func TestHandleNewThreadFormNextThreadNotFavourite(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
 
 	rec := httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodGet, "/threads/new?board="+url.QueryEscape(nextThreadBoardURL)+"&next="+url.QueryEscape(nextThreadURL), nil))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodGet, "/threads/new?board="+url.QueryEscape(nextThreadBoardURL)+"&next="+url.QueryEscape(nextThreadURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -150,7 +150,7 @@ func TestHandleNewThreadFormNextThreadFirstPostMissing(t *testing.T) {
 	srv.dat = stubDatFetcher{err: errors.New("boom")}
 
 	rec := httptest.NewRecorder()
-	srv.handleNewThread(rec, authedRequest(http.MethodGet, "/threads/new?board="+url.QueryEscape(nextThreadBoardURL)+"&next="+url.QueryEscape(nextThreadURL), nil))
+	srv.handleNewThread(rec, authedRequest(t, srv, http.MethodGet, "/threads/new?board="+url.QueryEscape(nextThreadBoardURL)+"&next="+url.QueryEscape(nextThreadURL), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
