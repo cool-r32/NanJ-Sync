@@ -12,15 +12,14 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// 正規の表示順は ChMate のお気に入り順やで。アプリの全件
-// （フィルタなし）リストで確認済みや：星ランク
-// （Dir）グループが先で、次に文字列としてのスレタイトル、
-// タイブレークは URL — それ以外はあらへん。未読状態はキーやない
-// （全部既読の ☆ スレが未読の ★★★ スレより前に来るし、不明な
-// Dir の未読スレは最後に並ぶんや）。板もキーやないで
-// （違う板のスレ同士はタイトルで混ざり合う。同じ板の
-// スレがアプリで固まって見えるのは、タイトルに共通の
-// 接頭辞があるからだけや）。
+// 正規の表示順は星ランク (Dir) 降順（実機確認に基づく決定）、
+// 次に文字列としてのスレタイトル昇順、タイブレークは URL 昇順 —
+// それ以外はあらへん。未読状態はキーやない（全部既読の ★★★★★ スレが
+// 未読の ☆ スレより前に来る）。板もキーやないで（違う板のスレ同士は
+// タイトルで混ざり合う。同じ板のスレがアプリで固まって見えるのは、
+// タイトルに共通の接頭辞があるからだけや）。
+// なお compareThreadDirs 自体の昇順を反転しとるから、星ランク以外の
+// Dir 値は ★★★★★ より前に並ぶで。
 func TestSortThreadsForDisplay(t *testing.T) {
 	mk := func(dir, url, title string, read, count int64) store.ThreadRecord {
 		return store.ThreadRecord{Dir: dir, URL: url, Title: title, Read: read, Now: read, Count: count}
@@ -39,18 +38,23 @@ func TestSortThreadsForDisplay(t *testing.T) {
 		mk("★", egg+"software/1008/", "Alpha", 2, 9),                  // 未読や
 		mk("★", egg+"software/1009/", "Alpha", 0, 3),                  // 未読や
 		mk("★", "https://example.com/no-board-here", "NoBoard", 1, 1), // 既読や
-		// 星ランクですらあらへんやつや：未読レスがあるのに、
-		// ランク付き全グループの後やで。
+		// 星ランクですらあらへんやつや：compareThreadDirs の反転で全ランクの前や。
 		mk("メモ", egg+"game/1010/", "UnknownDir", 0, 5), // 未読や
+		mk("★★★★", egg+"game/1011/", "Four", 1, 2),     // 未読や
+		mk("★★", egg+"game/1012/", "Two", 1, 1),        // 既読や
 	}
 
 	sortThreadsForDisplay(threads)
 
-	if len(threads) != 11 {
-		t.Fatalf("threads length = %d, want 11", len(threads))
+	if len(threads) != 13 {
+		t.Fatalf("threads length = %d, want 13", len(threads))
 	}
 	wantOrder := []string{
-		egg + "game/1005/",                  // ☆ グループや — 既読やけど、ランクが未読状態に勝つんや
+		egg + "game/1010/",                  // 不明な dir（compareThreadDirs 反転により先頭）
+		egg + "game/1007/",                  // ★★★★★ グループや — 既読やけど、ランクが未読状態に勝つんや
+		egg + "game/1011/",                  // ★★★★ グループや
+		egg + "software/1001/",              // ★★★ グループや
+		egg + "game/1012/",                  // ★★ グループや
 		greta + "software/1006/",            // ★、Aardvark（別ホストやけど、タイトル順は一緒や）
 		egg + "software/1003/",              // ★、Alpha、3つのうち一番小さい URL や
 		egg + "software/1008/",              // ★、Alpha や
@@ -58,9 +62,7 @@ func TestSortThreadsForDisplay(t *testing.T) {
 		egg + "game/1004/",                  // ★、Middle や — game 板はグループを作らへんのや
 		"https://example.com/no-board-here", // ★、NoBoard や
 		egg + "software/1002/",              // ★、Zulu や
-		egg + "software/1001/",              // ★★★ グループや
-		egg + "game/1007/",                  // ★★★★★ グループや
-		egg + "game/1010/",                  // 不明な dir は最後や。未読かどうかは関係あらへん
+		egg + "game/1005/",                  // ☆ グループや
 	}
 	for i, url := range wantOrder {
 		if threads[i].URL != url {
@@ -167,6 +169,9 @@ func TestAdminPageScriptKeepsServerOrderOnLoad(t *testing.T) {
 	for _, marker := range []string{
 		"key: 'default'",
 		"function compareDefaultThreadRows",
+		"return -dirCmp;",
+		"return ra - rb;",
+		"return threadSort.direction === 'asc' ? cmp : -cmp;",
 		"function compareCodePoints",
 		"function dirStarRank",
 		"dir-group-header",
@@ -254,22 +259,22 @@ func TestHandleAdminPageListsInDisplayOrder(t *testing.T) {
 	}
 	body := rec.Body.String()
 
-	// 描画された全順序や：全部未分類 (フォルダ1つ) の中で、☆ が先
-	// （1005）、そのあと ★ グループが純粋なタイトル順 —
+	// 描画された全順序や：全部未分類 (フォルダ1つ) の中で、★★★ が先
+	// （1001）、そのあと ★ グループが純粋なタイトル順 —
 	// Aardvark（greta ホスト）、Alpha、Middle（game 板）、Zulu —
-	// で、既読と未読のスレが混ざり合って、最後に ★★★ や。
+	// で、既読と未読のスレが混ざり合って、最後に ☆（1005）や。
 	// 見出しは Dir ごとに1つやで。
 	wantSequence := []string{
 		`<div class="folder-group-header"><span class="folder-name">📁 未分類 (6件)</span></div>`,
-		`<div class="dir-group-header">☆</div>`,
-		egg + "game/1005/",
+		`<div class="dir-group-header">★★★</div>`,
+		egg + "software/1001/",
 		`<div class="dir-group-header">★</div>`,
 		greta + "software/1006/",
 		egg + "software/1003/",
 		egg + "game/1004/",
 		egg + "software/1002/",
-		`<div class="dir-group-header">★★★</div>`,
-		egg + "software/1001/",
+		`<div class="dir-group-header">☆</div>`,
+		egg + "game/1005/",
 	}
 	prev := -1
 	for _, marker := range wantSequence {

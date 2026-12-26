@@ -60,6 +60,10 @@ func postMatchesNG(post dat.Post, rules []store.NGRule) bool {
 	return false
 }
 
+// ngIDCountMinActiveThreshold は ID 回数による自動あぼーんが有効になる最小閾値や。
+// 1 以下（既定 0 および 1）は全レスあぼーん事故を防ぐため無効扱いとするで。
+const ngIDCountMinActiveThreshold = 2
+
 // computeAboonSet はあぼーん (非表示) にするレス番号の集合を返す
 // や (WishList 22)。まずルールに直接当てはまるレスを集めて、
 // 連鎖が ON なら親が隠れとる子孫も集めるで。親は最初のアンカー
@@ -67,6 +71,14 @@ func postMatchesNG(post dat.Post, rules []store.NGRule) bool {
 // やから、辿れば必ず終わるで — それでも後ろ向きのアンカーには
 // 辿らへんようにしとる。
 func computeAboonSet(posts []dat.Post, rules []store.NGRule, chain bool) map[int]bool {
+	return computeAboonSetWithIDThreshold(posts, rules, chain, threadIDCounts{}, 0)
+}
+
+// computeAboonSetWithIDThreshold は NG ルールと ID 回数閾値（スレ全体合計）の
+// 和集合を直接ヒットとして集め、連鎖が ON なら両方の子孫もあぼーん対象に含めるで。
+// ID の無いレス（ワッチョイのみ含む）は自動あぼーんの対象外や。
+func computeAboonSetWithIDThreshold(posts []dat.Post, rules []store.NGRule, chain bool, idCounts threadIDCounts, idThreshold int) map[int]bool {
+	autoAboonActive := idThreshold >= ngIDCountMinActiveThreshold
 	hidden := make(map[int]bool, len(posts))
 	byNumber := make(map[int]dat.Post, len(posts))
 	for _, post := range posts {
@@ -76,6 +88,10 @@ func computeAboonSet(posts []dat.Post, rules []store.NGRule, chain bool) map[int
 		byNumber[post.Number] = post
 		if postMatchesNG(post, rules) {
 			hidden[post.Number] = true
+		} else if autoAboonActive {
+			if id := dat.SplitHeader(post.Date).ID; id != "" && idCounts.totalForID(id) >= idThreshold {
+				hidden[post.Number] = true
+			}
 		}
 	}
 	if !chain {

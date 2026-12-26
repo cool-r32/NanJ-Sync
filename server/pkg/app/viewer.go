@@ -577,12 +577,14 @@ func (st *threadViewState) buildPageData() viewerPageData {
 		}
 	}
 
+	idCounts := computeThreadIDCounts(st.result.Thread.Posts)
+
 	var posts []viewerPost
 	switch {
 	case st.filterActive:
 		for _, p := range st.result.Thread.Posts {
 			if postMatchesFilter(p, st.filterKind, st.filterValue) {
-				posts = append(posts, makeViewerPost(p, st.oldRead, st.isFavorite, st.threadURL, st.linkSig, renderOpts))
+				posts = append(posts, makeViewerPostWithIDCount(p, st.oldRead, st.isFavorite, st.threadURL, st.linkSig, renderOpts, idCounts.forPost(p.Number)))
 			}
 		}
 	case st.treeMode:
@@ -590,26 +592,33 @@ func (st *threadViewState) buildPageData() viewerPageData {
 		// 分離、ジャンプ先、#resN の id は通常表示と共有やから、
 		// アンカーは両方で効き続ける; 違うのは順序と書き戻しの
 		// 範囲 (上記) だけやで
-		posts = buildTreeViewPosts(st.result.Thread.Posts, st.oldRead, st.isFavorite, st.threadURL, st.linkSig, renderOpts)
+		posts = buildTreeViewPosts(st.result.Thread.Posts, st.oldRead, st.isFavorite, st.threadURL, st.linkSig, renderOpts, idCounts)
 	default:
 		posts = make([]viewerPost, 0, len(st.result.Thread.Posts))
 		for _, p := range st.result.Thread.Posts {
-			posts = append(posts, makeViewerPost(p, st.oldRead, st.isFavorite, st.threadURL, st.linkSig, renderOpts))
+			posts = append(posts, makeViewerPostWithIDCount(p, st.oldRead, st.isFavorite, st.threadURL, st.linkSig, renderOpts, idCounts.forPost(p.Number)))
 		}
 	}
 
-	// NG (WishList 22): ルールを読み込んで、あぼーん集合を作る。
-	// ルールが取れんかったら NG なしで進む (ページは壊さん)。
-	// 抽出フィルタのあとに NG を適用するで。
+	// NG (WishList 22) と ID 回数による自動あぼーん:
+	// ルールと閾値をそれぞれ独立に読み込み、片方が取れんくてもページは壊さん。
+	// 抽出フィルタのあとに、スレ全体集計 (idCounts) を使ってあぼーんを適用するで。
 	var ngInfo *viewerNGInfo
-	if rules, err := st.s.store.ListNGRules(st.r.Context(), st.username); err != nil {
-		log.Printf("viewer: NGルール取れんかったわ: %v", err)
-	} else if len(rules) > 0 {
+	rules, rerr := st.s.store.ListNGRules(st.r.Context(), st.username)
+	if rerr != nil {
+		log.Printf("viewer: NGルール取れんかったわ: %v", rerr)
+	}
+	idThreshold, terr := st.s.store.NGIDCountThreshold(st.r.Context(), st.username)
+	if terr != nil {
+		log.Printf("viewer: ID回数あぼーん閾値取れんかったわ: %v", terr)
+		idThreshold = 0
+	}
+	if len(rules) > 0 || idThreshold >= ngIDCountMinActiveThreshold {
 		chain, cerr := st.s.store.NGChainAboon(st.r.Context(), st.username)
 		if cerr != nil {
 			log.Printf("viewer: 連鎖あぼーん設定取れんかったわ: %v", cerr)
 		}
-		hidden := computeAboonSet(st.result.Thread.Posts, rules, chain)
+		hidden := computeAboonSetWithIDThreshold(st.result.Thread.Posts, rules, chain, idCounts, idThreshold)
 		var ngCount int
 		posts, ngCount = applyAboon(posts, hidden)
 		if ngCount > 0 {

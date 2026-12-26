@@ -189,6 +189,135 @@ func TestClientTimeout(t *testing.T) {
 	}
 }
 
+type captureDeadlineRoundTripper struct {
+	base        http.RoundTripper
+	hasDeadline bool
+	remaining   time.Duration
+}
+
+func (rt *captureDeadlineRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if dl, ok := req.Context().Deadline(); ok {
+		rt.hasDeadline = true
+		rt.remaining = time.Until(dl)
+	}
+	return rt.base.RoundTrip(req)
+}
+
+func TestClientTimeoutByMode(t *testing.T) {
+	if DefaultTimeout != 120*time.Second {
+		t.Fatalf("DefaultTimeout = %s, want 120s", DefaultTimeout)
+	}
+	if DefaultAllTimeout != 600*time.Second {
+		t.Fatalf("DefaultAllTimeout = %s, want 600s", DefaultAllTimeout)
+	}
+	if got := DefaultTimeoutForMode(""); got != 120*time.Second {
+		t.Fatalf("DefaultTimeoutForMode(empty) = %s, want 120s", got)
+	}
+	if got := DefaultTimeoutForMode(SummarizeModeUnread); got != 120*time.Second {
+		t.Fatalf("DefaultTimeoutForMode(unread) = %s, want 120s", got)
+	}
+	if got := DefaultTimeoutForMode(SummarizeModeAll); got != 600*time.Second {
+		t.Fatalf("DefaultTimeoutForMode(all) = %s, want 600s", got)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"- ok"}}]}`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(Config{BaseURL: srv.URL, Model: "m"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	if got := c.TimeoutForMode(SummarizeModeUnread); got != 120*time.Second {
+		t.Fatalf("c.TimeoutForMode(unread) = %s, want 120s", got)
+	}
+	if got := c.TimeoutForMode(SummarizeModeAll); got != 600*time.Second {
+		t.Fatalf("c.TimeoutForMode(all) = %s, want 600s", got)
+	}
+
+	neg, err := NewClient(Config{BaseURL: srv.URL, Model: "m", Timeout: -1 * time.Second})
+	if err != nil {
+		t.Fatalf("NewClient(negative): %v", err)
+	}
+	if got := neg.TimeoutForMode(SummarizeModeUnread); got != 120*time.Second {
+		t.Fatalf("neg.TimeoutForMode(unread) = %s, want 120s", got)
+	}
+	if got := neg.TimeoutForMode(SummarizeModeAll); got != 600*time.Second {
+		t.Fatalf("neg.TimeoutForMode(all) = %s, want 600s", got)
+	}
+
+	override, err := NewClient(Config{BaseURL: srv.URL, Model: "m", Timeout: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("NewClient(override): %v", err)
+	}
+	if got := override.TimeoutForMode(SummarizeModeUnread); got != 50*time.Millisecond {
+		t.Fatalf("override.TimeoutForMode(unread) = %s, want 50ms", got)
+	}
+	if got := override.TimeoutForMode(SummarizeModeAll); got != 50*time.Millisecond {
+		t.Fatalf("override.TimeoutForMode(all) = %s, want 50ms", got)
+	}
+
+	baseRT := c.http.Transport
+	cases := []struct {
+		name         string
+		outerTimeout time.Duration
+		mode         SummarizeMode
+		wantMin      time.Duration
+		wantMax      time.Duration
+	}{
+		{
+			name:    "default empty mode uses 120s",
+			mode:    "",
+			wantMin: 110 * time.Second,
+			wantMax: 125 * time.Second,
+		},
+		{
+			name:         "unread mode uses 120s",
+			outerTimeout: 120 * time.Second,
+			mode:         SummarizeModeUnread,
+			wantMin:      110 * time.Second,
+			wantMax:      125 * time.Second,
+		},
+		{
+			name:         "all mode uses 600s and is not capped at 120s",
+			outerTimeout: 600 * time.Second,
+			mode:         SummarizeModeAll,
+			wantMin:      590 * time.Second,
+			wantMax:      605 * time.Second,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			capRT := &captureDeadlineRoundTripper{base: baseRT}
+			c.http.Transport = capRT
+			defer func() { c.http.Transport = baseRT }()
+
+			ctx := context.Background()
+			if tc.outerTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.outerTimeout)
+				defer cancel()
+			}
+			if _, err := c.Summarize(ctx, SummarizeInput{
+				ThreadTitle: "t",
+				Mode:        tc.mode,
+				Posts:       []PostInput{{Number: 1, Body: "b"}},
+			}); err != nil {
+				t.Fatalf("Summarize: %v", err)
+			}
+			if !capRT.hasDeadline {
+				t.Fatal("request context must have a deadline")
+			}
+			if capRT.remaining < tc.wantMin || capRT.remaining > tc.wantMax {
+				t.Fatalf("request deadline remaining = %s, want within [%s, %s]", capRT.remaining, tc.wantMin, tc.wantMax)
+			}
+		})
+	}
+}
+
 func TestClientErrorResponsesDoNotLeakAPIKey(t *testing.T) {
 	const secret = "super-secret-token-xyz"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

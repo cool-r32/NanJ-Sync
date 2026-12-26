@@ -25,10 +25,13 @@ func normalizeLF(s string) string {
 // バッジ・更新表示) は両ページで同じや。ページ単位の機能
 // (DAT落ちチェックボックス・新着チェックボタン) は一覧だけや。
 type threadCardData struct {
-	Thread     store.ThreadRecord
-	CSRFToken  string
-	Folders    []string
-	UnreadOnly bool
+	Thread      store.ThreadRecord
+	CSRFToken   string
+	Folders     []string
+	UnreadOnly  bool
+	StarChoices []starChoice
+	StarRank    int
+	HasStarRank bool
 }
 
 //go:embed templates/threadcard.html
@@ -44,12 +47,16 @@ var threadCardTmpl = template.Must(template.New("thread-card").Funcs(template.Fu
 // 呼ぶで。スレ一覧と未読一覧で同じ関数を通すから、見た目も
 // 機能もズレへん。
 func renderThreadCard(thread store.ThreadRecord, csrfToken string, folders []string, unreadOnly bool) (template.HTML, error) {
+	rank, hasStarRank := threadStarRank(thread.Dir)
 	var buf bytes.Buffer
 	if err := threadCardTmpl.Execute(&buf, threadCardData{
-		Thread:     thread,
-		CSRFToken:  csrfToken,
-		Folders:    folders,
-		UnreadOnly: unreadOnly,
+		Thread:      thread,
+		CSRFToken:   csrfToken,
+		Folders:     folders,
+		UnreadOnly:  unreadOnly,
+		StarChoices: starChoices,
+		StarRank:    rank,
+		HasStarRank: hasStarRank,
 	}); err != nil {
 		return "", err
 	}

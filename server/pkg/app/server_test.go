@@ -548,8 +548,8 @@ func TestHandleAdminPageShowsStoredThreads(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "https://example.com/test/read.cgi/board/123/") {
 		t.Fatalf("body = %q, want stored URL", rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "更新") {
-		t.Fatalf("body = %q, want Updated column", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), `class="meta-item metrics sync-time thread-updated"`) {
+		t.Fatalf("body = %q, want updated timestamp element", rec.Body.String())
 	}
 }
 

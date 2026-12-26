@@ -25,8 +25,10 @@ import (
 )
 
 const (
-	// DefaultTimeout は LLM 呼び出し1回の全体タイムアウト上限や。
+	// DefaultTimeout は未読要約での LLM 呼び出し1回の既定タイムアウト上限や。
 	DefaultTimeout = 120 * time.Second
+	// DefaultAllTimeout は全体要約での LLM 呼び出し1回の既定タイムアウト上限や。
+	DefaultAllTimeout = 600 * time.Second
 	// MaxResponseBytes は LLM 応答ボディの読み取り上限や。
 	MaxResponseBytes = 2 << 20
 	// MaxPostBodyRunes は1レスあたりの本文上限や（長文コピペ等で
@@ -72,6 +74,14 @@ func NormalizeSummarizeMode(mode SummarizeMode) SummarizeMode {
 	return SummarizeModeUnread
 }
 
+// DefaultTimeoutForMode は要約モードに応じた既定タイムアウトを返すで。
+func DefaultTimeoutForMode(mode SummarizeMode) time.Duration {
+	if NormalizeSummarizeMode(mode) == SummarizeModeAll {
+		return DefaultAllTimeout
+	}
+	return DefaultTimeout
+}
+
 // SummarizeInput は要約リクエストの入力や。
 type SummarizeInput struct {
 	ThreadTitle string
@@ -108,8 +118,8 @@ func NewClient(cfg Config) (*Client, error) {
 	endpoint.RawPath = ""
 
 	timeout := cfg.Timeout
-	if timeout <= 0 {
-		timeout = DefaultTimeout
+	if timeout < 0 {
+		timeout = 0
 	}
 
 	transport := &http.Transport{
@@ -263,6 +273,15 @@ func truncateRunes(s string, max int) string {
 	return s
 }
 
+// TimeoutForMode はこのクライアントが mode の要約に適用するタイムアウトを返すで。
+// Config.Timeout が正の値で明示指定されとるときはその値を優先し、0 以下（未指定）ならモード別既定値を使うで。
+func (c *Client) TimeoutForMode(mode SummarizeMode) time.Duration {
+	if c != nil && c.timeout > 0 {
+		return c.timeout
+	}
+	return DefaultTimeoutForMode(mode)
+}
+
 // Summarize は対象レスを OpenAI 互換 chat completions へ送って要約本文を返すで。
 // 返り値のエラー文言には API キーや LLM 応答本文を含めへん。
 func (c *Client) Summarize(ctx context.Context, input SummarizeInput) (string, error) {
@@ -273,7 +292,8 @@ func (c *Client) Summarize(ctx context.Context, input SummarizeInput) (string, e
 		return "", errors.New("要約対象のレスがあらへんで")
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	timeout := c.TimeoutForMode(input.Mode)
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	payload := chatRequest{
@@ -304,7 +324,7 @@ func (c *Client) Summarize(ctx context.Context, input SummarizeInput) (string, e
 			return "", fmt.Errorf("%w: 許可されとらん接続先へのリダイレクトを拒否したで", err)
 		}
 		if errors.Is(reqCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-			return "", fmt.Errorf("LLM の応答がタイムアウトしたで（%s）: %w", c.timeout, context.DeadlineExceeded)
+			return "", fmt.Errorf("LLM の応答がタイムアウトしたで（%s）: %w", timeout, context.DeadlineExceeded)
 		}
 		if errors.Is(reqCtx.Err(), context.Canceled) {
 			return "", context.Canceled
@@ -321,7 +341,7 @@ func (c *Client) Summarize(ctx context.Context, input SummarizeInput) (string, e
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 	if err != nil {
 		if errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
-			return "", fmt.Errorf("LLM の応答がタイムアウトしたで（%s）: %w", c.timeout, context.DeadlineExceeded)
+			return "", fmt.Errorf("LLM の応答がタイムアウトしたで（%s）: %w", timeout, context.DeadlineExceeded)
 		}
 		return "", errors.New("LLM の応答を読み取れへんかったわ")
 	}

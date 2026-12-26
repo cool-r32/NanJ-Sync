@@ -16,8 +16,10 @@ import (
 )
 
 const (
-	// summarizeTimeout は AI 要約ジョブ1回あたりの全体タイムアウトや。
-	summarizeTimeout = 120 * time.Second
+	// summarizeTimeoutUnread は未読要約ジョブ1回あたりの全体タイムアウトや。
+	summarizeTimeoutUnread = 120 * time.Second
+	// summarizeTimeoutAll は全体要約ジョブ1回あたりの全体タイムアウトや。
+	summarizeTimeoutAll = 600 * time.Second
 	// summarizeMaxPosts は要約対象に含める未読レスの上限件数や
 	// （超過時は新しい方を優先して古い方を落とす）。
 	summarizeMaxPosts = 200
@@ -116,6 +118,13 @@ func (s *Server) pruneSummarizeJobsLocked(now time.Time) {
 		}
 		delete(s.summarize.jobs, oldestID)
 	}
+}
+
+func summarizeTimeoutForMode(mode string) time.Duration {
+	if mode == summarizeModeAll {
+		return summarizeTimeoutAll
+	}
+	return summarizeTimeoutUnread
 }
 
 func generateSummarizeJobID() (string, error) {
@@ -217,7 +226,7 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 
 	totalTarget := len(targetPosts)
 	truncated := false
-	if len(targetPosts) > summarizeMaxPosts {
+	if mode != summarizeModeAll && len(targetPosts) > summarizeMaxPosts {
 		targetPosts = targetPosts[len(targetPosts)-summarizeMaxPosts:]
 		truncated = true
 	}
@@ -293,10 +302,11 @@ func (s *Server) handleSummarizeStart(w http.ResponseWriter, r *http.Request) {
 	}
 	summarizer := s.llm
 	baseCtx := s.serverBaseContext()
+	timeout := summarizeTimeoutForMode(mode)
 
 	go func() {
 		started := time.Now()
-		ctx, cancel := context.WithTimeout(baseCtx, summarizeTimeout)
+		ctx, cancel := context.WithTimeout(baseCtx, timeout)
 		defer cancel()
 		summary, serr := summarizer.Summarize(ctx, input)
 		elapsed := time.Since(started).Round(time.Millisecond)

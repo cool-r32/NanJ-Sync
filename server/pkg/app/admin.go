@@ -97,15 +97,14 @@ func compareThreadDirs(a, b string) int {
 }
 
 // compareThreadsForDisplay はお気に入りリストの正規の順序や。
-// アプリの全 (フィルタなし) リストと照らして確認した ChMate の
-// お気に入り順序や: 星ランク (Dir) グループ、次に文字列としての
-// スレタイトル、URL が最後のタイブレークで順序は全順序になる。
+// 星ランク (Dir) 降順（実機確認に基づく決定）、次にスレタイトル昇順、
+// URL 昇順を最後のタイブレークにして全順序にするで。
 // 未読状態、板、更新時刻は一切関係あらへん — 1つの板のスレが
 // 集まって見えるのは、タイトルがプレフィックスを共有しとる
 // からだけやで
 func compareThreadsForDisplay(a, b store.ThreadRecord) int {
 	if c := compareThreadDirs(a.Dir, b.Dir); c != 0 {
-		return c
+		return -c
 	}
 	if a.Title != b.Title {
 		return strings.Compare(a.Title, b.Title)

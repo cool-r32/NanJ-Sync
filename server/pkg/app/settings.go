@@ -25,6 +25,7 @@ type settingsPageData struct {
 	ThumbMosaic         bool
 	CheckFreshOnOpen    bool
 	NGChainAboon        bool
+	NGIDCountThreshold  int
 	NGRules             []store.NGRule
 	BBSMenuSlots        []bbsMenuSlot
 	TabBar              template.HTML
@@ -163,6 +164,11 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		log.Printf("連鎖あぼーん設定取れんかったわ: %v", err)
 	}
 
+	ngIDCountThreshold, err := s.store.NGIDCountThreshold(r.Context(), username)
+	if err != nil {
+		log.Printf("ID回数あぼーん閾値取れんかったわ: %v", err)
+	}
+
 	// 他のタブバー画面と同じで no-store や: 戻る/進むの復元は
 	// 設定を今の状態で見せなあかん (表示モードはスレ画面の
 	// 切り替えからも変わりうる) し、保存するで が古い値を
@@ -181,6 +187,7 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		ThumbMosaic:         thumbMosaic,
 		CheckFreshOnOpen:    checkFreshOnOpen,
 		NGChainAboon:        ngChainAboon,
+		NGIDCountThreshold:  ngIDCountThreshold,
 		NGRules:             ngRules,
 		BBSMenuSlots:        bbsMenuSlots(bbsMenuURLs),
 		TabBar:              tabBarHTML(tabSettings, s.unreadTotal(r.Context(), username)),
@@ -319,6 +326,23 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		log.Printf("連鎖あぼーんの設定保存できんかったわ: %v", err)
 		return
+	}
+
+	// ID 回数による自動あぼーん閾値や。
+	// 欄が存在するときだけ正規化して保存するで（不正値・空・負数は 0 に正規化し、
+	// 1 項目の不正でフォーム保存全体を拒否せえへん。1 はそのまま保存し消費側で無効扱い）。
+	// 欄が無い古い/部分フォーム POST では既存値を保つで。
+	if r.PostForm.Has("ng_id_count_threshold") {
+		raw := strings.TrimSpace(r.PostFormValue("ng_id_count_threshold"))
+		threshold := 0
+		if parsed, perr := strconv.Atoi(raw); perr == nil && parsed > 0 {
+			threshold = parsed
+		}
+		if err := s.store.SetNGIDCountThreshold(r.Context(), username, threshold); err != nil {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			log.Printf("ID回数あぼーん閾値の設定保存できんかったわ: %v", err)
+			return
+		}
 	}
 
 	deletionState := "OFF"

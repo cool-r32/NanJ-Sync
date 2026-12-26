@@ -3,10 +3,34 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 )
+
+var ErrInvalidStarRank = errors.New("invalid star rank")
+
+// StarRankToDir は星ランク (0〜5) を ChMate の Dir 文字列に変換するで。
+// 範囲外は ErrInvalidStarRank を返すで。
+func StarRankToDir(rank int) (string, error) {
+	switch rank {
+	case 0:
+		return "☆", nil
+	case 1:
+		return "★", nil
+	case 2:
+		return "★★", nil
+	case 3:
+		return "★★★", nil
+	case 4:
+		return "★★★★", nil
+	case 5:
+		return "★★★★★", nil
+	default:
+		return "", fmt.Errorf("%w: %d", ErrInvalidStarRank, rank)
+	}
+}
 
 type ThreadRecord struct {
 	URL   string
@@ -294,6 +318,63 @@ func (s *Store) setThreadArchivedTx(ctx context.Context, tx *sql.Tx, username, t
 		return err
 	}
 	return tx.Commit()
+}
+
+// SetThreadStar はお気に入りスレの星ランク (0〜5) を更新するで。
+// 範囲外のランクは ErrInvalidStarRank を返す。対象スレが無い場合は
+// (false, nil) を返す。値が変わったときは modified_sync とクライアントの
+// sync_number を進めて次の同期で端末へ伝播させるが、updated_at は
+// 進捗時刻のため更新せえへん。
+func (s *Store) SetThreadStar(ctx context.Context, username, threadURL string, rank int) (bool, error) {
+	dir, err := StarRankToDir(rank)
+	if err != nil {
+		return false, err
+	}
+	threadURL = strings.TrimSpace(threadURL)
+	if threadURL == "" {
+		return false, nil
+	}
+	updated, err := withWriteTxResult(s, ctx, func(tx *sql.Tx) (bool, error) {
+		return s.setThreadStarTx(ctx, tx, username, threadURL, dir)
+	})
+	if err != nil {
+		return false, fmt.Errorf("set thread star: %w", err)
+	}
+	return updated, nil
+}
+
+func (s *Store) setThreadStarTx(ctx context.Context, tx *sql.Tx, username, threadURL, dir string) (bool, error) {
+	var currentDir string
+	err := tx.QueryRowContext(ctx, `SELECT dir_name FROM threads WHERE username = ? AND url = ?`, username, threadURL).Scan(&currentDir)
+	if err == sql.ErrNoRows {
+		return false, tx.Commit()
+	}
+	if err != nil {
+		return false, fmt.Errorf("load thread dir: %w", err)
+	}
+	if currentDir == dir {
+		return true, tx.Commit()
+	}
+
+	currentSync, err := loadClientSync(ctx, tx, username)
+	if err != nil {
+		return false, err
+	}
+	nextSync := currentSync.Int64 + 1
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE threads
+		SET dir_name = ?, modified_sync = ?
+		WHERE username = ? AND url = ?
+	`, dir, nextSync, username, threadURL); err != nil {
+		return false, fmt.Errorf("update thread dir: %w", err)
+	}
+	if err := bumpClientSync(ctx, tx, username, currentSync, nextSync, ""); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit tx: %w", err)
+	}
+	return true, nil
 }
 
 func (s *Store) updateThread(ctx context.Context, username string, threadURL string, read, now, count int64, maxOnly bool) (bool, error) {

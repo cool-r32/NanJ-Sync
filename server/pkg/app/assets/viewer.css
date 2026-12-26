@@ -1,4 +1,4 @@
-    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; }
+    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --id-emph-1: #2563eb; --id-emph-2: #16a34a; --id-emph-3: #ca8a04; --id-emph-4: #dc2626; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: #fbf6ee; padding-bottom: 84px; }
     .shell { width: min(880px, calc(100% - 20px)); margin: 16px auto 48px; }
@@ -117,6 +117,11 @@
        の列やなくヘッダとして読めるままやで */
     .post-head a.name-link, .post-head a.trip-link, .post-head a.filter-link { text-decoration: none; border-bottom: 1px dotted var(--muted); padding: 2px 4px; margin: 0 1px; border-radius: 4px; }
     .post-head a.filter-link, .post-head a.trip-link { color: inherit; }
+    .post-head .id-count { white-space: nowrap; }
+    .post-head a.filter-link.id-emph-1, .post-head .id-count.id-emph-1 { color: var(--id-emph-1); }
+    .post-head a.filter-link.id-emph-2, .post-head .id-count.id-emph-2 { color: var(--id-emph-2); }
+    .post-head a.filter-link.id-emph-3, .post-head .id-count.id-emph-3 { color: var(--id-emph-3); }
+    .post-head a.filter-link.id-emph-4, .post-head .id-count.id-emph-4 { color: var(--id-emph-4); }
     .post-head a.name-link:active, .post-head a.trip-link:active, .post-head a.filter-link:active { background: rgba(15, 118, 110, 0.16); }
     .post-body { line-height: 1.65; word-break: break-word; overflow-wrap: anywhere; }
     .post-body a { color: #1d4ed8; }

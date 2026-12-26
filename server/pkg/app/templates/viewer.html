@@ -254,11 +254,7 @@
           titleEl.textContent = modeTitle(mode);
           if (data.truncated) {
             noteEl.hidden = false;
-            if (mode === 'all') {
-              noteEl.textContent = '全 ' + (data.total_posts || 0) + ' 件のうち、新しい ' + (data.used_posts || 0) + ' 件が対象やで';
-            } else {
-              noteEl.textContent = '未読 ' + (data.total_unread || 0) + ' 件のうち、新しい ' + (data.used_posts || 0) + ' 件が対象やで';
-            }
+            noteEl.textContent = '未読 ' + (data.total_unread || 0) + ' 件のうち、新しい ' + (data.used_posts || 0) + ' 件が対象やで';
           } else {
             noteEl.hidden = true;
             noteEl.textContent = '';

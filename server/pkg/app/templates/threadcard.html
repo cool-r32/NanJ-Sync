@@ -24,6 +24,18 @@
         <button type="submit">移動やで</button>
       </form>
     </span>
+    <span class="meta-item meta-star">
+      <form class="star-form" method="post" action="/threads/star">
+        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <input type="hidden" name="return_to" value="{{if .UnreadOnly}}/?unread=1{{else}}/{{end}}">
+        <input type="hidden" name="url" value="{{.Thread.URL}}">
+        <select name="rank" aria-label="星">
+          {{if not .HasStarRank}}<option value="" selected>{{.Thread.Dir}}</option>{{end}}
+          {{range .StarChoices}}<option value="{{.Rank}}"{{if and $.HasStarRank (eq .Rank $.StarRank)}} selected{{end}}>{{.Label}}</option>{{end}}
+        </select>
+        <button type="submit">変更</button>
+      </form>
+    </span>
     <span class="meta-item meta-actions">
       <form class="delete-form" method="post" action="/threads/delete">
         <input type="hidden" name="csrf" value="{{.CSRFToken}}">

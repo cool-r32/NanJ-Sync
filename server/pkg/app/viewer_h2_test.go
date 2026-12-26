@@ -143,11 +143,10 @@ func TestFindUnreadNeighbors(t *testing.T) {
 }
 
 // ピッカーは保存（入力）順やなく表示順に従うで：ここでは入力が
-// めちゃくちゃにされとって、2つが食い違うんや。表示順は ★ A、
-// ★ C（今のスレ）、そのあと ★★ B や — 板も未読状態もキーやない —
-// せやから今のスレから見て、前の未読は A で次の未読は B や。
-// Dir の境界を
-// 跨いでな。
+// めちゃくちゃにされとって、2つが食い違うんや。表示順（星ランク降順）は
+// ★★ B、★ A（今のスレ）、そのあと ★ C や — 板も未読状態もキーやない —
+// せやから今のスレから見て、前の未読は B で次の未読は C や。
+// Dir の境界を跨いでな。
 func TestFindUnreadNeighborsFollowDisplayOrder(t *testing.T) {
 	mk := func(dir, url, title string, read, count int64) store.ThreadRecord {
 		return store.ThreadRecord{Dir: dir, URL: url, Title: title, Read: read, Now: read, Count: count}
@@ -155,17 +154,17 @@ func TestFindUnreadNeighborsFollowDisplayOrder(t *testing.T) {
 	boardA := "https://egg.5ch.io/test/read.cgi/boarda/"
 	boardB := "https://egg.5ch.io/test/read.cgi/boardb/"
 	threads := []store.ThreadRecord{
-		mk("★★", boardB+"2001/", "B", 0, 3), // 未読や； ★★ グループ、今のスレの後ろや
-		mk("★", boardA+"2002/", "A", 0, 3),  // 未読や； ★ グループ、今のスレの前や
-		mk("★", boardA+"2003/", "C", 3, 3),  // 既読や； 今のスレや
+		mk("★", boardA+"2003/", "C", 0, 3),  // 未読や； ★ グループ、今のスレの後ろや
+		mk("★", boardA+"2002/", "A", 3, 3),  // 既読や； 今のスレや
+		mk("★★", boardB+"2001/", "B", 0, 3), // 未読や； ★★ グループ、今のスレの前や
 	}
 
-	prev, next := findUnreadNeighbors(threads, boardA+"2003/")
-	if prev == nil || prev.URL != boardA+"2002/" {
-		t.Fatalf("prev = %v, want the ★ thread A (display order, not input order)", prev)
+	prev, next := findUnreadNeighbors(threads, boardA+"2002/")
+	if prev == nil || prev.URL != boardB+"2001/" {
+		t.Fatalf("prev = %v, want the ★★ thread B (display order crosses the Dir boundary)", prev)
 	}
-	if next == nil || next.URL != boardB+"2001/" {
-		t.Fatalf("next = %v, want the ★★ thread B (display order crosses the Dir boundary)", next)
+	if next == nil || next.URL != boardA+"2003/" {
+		t.Fatalf("next = %v, want the ★ thread C (display order, not input order)", next)
 	}
 }
 

@@ -306,6 +306,41 @@ func (s *Store) SetNGChainAboon(ctx context.Context, username string, enabled bo
 	return s.setBoolSetting(ctx, username, SettingNGChainAboon, enabled)
 }
 
+// SettingNGIDCountThreshold は ID のスレ内合計回数による自動あぼーん閾値の設定キーや。
+// 0 で無効（既定）、負数・不正値は 0 として扱うで。1 は保存上そのまま保持するが、
+// 消費側では全レスあぼーん事故を避けるため無効（2 以上で有効）として扱うんや。
+const SettingNGIDCountThreshold = "ng_id_count_threshold"
+
+// NormalizeNGIDCountThreshold は自動あぼーん閾値を正規化するんや（負数は 0 に戻すで）。
+func NormalizeNGIDCountThreshold(threshold int) int {
+	if threshold < 0 {
+		return 0
+	}
+	return threshold
+}
+
+// NGIDCountThreshold は ID 回数による自動あぼーんの閾値を返すんや。
+// 未設定・解析不能・負数の場合は 0（無効）を返すで。
+func (s *Store) NGIDCountThreshold(ctx context.Context, username string) (int, error) {
+	value, found, err := s.GetSetting(ctx, username, SettingNGIDCountThreshold)
+	if err != nil {
+		return 0, err
+	}
+	if !found {
+		return 0, nil
+	}
+	threshold, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return 0, nil
+	}
+	return NormalizeNGIDCountThreshold(threshold), nil
+}
+
+// SetNGIDCountThreshold は ID 回数による自動あぼーん閾値を正規化して保存するんや。
+func (s *Store) SetNGIDCountThreshold(ctx context.Context, username string, threshold int) error {
+	return s.SetSetting(ctx, username, SettingNGIDCountThreshold, strconv.Itoa(NormalizeNGIDCountThreshold(threshold)))
+}
+
 // SettingBBSMenuURL は板移動の解決が参照する BBS メニューの
 // 場所向けの設定キーや (WishList 04)。
 // 保存された値は設定フォームからの生テキストや; ""

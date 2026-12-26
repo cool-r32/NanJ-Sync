@@ -242,9 +242,6 @@ func TestAdminPageShowsUnreadBadgeAndFreshButton(t *testing.T) {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `data-sort-key="unread"`) {
-		t.Fatal("admin page should have the Unread sort button")
-	}
 	// （描画された <span> 形式で数えるやつや：裸のクラス名はページの
 	// CSS と保存スクリプトにも出てくるからな。）
 	if got := strings.Count(body, `<span class="unread-badge">3</span>`); got != 2 {

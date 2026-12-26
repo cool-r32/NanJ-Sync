@@ -179,15 +179,15 @@ func TestHandleUnreadPage(t *testing.T) {
 		}
 	}
 
-	// ★ グループが先（タイトルで Beta が Epsilon より前）で、そのあと ★★ や。
+	// ★★ グループが先で、そのあと ★（タイトルで Beta が Epsilon より前）や。
 	// 全部未分類やからフォルダ見出しは1つだけや。
 	markers := []string{
 		`<div class="folder-group-header"><span class="folder-name">📁 未分類 (3件)</span></div>`,
+		`<div class="dir-group-header">★★</div>`,
+		"Gamma thread",
 		`<div class="dir-group-header">★</div>`,
 		"Beta thread",
 		"Epsilon thread",
-		`<div class="dir-group-header">★★</div>`,
-		"Gamma thread",
 	}
 	pos := -1
 	for _, marker := range markers {

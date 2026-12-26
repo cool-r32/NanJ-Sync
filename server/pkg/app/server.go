@@ -251,6 +251,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/threads/new/confirm", s.handleNewThreadConfirm)
 	mux.HandleFunc("/threads/add", s.handleAddThread)
 	mux.HandleFunc("/threads/delete", s.handleDeleteThread)
+	mux.HandleFunc("/threads/star", s.handleStarChange)
 	mux.HandleFunc("/threads/folder/move", s.handleFolderMove)
 	mux.HandleFunc("/threads/folder/delete", s.handleFolderDelete)
 	mux.HandleFunc("/threads/show-archived", s.handleShowArchived)

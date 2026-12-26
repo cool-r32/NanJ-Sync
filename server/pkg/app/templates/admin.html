@@ -204,12 +204,6 @@
         <span class="sort-label">並べ替え:</span>
         <button type="button" data-sort-key="default" onclick="sortThreadsByKey(this)" class="active">既定</button>
         <button type="button" data-sort-key="thread" onclick="sortThreadsByKey(this)">スレ</button>
-        <button type="button" data-sort-key="dir" onclick="sortThreadsByKey(this)">★</button>
-        <button type="button" data-sort-key="read" onclick="sortThreadsByKey(this)">既読</button>
-        <button type="button" data-sort-key="now" onclick="sortThreadsByKey(this)">現在位置</button>
-        <button type="button" data-sort-key="count" onclick="sortThreadsByKey(this)">レス数</button>
-        <button type="button" data-sort-key="unread" onclick="sortThreadsByKey(this)">未読</button>
-        <button type="button" data-sort-key="updated_at" onclick="sortThreadsByKey(this)">更新</button>
       </div>
       <div class="thread-list" id="threads-list">
         {{range .FolderGroups}}

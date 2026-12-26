@@ -405,7 +405,7 @@ func TestSummarizeErrorReported(t *testing.T) {
 	}
 }
 
-func TestSummarizeAllModeSendsFullThreadAndCapsNewest200(t *testing.T) {
+func TestSummarizeAllModeSendsFullThreadWithoutCap(t *testing.T) {
 	t.Run("sends post 1..end even when thread has unread", func(t *testing.T) {
 		sum := &stubSummarizer{
 			fn: func(_ context.Context, input llm.SummarizeInput) (string, error) {
@@ -445,7 +445,7 @@ func TestSummarizeAllModeSendsFullThreadAndCapsNewest200(t *testing.T) {
 		}
 	})
 
-	t.Run("truncates to newest 200 and separates status JSON keys", func(t *testing.T) {
+	t.Run("sends all 260 posts without truncation and separates status JSON keys", func(t *testing.T) {
 		posts := make([]dat.Post, 0, 260)
 		for i := 1; i <= 260; i++ {
 			posts = append(posts, dat.Post{Number: i, Name: "名無しさん", Body: fmt.Sprintf("レス%d", i)})
@@ -467,26 +467,115 @@ func TestSummarizeAllModeSendsFullThreadAndCapsNewest200(t *testing.T) {
 		}
 		_ = json.NewDecoder(rec.Body).Decode(&started)
 		done := waitSummarizeDone(t, srv, "user", "pass", started.JobID)
-		if !done.Truncated || done.Mode != summarizeModeAll || done.TotalPosts != 260 || done.TotalUnread != 0 || done.UsedPosts != 200 {
-			t.Fatalf("done = %+v, want mode=all truncated=true total_posts=260 total_unread=0 used=200", done)
+		if done.Truncated || done.Mode != summarizeModeAll || done.TotalPosts != 260 || done.TotalUnread != 0 || done.UsedPosts != 260 {
+			t.Fatalf("done = %+v, want mode=all truncated=false total_posts=260 total_unread=0 used=260", done)
 		}
-		// 生 JSON で total_unread が含まれず total_posts が含まれることを確認するで。
+		// 生 JSON で total_unread が含まれず total_posts / used_posts / truncated が期待どおりであることを確認するで。
 		statusReq := httptest.NewRequest(http.MethodGet, "/threads/summarize/status?job_id="+url.QueryEscape(started.JobID), nil)
 		statusReq.Header.Set("Authorization", basicAuth("user", "pass"))
 		statusRec := httptest.NewRecorder()
 		srv.handleSummarizeStatus(statusRec, statusReq)
 		raw := statusRec.Body.String()
-		if strings.Contains(raw, `"total_unread"`) || !strings.Contains(raw, `"total_posts":260`) {
-			t.Errorf("all mode JSON should separate count keys, got %s", raw)
+		if strings.Contains(raw, `"total_unread"`) || !strings.Contains(raw, `"total_posts":260`) || !strings.Contains(raw, `"used_posts":260`) || !strings.Contains(raw, `"truncated":false`) {
+			t.Errorf("all mode JSON unexpected: %s", raw)
 		}
 
 		sum.mu.Lock()
 		defer sum.mu.Unlock()
-		if got := sum.inputs[0].Posts[0].Number; got != 61 {
-			t.Errorf("first sent post = %d, want 61 (newest 200 of 1..260)", got)
+		if len(sum.inputs) != 1 || len(sum.inputs[0].Posts) != 260 {
+			t.Fatalf("sent posts count = %d, want 260", len(sum.inputs[0].Posts))
 		}
-		if got := sum.inputs[0].Posts[199].Number; got != 260 {
+		if got := sum.inputs[0].Posts[0].Number; got != 1 {
+			t.Errorf("first sent post = %d, want 1", got)
+		}
+		if got := sum.inputs[0].Posts[259].Number; got != 260 {
 			t.Errorf("last sent post = %d, want 260", got)
 		}
 	})
+}
+
+func TestSummarizeTimeoutByMode(t *testing.T) {
+	if got := summarizeTimeoutForMode(summarizeModeUnread); got != 120*time.Second {
+		t.Fatalf("unread timeout = %s, want 120s", got)
+	}
+	if got := summarizeTimeoutForMode(""); got != 120*time.Second {
+		t.Fatalf("default timeout = %s, want 120s", got)
+	}
+	if got := summarizeTimeoutForMode(summarizeModeAll); got != 600*time.Second {
+		t.Fatalf("all timeout = %s, want 600s", got)
+	}
+	if summarizeTimeoutForMode(summarizeModeUnread) != llm.DefaultTimeoutForMode(llm.SummarizeModeUnread) {
+		t.Fatal("app unread timeout must match llm unread default timeout")
+	}
+	if summarizeTimeoutForMode(summarizeModeAll) != llm.DefaultTimeoutForMode(llm.SummarizeModeAll) {
+		t.Fatal("app all timeout must match llm all default timeout")
+	}
+
+	cases := []struct {
+		name    string
+		form    url.Values
+		wantMin time.Duration
+		wantMax time.Duration
+	}{
+		{
+			name:    "unread mode uses 120s deadline",
+			form:    url.Values{"url": {viewerThreadURL}, "mode": {"unread"}, "start": {"3"}},
+			wantMin: 110 * time.Second,
+			wantMax: 125 * time.Second,
+		},
+		{
+			name:    "all mode uses 600s deadline",
+			form:    url.Values{"url": {viewerThreadURL}, "mode": {"all"}},
+			wantMin: 590 * time.Second,
+			wantMax: 605 * time.Second,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var remaining time.Duration
+			var hasDeadline bool
+			sum := &stubSummarizer{
+				fn: func(ctx context.Context, _ llm.SummarizeInput) (string, error) {
+					if dl, ok := ctx.Deadline(); ok {
+						hasDeadline = true
+						remaining = time.Until(dl)
+					}
+					return "- ok", nil
+				},
+			}
+			srv := newSummarizeTestServer(t, sum)
+			rec := postSummarizeCSRF(t, srv.handler(), "user", "pass", tc.form, "same-origin")
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("start status = %d, want 202: %s", rec.Code, rec.Body.String())
+			}
+			var started struct {
+				JobID string `json:"job_id"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&started); err != nil {
+				t.Fatalf("decode start: %v", err)
+			}
+			done := waitSummarizeDone(t, srv, "user", "pass", started.JobID)
+			if done.Status != summarizeStatusDone {
+				t.Fatalf("done = %+v", done)
+			}
+			if !hasDeadline {
+				t.Fatal("summarizer ctx must have a deadline")
+			}
+			if remaining < tc.wantMin || remaining > tc.wantMax {
+				t.Fatalf("deadline remaining = %s, want within [%s, %s]", remaining, tc.wantMin, tc.wantMax)
+			}
+		})
+	}
+}
+
+func TestViewerSummarizePanelNoteScript(t *testing.T) {
+	srv := newSummarizeTestServer(t, &stubSummarizer{})
+	body := getThreadView(t, srv, "/thread?url="+viewerThreadURL)
+	if !strings.Contains(body, `data.total_unread`) {
+		t.Error("unread truncation note must remain in viewer summarize panel script")
+	}
+	if strings.Contains(body, `data.total_posts`) {
+		t.Error("unreachable all-mode truncation note branch must be removed from viewer summarize panel script")
+	}
 }

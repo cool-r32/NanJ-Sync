@@ -241,6 +241,13 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 			// 消えてしまうで。
 			record.Archived = prev.Archived
 			serverChanged := prev.Sync > requestSyncNumber
+			if serverChanged {
+				// サーバー側にクライアント未見の変更があるときは、WebUI 等で
+				// 変えた星 (Dir) をクライアントの古い値で上書きさせへん。
+				// サーバー値を正として後ろの recordChanged / State="u" 判定へ渡し、
+				// 応答の新しい Dir グループで端末へ押し戻すで。
+				record.Dir = normalizeDirName(prev.Dir)
+			}
 			recordChanged := threadPayloadChanged(prev, record)
 			progressChanged := threadProgressChanged(prev, record)
 			if recordChanged {

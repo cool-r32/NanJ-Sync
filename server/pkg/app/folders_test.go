@@ -47,9 +47,13 @@ func TestGroupThreadsByFolder(t *testing.T) {
 	if groups[0].DirGroups[0].Threads[0].Title != "Later A" || groups[0].DirGroups[0].Threads[1].Title != "Later B" {
 		t.Fatalf("あとで読む order = %+v, want Later A, Later B", groups[0].DirGroups[0].Threads)
 	}
-	// 未分類の中は Dir 順 (☆ が ★ より先) や。
-	if groups[2].DirGroups[0].Dir != "☆" || groups[2].DirGroups[1].Dir != "★" {
-		t.Fatalf("未分類 dir groups = %+v, want ☆ then ★", groups[2].DirGroups)
+	// 仕事の中は Dir 降順 (★★ が ★ より先) や。
+	if groups[1].DirGroups[0].Dir != "★★" || groups[1].DirGroups[1].Dir != "★" {
+		t.Fatalf("仕事 dir groups = %+v, want ★★ then ★", groups[1].DirGroups)
+	}
+	// 未分類の中は Dir 降順 (★ が ☆ より先) や。
+	if groups[2].DirGroups[0].Dir != "★" || groups[2].DirGroups[1].Dir != "☆" {
+		t.Fatalf("未分類 dir groups = %+v, want ★ then ☆", groups[2].DirGroups)
 	}
 
 	if got := groupThreadsByFolder(nil); len(got) != 0 {
@@ -112,10 +116,6 @@ func TestHandleAdminPageFolders(t *testing.T) {
 	// 未分類の見出しには削除フォームはあらへん (名前付きだけや)。
 	if strings.Count(body, `action="/threads/folder/delete"`) != 1 {
 		t.Fatalf("folder delete forms = %d, want 1 (only the named folder)", strings.Count(body, `action="/threads/folder/delete"`))
-	}
-	// Dir の並べ替えはソートバーの ★ ボタンや (見出し列はあらへん)。
-	if !strings.Contains(body, `data-sort-key="dir"`) || !strings.Contains(body, `>★</button>`) {
-		t.Fatal("dir sort button should be ★ now")
 	}
 	// 移動ドロップダウンにフォルダ一覧が出るで。
 	if !strings.Contains(body, `<option value="あとで読む"`) {

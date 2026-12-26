@@ -11,7 +11,7 @@
       const isUnread = new URLSearchParams(window.location.search).get('unread') === '1';
       return isUnread ? 'nanjsync-thread-sort-v1:unread' : 'nanjsync-thread-sort-v1:all';
     }
-    const knownThreadSortKeys = ['default', 'thread', 'dir', 'read', 'now', 'count', 'unread', 'updated_at'];
+    const knownThreadSortKeys = ['default', 'thread'];
 
     function threadSortStateUser() {
       const badge = document.getElementById('list-user-badge');
@@ -201,8 +201,8 @@
     // 再ソート (初回パスと、インライン編集の後) が、新鮮な
     // ページ読み込みが各行を置く場所にちょうど着くようにや。
     // その順序 (サーバー側の groupThreadsByFolder) は
-    // フォルダ順 (未分類は一番下)、次に星ランク (Dir) グループ、
-    // スレタイトル、URL が最後のタイブレークや。未読状態と板は
+    // フォルダ順 (未分類は一番下)、次に星ランク (Dir) 降順、
+    // スレタイトル昇順、URL 昇順が最後のタイブレークや。未読状態と板は
     // 一切関係あらへん — 1つの板のスレが集まって見えるのは、
     // タイトルがプレフィックスを共有しとるからだけや。代わりに
     // 読み込み時に単一列でソートしたら、グループ化が黙って潰れて
@@ -227,7 +227,7 @@
       }
       const dirCmp = compareThreadDirs(threadRowDir(a), threadRowDir(b));
       if (dirCmp !== 0) {
-        return dirCmp;
+        return -dirCmp;
       }
       const aTitle = threadRowTitle(a);
       const bTitle = threadRowTitle(b);

@@ -29,6 +29,7 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 		"/threads/post/confirm",
 		"/threads/add",
 		"/threads/delete",
+		"/threads/star",
 		"/threads/folder/move",
 		"/threads/folder/delete",
 		"/threads/show-archived",

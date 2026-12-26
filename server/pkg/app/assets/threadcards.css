@@ -68,26 +68,31 @@
       align-items: center;
     }
 
-    /* メタ情報（板名・種別・数値・日時）の包みや。デスク
-       トップ幅の編集モードでは display: contents にして
-       包み自体は無いものとして扱い、中身が従来どおり
-       .card-meta の子として並ぶようにする。デスクトップ
-       幅（非編集）では下の media query で固定幅のゾーンに
-       して、後ろに続くプルダウンの左端を全カードで揃える。
-       スマホ・タブレット幅（960px 以下）では下の media
-       query で情報ゾーンとして独立した行にする。 */
+    /* メタ情報（板名・星・数値・日時）のゾーンや。
+       操作系（フォルダ移動・星変更・削除/保存）と別の行に
+       分けることで、全幅帯で折り返し崩れと要素のはみ出しを
+       防ぐで。 */
     .meta-info {
-      display: contents;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 12px;
+      flex: 1 1 100%;
+      min-width: 0;
     }
 
-    /* 操作系（フォルダ移動と削除・保存）の包みや。通常は
-       display: contents で無いものとして扱い、中身が
-       従来どおり .card-meta の子として並ぶ。スマホ・
-       タブレット幅（960px 以下）では下の media query で
-       nowrap の1行にして、「消すで」が単独行に落ちる
-       のを防ぐ。 */
+    /* 操作系（フォルダ移動・星変更・削除/保存）のゾーンや。
+       タブレット帯・PC 幅では右寄せの 1 行にまとめて並べ、
+       スマホ幅（760px 以下）ではフォルダ行と星/操作行に
+       2 段で折り返すで。 */
     .meta-controls {
-      display: contents;
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 12px;
+      flex: 1 1 100%;
+      min-width: 0;
     }
 
     .meta-item {
@@ -201,18 +206,47 @@
       white-space: nowrap;
     }
 
-    /* メタ行の縮み配分や：フォルダ移動フォーム（.meta-folder）
-       だけが縮んで幅を吸収し、板名・数値・削除ボタンは
-       縮めへん（伸びることもせえへん：収まるカードでは
-       「消すで」が従来どおり「移動やで」の隣に来る）。
-       例外は右揃えのための media query で、デスクトップ幅と
-       タブレット帯（761〜960px）では .meta-folder が伸びて
-       余白を吸収する（そちらを参照）。
-       フォームの中では新しいフォルダ名の入力欄が一番縮み、
-       select は現在のフォルダが読める幅を下限にする。
-       入力欄・select に min-width があるのは、潰しすぎて
-       使えんようになるのを防ぐためや。 */
+    .star-form {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 6px;
+      align-items: center;
+      margin: 0;
+    }
+
+    .star-form select {
+      font: inherit;
+      padding: 6px 8px;
+      border-radius: 0;
+      border: 1px solid var(--line);
+      background: var(--input-bg);
+      color: var(--ink);
+      max-width: 140px;
+      flex: 0 1 auto;
+      min-width: 64px;
+    }
+
+    .star-form button {
+      padding: 6px 10px;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      flex: 0 0 auto;
+      background: var(--input-bg);
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
+
+    /* メタ行の縮み配分や：フォルダ移動フォーム（.meta-folder）と
+       星変更フォーム（.meta-star）だけが縮んで幅を吸収し、
+       削除・保存ボタンは縮めへん。 */
     .meta-folder {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+
+    .meta-star {
       flex: 0 1 auto;
       min-width: 0;
     }
@@ -235,178 +269,26 @@
       flex: 0 0 auto;
     }
 
-    /* スマホ・タブレット幅（960px 以下）専用の並び（指摘 2026-12-20：iPhone ではメタ情報の折り返しの
-       途中にフォルダフォームが割り込み、「消すで」が単独で
-       最後の行に落ちて、カードごとに落ち方が違った）。
-       情報と操作を別の行に分ける：.meta-info を全幅の
-       情報ゾーンとして独立させ（中では自然に折り返して
-       よい）、操作系は .meta-controls の nowrap の1行に
-       まとめる。.card-meta は折り返し（wrap）のままだと、
-       入らへん要素は縮まずに次の行へ回ってしまうため、
-       操作行だけは包みの中で nowrap にして、幅の吸収を
-       フォルダフォーム側の縮み（入力欄が一番縮み、
-       select は下限まで縮む）で担う。「消すで」は
-       縮めへん。編集モードでも同じ分け方で、「保存するで」が
-       操作行に並ぶ。
-       元はスマホ幅（760px 以下）だけが対象やったが、
-       タブレット帯（761〜960px）は専用の並びが無くて
-       項目ごとの折り返し任せになっており、実機
-       タブレット（約853px）でカードごとに落ち方が違う
-       崩れが出たため、対象を 960px 以下まで広げた
-       （調査・試作・3区分チェック・セルフレビュー済み、
-       計画書 §10.10）。タブレット帯ではさらに直後の
-       media query で「消すで」を右端に揃える。 */
-    @media (max-width: 960px) {
-      .meta-info {
-        display: flex;
+    /* スマホ幅（760px 以下）では操作系を 2 段に分ける：
+       1 段目にフォルダ移動フォームを全幅で置き、2 段目の左に
+       星変更フォーム・右端に削除/保存ボタンを並べるで。 */
+    @media (max-width: 760px) {
+      .meta-controls {
         flex-wrap: wrap;
-        align-items: center;
-        gap: 6px 12px;
-        flex: 1 1 100%;
-        min-width: 0;
-      }
-
-      .meta-controls {
-        display: flex;
-        flex-wrap: nowrap;
-        align-items: center;
-        gap: 16px;
-        flex: 1 1 100%;
-        min-width: 0;
-      }
-    }
-
-    /* タブレット帯（761〜960px）では操作系4点を一塊のまま
-       右寄せにし、「消すで」をカードの右端に揃える。当初は
-       デスクトップ幅の右揃え（§10.6）と同じ仕組み
-       （.meta-folder を伸ばし、フォーム内の余白は入力欄の
-       左マージン auto が吸収）で select を左に残し、入力欄・
-       「移動やで」・「消すで」だけを右へ寄せたが、実機確認で「プルダウンメニューがなぜ左に？」と指摘
-       された（2026-12-20）。PC では select が情報ゾーンの
-       直後（カードの中ほど）に来るから自然やが、タブレット
-       では情報が別の行にあるため select だけが左端に孤立し、
-       右の塊との間に大きな空白ができて一体感が無かった。
-       そこでこの帯域では .meta-folder を伸ばさず（ベースの
-       flex: 0 1 auto に戻す）入力欄のマージンも使わず、
-       .meta-controls 自体を justify-content: flex-end で
-       右詰めにする（GO 2026-12-20、計画書 §10.11、
-       試作検証済み）。select・入力欄・「移動やで」・
-       「消すで」が順序そのまま一塊で右へ寄り、空白は塊の
-       左側に移る。要素の大きさは変えへん（入力欄は
-       max-width 140px のまま）し、塊の内部の間隔は
-       [6, 6, 16]px で均一や。編集モードでも同じで、
-       「保存するで」も塊の右端に来る。スマホ幅（760px
-       以下）では操作行に余白がほぼ無いため対象外で、
-       従来どおり操作系が行いっぱいになる。 */
-    @media (min-width: 761px) and (max-width: 960px) {
-      .meta-controls {
-        justify-content: flex-end;
-      }
-
-      .meta-folder {
-        flex: 0 1 auto;
-      }
-
-      .folder-form input[type="text"] {
-        margin-left: 0;
-      }
-    }
-
-    /* デスクトップ幅（961px 以上）ではメタ行を必ず1行にする
-       （指摘 2026-12-20：中身の長いカードだけ「消すで」が
-       下の行に落ちて、カードごとに並びが違った）。板名・数値・
-       ボタンは縮めず、幅の吸収は .meta-folder だけが担う。
-       それでもフォントサイズ設定 100% の重いカードでは
-       約90px 足りんかったため、デスクトップ幅に限りメタ行の
-       文字を僅かに小さくする（0.95rem → 0.90rem、板名は
-       0.92rem → 0.87rem）：flex の縮みだけでは1行に収まらず、
-       板名を中で折るか行をはみ出させるしかなくなるための
-       措置や。編集モードは数値入力欄ぶん幅が要るため対象外で、
-       従来どおりフォルダ移動と「保存するで」が同じ行に
-       まとまる折り返しを維持する。
-       あわせて、プルダウン（select）より右側は右揃えにする
-       （指摘 2026-12-20）：1行化だけでは余白のあるカードで
-       「消すで」の右端の位置がカードごとにバラバラやった。
-       .meta-folder を伸ばして行の余白を吸収し、フォームの中では
-       入力欄の左マージン（auto）が余白を吸収する。これで
-       入力欄・「移動やで」・「消すで」の塊が右へ寄って
-       「消すで」の右端が全カードでカードの右端（内側）に揃い、
-       プルダウンの位置は変わらへん。幅が足りんカードでは
-       余白が 0 になり、従来どおり入力欄・select が下限まで
-       縮む（右端の一致はその場合も保たれる）。 */
-    @media (min-width: 961px) {
-      body:not(.edit-mode) .card-meta {
-        flex-wrap: nowrap;
+        justify-content: flex-start;
         gap: 6px 8px;
       }
 
-      body:not(.edit-mode) .card-meta .meta-item {
-        font-size: 0.9rem;
+      .meta-folder {
+        flex: 1 1 100%;
       }
 
-      body:not(.edit-mode) .card-meta .meta-board {
-        font-size: 0.87rem;
+      .folder-form input[type="text"] {
+        max-width: none;
       }
 
-      body:not(.edit-mode) .card-meta .meta-board,
-      body:not(.edit-mode) .card-meta .meta-dir,
-      body:not(.edit-mode) .card-meta .metrics,
-      body:not(.edit-mode) .card-meta .meta-actions {
-        flex: 0 0 auto;
-      }
-
-      body:not(.edit-mode) .folder-form select {
-        max-width: 112px;
-      }
-
-      /* 右揃え：.meta-folder が伸びて行の余白を吸収し
-         （ベースの flex: 0 1 auto を上書きする）、フォーム内の
-         余白は入力欄の左マージンが吸収する。入力欄は
-         max-width 140px までしか伸びへんため、残りの余白は
-         マージン側に回って塊ごと右へ寄る。 */
-      body:not(.edit-mode) .card-meta .meta-folder {
-        flex: 1 1 auto;
-      }
-
-      body:not(.edit-mode) .folder-form input[type="text"] {
+      .meta-actions {
         margin-left: auto;
-      }
-
-      /* プルダウンの列揃え（指摘 2026-12-20）：プルダウンの
-         左端がメタ文字列の長さに引きずられてカードごとに
-         ズレていたため、メタ情報（板名・種別・数値・日時）を
-         固定幅のゾーン（.meta-info）に収める。ゾーン幅は
-         flex-basis の min(40rem, 596px) や：40rem はフォント
-         75% で実カード（cafe50・3桁数字）もストレスカード
-         （4桁数字・長いフォルダ名）も省略なしに収まる値で、
-         596px の上限はフォント 100% でゾーンが rem 換算の
-         まま大きくなりすぎて、フォルダ移動フォームの最小幅を
-         食い潰さへんための値や（100% の実カードも全テーマで
-         上限側に収まる）。ゾーンは縮めへん（flex-shrink: 0）
-         ため、幅の吸収は従来どおり .meta-folder が担い、余りが
-         あるときはゾーンと .meta-folder が伸びを分け合う
-         （どちらもカードによらへん幅やから、プルダウンの
-         左端は全カードで一致する）。ゾーン内の間隔は 6px に
-         して、そのぶん板名の入る余地を広げている。ゾーンに
-         収まらへんカード（100% のストレスカード等）は
-         板名だけが … で省略される（種別・数値・日時は
-         縮めへん）。 */
-      body:not(.edit-mode) .card-meta .meta-info {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        flex-grow: 1;
-        flex-shrink: 0;
-        flex-basis: min(40rem, 596px);
-        min-width: 0;
-      }
-
-      body:not(.edit-mode) .card-meta .meta-info .meta-board {
-        flex: 0 1 auto;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
       }
     }
 

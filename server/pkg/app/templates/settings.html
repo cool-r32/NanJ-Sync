@@ -154,6 +154,17 @@
           </label>
         </div>
         <div style="margin-top: 18px;">
+          <strong>ID 回数による自動あぼーんやで</strong><br>
+          <span style="color: var(--muted); font-size: 0.92rem;">
+            同じ ID のスレ内合計回数が指定した回数以上のレスを、NG ルール登録なしで自動あぼーんするで。
+            0（既定）および 1 は無効、2 以上で有効になるで。連鎖あぼーんが ON やと子孫もあぼーんするで。
+          </span>
+          <div style="margin-top: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <label for="ng-id-count-threshold" style="font-size: 0.92rem; color: var(--muted);">自動あぼーん閾値（回以上）</label>
+            <input id="ng-id-count-threshold" type="number" name="ng_id_count_threshold" min="0" step="1" inputmode="numeric" value="{{.NGIDCountThreshold}}" style="font: inherit; width: 6em; padding: 6px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: inherit;">
+          </div>
+        </div>
+        <div style="margin-top: 18px;">
           <strong>bbsmenu の URL やで</strong><br>
           <span style="color: var(--muted); font-size: 0.92rem;">
             板が別サーバーへ引っ越したときと、メニューから板を探すときに見る BBS メニューや。
