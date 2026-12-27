@@ -64,9 +64,9 @@
   メールアドレスは `users.email`（NULL 可、部分ユニーク）で
   1 アドレス 1 アカウント。画面には表示しない
 - 送信は STARTTLS（TLS 1.2 以上）＋ AUTH PLAIN。既定は
-  smtp.gmail.com:587（動作確認済み）。他の SMTP サーバーも、
-  STARTTLS と AUTH PLAIN に対応していれば指定して使える
-  （implicit TLS 専用は不可）
+  smtp.gmail.com:587 で、動作確認はこの Gmail の SMTP サーバー
+  でのみ行っている。他のサーバーも HOST/PORT で指定はできるが
+  未確認（implicit TLS 専用には接続できない）
 
 ## どんぐり対応
 
