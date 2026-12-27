@@ -342,3 +342,166 @@ func TestFreshResultShowsDBErrorCount(t *testing.T) {
 		t.Fatalf("admin page should not mention DB errors when FailedDB is 0, got:\n%s", body)
 	}
 }
+
+// WishList 48: 新着チェック結果バナー (#fresh-result) は完了直後の 1 回だけ
+// 表示し、以降の再読み込みでは出さへん。新しいチェックが終わったら再び 1 回だけ
+// 表示される。ポーリング・背景 fetch・先読み・実行中表示では消費せえへん。
+func TestFreshResultShownOncePerRun(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	fetcher := blockingDatFetcher{release: make(chan struct{})}
+	srv.dat = fetcher
+	seedFreshThreads(t, srv)
+
+	getAdmin := func(path string, headers map[string]string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		attachDefaultSession(t, srv, req)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		srv.handleAdminPage(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status = %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+
+	// 1. 実行中はチェック中バナーが出て、結果バナーは出ず消費もされへん。
+	if !srv.startFreshCheck("user") {
+		t.Fatal("startFreshCheck should succeed")
+	}
+	if body := getAdmin("/", nil); !strings.Contains(body, "新着チェック中やで…") || strings.Contains(body, `id="fresh-result"`) {
+		t.Fatalf("while running, want checking banner only")
+	}
+
+	// 2. チェック完了を待つ。
+	close(fetcher.release)
+	deadline := time.Now().Add(5 * time.Second)
+	for srv.freshStatusSnapshot("user").Running {
+		if time.Now().After(deadline) {
+			t.Fatal("fresh check did not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// 3. ステータスポーリング・背景 fetch・先読みでは結果を消費せえへん。
+	pollReq := httptest.NewRequest(http.MethodGet, "/threads/check-fresh/status", nil)
+	attachDefaultSession(t, srv, pollReq)
+	pollRec := httptest.NewRecorder()
+	srv.handleFreshCheckStatus(pollRec, pollReq)
+	if pollRec.Code != http.StatusOK {
+		t.Fatalf("status endpoint = %d", pollRec.Code)
+	}
+	_ = getAdmin("/", map[string]string{"Sec-Fetch-Dest": "empty"})
+	_ = getAdmin("/", map[string]string{"Sec-Fetch-Dest": "EMPTY"})
+	_ = getAdmin("/", map[string]string{"X-NanJSync-Background": "1"})
+	_ = getAdmin("/", map[string]string{"Sec-Purpose": "prefetch"})
+	if srv.freshStatusSnapshot("user").ResultShown {
+		t.Fatal("polling / background fetch / prefetch must not consume the result banner")
+	}
+
+	// 4. 完了後 1 回目の通常描画（自動リロード相当）では #fresh-result が出る。
+	if body := getAdmin("/", map[string]string{"Sec-Fetch-Dest": "document"}); !strings.Contains(body, `id="fresh-result"`) {
+		t.Fatal("first reload after completion should display #fresh-result")
+	}
+	if !srv.freshStatusSnapshot("user").ResultShown {
+		t.Fatal("ResultShown should be true after first display")
+	}
+
+	// 5. 2 回目以降の再読み込み（/ や /?unread=1）では #fresh-result は出えへん。
+	if body := getAdmin("/", map[string]string{"Sec-Fetch-Dest": "document"}); strings.Contains(body, `id="fresh-result"`) {
+		t.Fatal("second reload must not display #fresh-result again")
+	}
+	if body := getAdmin("/?unread=1", nil); strings.Contains(body, `id="fresh-result"`) {
+		t.Fatal("unread view reload must not display #fresh-result again")
+	}
+
+	// 6. 新しいチェックを実行して完了したら、再び 1 回だけ表示されるで。
+	srv.dat = stubDatFetcher{result: datResultWithPosts(5)}
+	if !srv.startFreshCheck("user") {
+		t.Fatal("second startFreshCheck should succeed")
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for srv.freshStatusSnapshot("user").Running {
+		if time.Now().After(deadline) {
+			t.Fatal("second fresh check did not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if body := getAdmin("/", nil); !strings.Contains(body, `id="fresh-result"`) {
+		t.Fatal("first reload after second run should display #fresh-result again")
+	}
+	if body := getAdmin("/", nil); strings.Contains(body, `id="fresh-result"`) {
+		t.Fatal("second reload after second run must not display #fresh-result again")
+	}
+}
+
+func TestFreshResultConsumptionIsolatedPerUser(t *testing.T) {
+	srv := multiUserServer(t)
+	srv.dat = stubDatFetcher{result: sampleDatResult()}
+	for _, u := range []string{"alice", "bob"} {
+		srv.updateFreshStatus(u, func(st *freshCheckStatus) {
+			st.EverRan = true
+			st.Total = 3
+			st.Checked = 3
+			st.WithNew = 1
+		})
+	}
+
+	// alice が 1 回表示して消費しても、bob の未表示結果は残るで。
+	reqA := usersAuthedRequest(t, srv, http.MethodGet, "/", "alice", "alice-pass", nil)
+	recA := httptest.NewRecorder()
+	srv.handleAdminPage(recA, reqA)
+	if !strings.Contains(recA.Body.String(), `id="fresh-result"`) {
+		t.Fatal("alice should see #fresh-result once")
+	}
+	if srv.freshStatusSnapshot("bob").ResultShown {
+		t.Fatal("consuming alice's result must not affect bob")
+	}
+
+	reqB := usersAuthedRequest(t, srv, http.MethodGet, "/", "bob", "bob-pass", nil)
+	recB := httptest.NewRecorder()
+	srv.handleAdminPage(recB, reqB)
+	if !strings.Contains(recB.Body.String(), `id="fresh-result"`) {
+		t.Fatal("bob should still see #fresh-result once")
+	}
+}
+
+// WishList 49 続編: .notice の枠・背景が .notice-state と統一されたため、
+// .fresh-checking の個別上書きとクラス付与を撤去する。
+func TestFreshRunningBannerBackgroundUnified(t *testing.T) {
+	srv := newTabBarTestServer(t)
+	srv.dat = stubDatFetcher{result: sampleDatResult()}
+	srv.updateFreshStatus("user", func(st *freshCheckStatus) {
+		st.Running = true
+		st.Checked = 2
+		st.Total = 5
+	})
+
+	_, _, body := doGet(t, srv, "/", srv.handleAdminPage)
+	if !strings.Contains(body, `<p class="notice notice-state">新着チェック中やで…`) {
+		t.Errorf("admin page missing plain notice-state running banner")
+	}
+	if strings.Contains(body, "fresh-checking") {
+		t.Errorf("admin page must not carry obsolete fresh-checking class or rule")
+	}
+
+	// テーマ共有ベース上で .notice と .notice-state の枠・背景が統一されている。
+	const unifiedBody = "margin: 0 0 20px; padding: 10px; border: 1px solid var(--line); border-left: 4px solid var(--accent); background: var(--panel); border-radius: 0;"
+	if !hasTopbarRule(".notice {", unifiedBody) {
+		t.Errorf("base .notice rule must match unified .notice-state style")
+	}
+	if !hasTopbarRule(".notice-state {", unifiedBody) {
+		t.Errorf("base .notice-state rule must remain unified style")
+	}
+
+	// 他画面の .notice-state にも fresh-checking が付かへん。
+	_, _, trashBody := doGet(t, srv, "/trash?error=err", srv.handleTrashPage)
+	if strings.Contains(trashBody, "fresh-checking") {
+		t.Errorf("trash page must not carry fresh-checking class or rule")
+	}
+}

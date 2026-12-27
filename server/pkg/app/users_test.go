@@ -17,23 +17,25 @@ import (
 	"github.com/romtenma/monasync/pkg/config"
 )
 
-// multiUserServer は環境変数ユーザー user/pass (管理者) に加えて
-// DB ユーザー alice (通常) と bob (管理者) を持つサーバーや。
+// multiUserServer は環境変数のスーパー管理者 user/pass・連番管理者 bob/bob-pass と
+// DB の一般ユーザー alice/alice-pass を持つサーバーや。
 func multiUserServer(t *testing.T) *Server {
 	t.Helper()
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
-	if err := st.BootstrapLegacyAdmin(ctx, "user", "pass"); err != nil {
-		t.Fatalf("BootstrapLegacyAdmin: %v", err)
-	}
 	if err := st.CreateUser(ctx, "alice", "alice-pass", false); err != nil {
 		t.Fatalf("CreateUser(alice): %v", err)
 	}
-	if err := st.CreateUser(ctx, "bob", "bob-pass", true); err != nil {
-		t.Fatalf("CreateUser(bob): %v", err)
-	}
-	return New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	return New(config.Config{
+		User:       "user",
+		Password:   "pass",
+		DailyLimit: 99,
+		EnvAccounts: []config.EnvAccount{
+			{Username: "user", Password: "pass", IsSuperAdmin: true},
+			{Username: "bob", Password: "bob-pass", IsSuperAdmin: false},
+		},
+	}, st)
 }
 
 func basicAuthedRequest(method, target, username, password string, form url.Values) *http.Request {
@@ -73,18 +75,24 @@ func usersAuthedRequest(t *testing.T, srv *Server, method, target, username, pas
 
 func TestAuthenticateDBAndEnvFallback(t *testing.T) {
 	srv := multiUserServer(t)
+	// DB 側に is_admin=1 が立ったユーザーがおっても特権にならへんことも検証するで。
+	if err := srv.store.CreateUser(context.Background(), "dbadmin", "dbadmin-pass", true); err != nil {
+		t.Fatalf("CreateUser(dbadmin): %v", err)
+	}
 	cases := []struct {
 		username, password string
 		wantOK             bool
 		wantAdmin          bool
 	}{
-		{"user", "pass", true, true},         // 環境変数の組 (フォールバック兼・現在のユーザー)
-		{"alice", "alice-pass", true, false}, // DB の通常ユーザー
-		{"bob", "bob-pass", true, true},      // DB の管理者
-		{"alice", "pass", false, false},      // 他人のパスワードはあかん
+		{"user", "pass", true, true},               // 環境変数の主ペア（スーパー管理者）
+		{"bob", "bob-pass", true, true},            // 環境変数の連番ペア（管理者）
+		{"alice", "alice-pass", true, false},       // DB の一般ユーザー
+		{"dbadmin", "dbadmin-pass", true, false},   // DB の is_admin=1 は特権にならへん
+		{"alice", "pass", false, false},            // 他人のパスワードはあかん
 		{"alice", "wrong", false, false},
 		{"nobody", "alice-pass", false, false},
 		{"user", "wrong", false, false},
+		{"bob", "wrong", false, false},
 	}
 	for _, tc := range cases {
 		req := basicAuthedRequest(http.MethodGet, "/api/sync", tc.username, tc.password, nil)
@@ -109,30 +117,35 @@ func TestAuthenticateDBAndEnvFallback(t *testing.T) {
 	}
 }
 
-// DB 側でパスワードを変えても環境変数の組はフォールバックとして
-// 生きとるんや (復旧手段や)。DB から消しても同じや。
+// 環境変数アカウントは DB の状態と独立して動作し、DB に同名残置行があっても
+// 環境変数側が優先されるんや。
 func TestEnvFallbackSurvivesDBChanges(t *testing.T) {
 	srv := multiUserServer(t)
 	ctx := context.Background()
-	if err := srv.store.SetUserPassword(ctx, "user", "new-pass"); err != nil {
-		t.Fatalf("SetUserPassword(user): %v", err)
-	}
-	for _, password := range []string{"pass", "new-pass"} {
-		req := basicAuthedRequest(http.MethodGet, "/api/sync", "user", password, nil)
-		if _, ok := srv.authenticate(httptest.NewRecorder(), req); !ok {
-			t.Errorf("authenticate(user, %q) failed, want ok", password)
-		}
-	}
-	// bob が管理者として残っとるから user は消せるんや。
-	if err := srv.store.DeleteUser(ctx, "user"); err != nil {
-		t.Fatalf("DeleteUser(user): %v", err)
+	if err := srv.store.CreateUser(ctx, "user", "db-stale-pass", true); err != nil {
+		t.Fatalf("CreateUser(user): %v", err)
 	}
 	req := basicAuthedRequest(http.MethodGet, "/api/sync", "user", "pass", nil)
 	if _, ok := srv.authenticate(httptest.NewRecorder(), req); !ok {
-		t.Errorf("env fallback login after DB delete failed, want ok (recovery)")
+		t.Fatalf("authenticate(user, env pass) failed, want ok")
 	}
 	if !isAdminFromContext(req.Context()) {
-		t.Errorf("env fallback is not admin, want admin")
+		t.Errorf("env super admin is not admin")
+	}
+	// 同名残置行の古い DB パスワードでは通らへん。
+	reqStale := basicAuthedRequest(http.MethodGet, "/api/sync", "user", "db-stale-pass", nil)
+	if _, ok := srv.authenticate(httptest.NewRecorder(), reqStale); ok {
+		t.Errorf("authenticate(user, stale db pass) succeeded, want rejected")
+	}
+	if err := srv.store.DeleteUser(ctx, "user"); err != nil {
+		t.Fatalf("DeleteUser(user): %v", err)
+	}
+	req2 := basicAuthedRequest(http.MethodGet, "/api/sync", "user", "pass", nil)
+	if _, ok := srv.authenticate(httptest.NewRecorder(), req2); !ok {
+		t.Errorf("env login after DB delete failed, want ok")
+	}
+	if !isAdminFromContext(req2.Context()) {
+		t.Errorf("env account is not admin, want admin")
 	}
 }
 
@@ -153,7 +166,7 @@ func TestUsersPageAdminOnly(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous GET /settings/users = %d, want 401", rec.Code)
 	}
-	// 管理者は一覧が見えるんや。
+	// 管理者は一覧が見えるんや（環境変数アカウントは一覧に出えへん）。
 	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
@@ -161,9 +174,14 @@ func TestUsersPageAdminOnly(t *testing.T) {
 		t.Fatalf("bob GET /settings/users = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"alice", "bob", "ユーザー管理やで"} {
+	for _, want := range []string{"alice", "ユーザー管理やで"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("users page missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{`name="is_admin"`, `value="promote"`, `value="demote"`, `<td>bob</td>`, `<td>user</td>`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("users page should not contain %q", unwanted)
 		}
 	}
 	// CSRF cookie が発行されとるはずや。
@@ -203,16 +221,27 @@ func TestUsersPageAdminOnly(t *testing.T) {
 	}
 
 	// 通常ユーザーの POST も 403 や (CSRF が合っとってもや)。
-	form = url.Values{"action": {"delete"}, "username": {"bob"}, "csrf": {csrf}}
+	form = url.Values{"action": {"delete"}, "username": {"carol"}, "csrf": {csrf}}
 	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "alice", "alice-pass", form)
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("alice POST delete bob = %d, want 403", rec.Code)
+		t.Fatalf("alice POST delete carol = %d, want 403", rec.Code)
 	}
-	if _, found, err := srv.store.GetUser(context.Background(), "bob"); err != nil || !found {
-		t.Fatalf("bob deleted by alice: found %v, err %v", found, err)
+	if _, found, err := srv.store.GetUser(context.Background(), "carol"); err != nil || !found {
+		t.Fatalf("carol deleted by alice: found %v, err %v", found, err)
+	}
+
+	// DB 側で is_admin=1 が立っとるユーザーでも /settings/users は 403 や。
+	if err := srv.store.CreateUser(context.Background(), "dbadmin", "dbadmin-pass", true); err != nil {
+		t.Fatalf("CreateUser(dbadmin): %v", err)
+	}
+	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "dbadmin", "dbadmin-pass", nil)
+	rec = httptest.NewRecorder()
+	srv.handleUsers(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("dbadmin (DB is_admin=1) GET /settings/users = %d, want 403", rec.Code)
 	}
 }
 
@@ -344,94 +373,97 @@ func TestFreshStatusIsolatedPerUser(t *testing.T) {
 	}
 }
 
-// 決定事項16改訂版: スーパー管理者 (環境変数ユーザー user) は
-// 管理者ユーザー bob からは見えへんし、操作もできへんのや。
-// 本人からだけ明示して見えるで。
-func TestSuperAdminInvisibleFromBelow(t *testing.T) {
+// 環境変数アカウント（スーパー管理者 user・管理者 bob）は、本人から見ても
+// ユーザー管理画面の一覧に出えへんし、削除・パスワード変更・昇格/降格の対象にもならへん。
+func TestEnvAccountsExcludedFromUsersManagement(t *testing.T) {
 	srv := multiUserServer(t)
-
-	// bob の一覧に user の行はあらへん。
-	req := usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
-	rec := httptest.NewRecorder()
-	srv.handleUsers(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("bob GET = %d, want 200", rec.Code)
-	}
-	if strings.Contains(rec.Body.String(), "<td>user") ||
-		strings.Contains(rec.Body.String(), "スーパー管理者") {
-		t.Errorf("bob can see the super admin row")
-	}
-	// 本人 (環境変数の組) からは明示して見えるんや。
-	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "user", "pass", nil)
-	rec = httptest.NewRecorder()
-	srv.handleUsers(rec, req)
-	if !strings.Contains(rec.Body.String(), "スーパー管理者やで（環境変数）") {
-		t.Errorf("super admin does not see own marked row")
+	ctx := context.Background()
+	// 旧移行の残置行が DB にあっても一覧へ出さず操作させへん。
+	if err := srv.store.CreateUser(ctx, "user", "legacy-pw", true); err != nil {
+		t.Fatalf("seed leftover user: %v", err)
 	}
 
-	// bob が URL 直打ち POST で user を操作しても弾かれるんや。
-	for _, action := range []string{"delete", "demote", "promote", "password"} {
-		form := url.Values{
-			"action": {"delete"}, "username": {"user"},
-			"password": {"hacked"}, "csrf": {"tok"},
-		}
-		form.Set("action", action)
-		req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
-		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
-		rec = httptest.NewRecorder()
+	for _, actor := range []struct{ u, p string }{{"user", "pass"}, {"bob", "bob-pass"}} {
+		req := usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", actor.u, actor.p, nil)
+		rec := httptest.NewRecorder()
 		srv.handleUsers(rec, req)
-		user, found, err := srv.store.GetUser(context.Background(), "user")
-		if err != nil || !found || !user.IsAdmin {
-			t.Fatalf("after bob %s super: user=%+v found=%v err=%v, want admin intact", action, user, found, err)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s GET /settings/users = %d, want 200", actor.u, rec.Code)
 		}
-		if _, ok, _ := srv.store.VerifyUserPassword(context.Background(), "user", "hacked"); ok {
-			t.Fatalf("bob %s changed the super admin password", action)
+		body := rec.Body.String()
+		if strings.Contains(body, "<td>user") || strings.Contains(body, "<td>bob") ||
+			strings.Contains(body, "スーパー管理者") {
+			t.Errorf("%s saw env account row in users list", actor.u)
 		}
 	}
-	// 本人でも削除・降格はできへん (環境変数側の管理や)。
-	for _, action := range []string{"delete", "demote"} {
-		form := url.Values{"action": {action}, "username": {"user"}, "csrf": {"tok"}}
-		req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "user", "pass", form)
+
+	// 環境変数アカウントへの削除・パスワード変更は弾かれる。
+	for _, action := range []string{"delete", "password"} {
+		form := url.Values{"action": {action}, "username": {"user"}, "password": {"hacked"}, "csrf": {"tok"}}
+		req := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "user", "pass", form)
 		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
-		rec = httptest.NewRecorder()
+		rec := httptest.NewRecorder()
 		srv.handleUsers(rec, req)
-		user, found, err := srv.store.GetUser(context.Background(), "user")
-		if err != nil || !found || !user.IsAdmin {
-			t.Fatalf("after super self-%s: user=%+v found=%v err=%v, want admin intact", action, user, found, err)
+		if _, found, _ := srv.store.GetUser(ctx, "user"); !found {
+			t.Fatalf("env account leftover row deleted via users management")
+		}
+		if _, ok, _ := srv.store.VerifyUserPassword(ctx, "user", "hacked"); ok {
+			t.Fatalf("env account password changed via users management")
 		}
 	}
-	// 本人のパスワード変更は通るんや。
-	form := url.Values{"action": {"password"}, "username": {"user"}, "password": {"new-pass"}, "csrf": {"tok"}}
-	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "user", "pass", form)
-	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
-	rec = httptest.NewRecorder()
-	srv.handleUsers(rec, req)
-	if _, ok, _ := srv.store.VerifyUserPassword(context.Background(), "user", "new-pass"); !ok {
-		t.Errorf("super admin own password change did not apply")
+
+	// promote / demote アクションは廃止済み（400）。
+	for _, action := range []string{"promote", "demote"} {
+		form := url.Values{"action": {action}, "username": {"alice"}, "csrf": {"tok"}}
+		req := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "user", "pass", form)
+		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
+		rec := httptest.NewRecorder()
+		srv.handleUsers(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("POST action=%s = %d, want 400", action, rec.Code)
+		}
 	}
 }
 
-// 指摘2: 環境変数ユーザーと正規化後にぶつかる名前は作れへん。
-func TestCreateUserCollidingWithEnvUserRejected(t *testing.T) {
-	srv := multiUserServer(t) // 環境変数ユーザーは user や
-	for _, name := range []string{"User", "USER"} {
+// ユーザー名利用可否チェック：環境変数アカウント（主ペア＋連番ペア）・既存 DB ユーザー・
+// 組み込み予約語・MONASYNC_RESERVED_USERNAMES のいずれも正規化後の一致で弾かれるで。
+func TestCreateUserCollidingWithEnvUserAndReservedRejected(t *testing.T) {
+	srv := multiUserServer(t)
+	srv.cfg.ReservedUsernames = []string{"custom-reserved"}
+	for _, name := range []string{
+		"User", "USER", "Bob", "BOB", "Alice",
+		"admin", "ADMIN", "Root", "nanjsync", "NanjSync",
+		"custom-reserved", "CUSTOM_RESERVED",
+	} {
 		form := url.Values{"action": {"create"}, "username": {name}, "password": {"x"}, "csrf": {"tok"}}
 		req := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 		rec := httptest.NewRecorder()
 		srv.handleUsers(rec, req)
 		if _, found, _ := srv.store.GetUser(context.Background(), name); found {
-			t.Errorf("user %q colliding with env user was created", name)
+			t.Errorf("user %q should have been rejected", name)
 		}
 	}
-	// DB ユーザー同士の衝突も画面経由で弾かれるんや。
-	form := url.Values{"action": {"create"}, "username": {"Alice"}, "password": {"x"}, "csrf": {"tok"}}
-	req := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
-	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
-	rec := httptest.NewRecorder()
-	srv.handleUsers(rec, req)
-	if _, found, _ := srv.store.GetUser(context.Background(), "Alice"); found {
-		t.Errorf("user Alice colliding with alice was created")
+}
+
+// 起動時警告：連番ペアと DB ユーザーの重なりは警告され、主ペアの残置行は警告対象外や。
+func TestStartupWarningsEnvAndDBOverlap(t *testing.T) {
+	srv := multiUserServer(t)
+	ctx := context.Background()
+	// 主ペア (user) の残置行は警告せえへん。
+	if err := srv.store.CreateUser(ctx, "user", "old-pw", true); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	if warnings := srv.CollectStartupWarnings(ctx); len(warnings) != 0 {
+		t.Fatalf("primary env user leftover should not warn, got: %v", warnings)
+	}
+	// 連番ペア (bob) と正規化後に重なる DB ユーザーは警告するで。
+	if err := srv.store.CreateUser(ctx, "Bob", "bob-db-pw", false); err != nil {
+		t.Fatalf("seed Bob: %v", err)
+	}
+	warnings := srv.CollectStartupWarnings(ctx)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "bob") {
+		t.Fatalf("CollectStartupWarnings = %v, want 1 warning mentioning bob", warnings)
 	}
 }
 

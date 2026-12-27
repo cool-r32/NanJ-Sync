@@ -344,20 +344,21 @@ func TestAuthenticateSessionBehavior(t *testing.T) {
 		t.Fatalf("POST unauth = %d, want 401", postRec.Code)
 	}
 
-	// 権限降格が同一セッションに即座に反映されること。
+	// 環境変数管理者 bob は管理者として解決され、DB の is_admin=1 ユーザーは一般扱いになること。
 	bobSess := loginSessionCookie(t, srv, "bob", "bob-pass")
 	checkReq := httptest.NewRequest(http.MethodGet, "http://example.local/", nil)
 	checkReq.AddCookie(bobSess)
 	if _, ok := srv.authenticateSession(httptest.NewRecorder(), checkReq); !ok || !isAdminFromContext(checkReq.Context()) {
-		t.Fatalf("bob should be admin before demotion")
+		t.Fatalf("env admin bob should be admin")
 	}
-	if err := srv.store.SetUserAdmin(context.Background(), "bob", false); err != nil {
-		t.Fatalf("demote bob: %v", err)
+	if err := srv.store.CreateUser(context.Background(), "dbadmin", "dbadmin-pass", true); err != nil {
+		t.Fatalf("create dbadmin: %v", err)
 	}
+	dbAdminSess := loginSessionCookie(t, srv, "dbadmin", "dbadmin-pass")
 	checkReq2 := httptest.NewRequest(http.MethodGet, "http://example.local/", nil)
-	checkReq2.AddCookie(bobSess)
+	checkReq2.AddCookie(dbAdminSess)
 	if _, ok := srv.authenticateSession(httptest.NewRecorder(), checkReq2); !ok || isAdminFromContext(checkReq2.Context()) {
-		t.Fatalf("bob demotion did not take effect on existing session")
+		t.Fatalf("DB user with is_admin=1 must not be treated as admin")
 	}
 
 	// 削除されたユーザーのセッションは無効になること。
@@ -575,23 +576,20 @@ func TestSessionRevokedByAdminActionsAndDemotionImmediate(t *testing.T) {
 		t.Fatalf("alice old session after password change = %d, want 401", rec.Code)
 	}
 
-	// 降格で carol の既存セッションが /settings/users で即座に 403 になるが / は 200。
-	if rec := postAdmin(url.Values{"action": {"demote"}, "username": {"carol"}}); rec.Code != http.StatusSeeOther {
-		t.Fatalf("demote carol = %d, want 303", rec.Code)
-	}
+	// DB 側で is_admin=1 でも carol は一般ユーザー扱いで /settings/users は 403、/ は 200。
 	cuReq := httptest.NewRequest(http.MethodGet, "http://example.local/settings/users", nil)
 	cuReq.AddCookie(carolSess)
 	cuRec := httptest.NewRecorder()
 	h.ServeHTTP(cuRec, cuReq)
 	if cuRec.Code != http.StatusForbidden {
-		t.Fatalf("demoted carol GET /settings/users = %d, want 403", cuRec.Code)
+		t.Fatalf("db is_admin=1 carol GET /settings/users = %d, want 403", cuRec.Code)
 	}
 	chReq := httptest.NewRequest(http.MethodGet, "http://example.local/", nil)
 	chReq.AddCookie(carolSess)
 	chRec := httptest.NewRecorder()
 	h.ServeHTTP(chRec, chReq)
 	if chRec.Code != http.StatusOK {
-		t.Fatalf("demoted carol GET / = %d, want 200", chRec.Code)
+		t.Fatalf("carol GET / = %d, want 200", chRec.Code)
 	}
 
 	// ユーザー削除で carol の既存セッションが即座に無効化されること。
@@ -759,4 +757,50 @@ func TestAuthenticateSessionNavigationAcceptHeader(t *testing.T) {
 			t.Fatalf("navigate GET / returned WWW-Authenticate=%q", got)
 		}
 	})
+}
+
+func TestLoginPageMailFeatureLinks(t *testing.T) {
+	// SMTP 未設定時はログイン画面に新規登録・パスワード再設定の導線を出さない。
+	srvNoMail := multiUserServer(t)
+	req := httptest.NewRequest(http.MethodGet, "http://example.local/login", nil)
+	rec := httptest.NewRecorder()
+	srvNoMail.handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /login (no mail) = %d", rec.Code)
+	}
+	for _, hidden := range []string{"新規登録はこちら", "パスワードを忘れた場合", `href="/signup"`, `href="/password-reset"`} {
+		if strings.Contains(rec.Body.String(), hidden) {
+			t.Errorf("GET /login (no mail) should hide %q", hidden)
+		}
+	}
+
+	// SMTP 設定時は導線 2 本を表示する（GET /login およびログイン失敗再描画の両方）。
+	srvWithMail, _ := newMailEnabledServer(t)
+	h := srvWithMail.handler()
+	req2 := httptest.NewRequest(http.MethodGet, "http://example.local/login", nil)
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("GET /login (with mail) = %d", rec2.Code)
+	}
+	for _, want := range []string{`<a href="/signup">新規登録はこちら</a>`, `<a href="/password-reset">パスワードを忘れた場合</a>`} {
+		if !strings.Contains(rec2.Body.String(), want) {
+			t.Errorf("GET /login (with mail) missing %q", want)
+		}
+	}
+
+	failForm := url.Values{"username": {"alice"}, "password": {"wrong"}, "csrf": {"tok"}, "next": {"/"}}
+	failReq := httptest.NewRequest(http.MethodPost, "http://example.local/login", strings.NewReader(failForm.Encode()))
+	failReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	failReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
+	failRec := httptest.NewRecorder()
+	h.ServeHTTP(failRec, failReq)
+	if failRec.Code != http.StatusUnauthorized {
+		t.Fatalf("POST /login fail = %d, want 401", failRec.Code)
+	}
+	for _, want := range []string{`<a href="/signup">新規登録はこちら</a>`, `<a href="/password-reset">パスワードを忘れた場合</a>`} {
+		if !strings.Contains(failRec.Body.String(), want) {
+			t.Errorf("failed POST /login (with mail) missing %q", want)
+		}
+	}
 }

@@ -208,3 +208,194 @@ func TestLoadLLMUnset(t *testing.T) {
 		t.Errorf("LLM settings = (%q, %q, %q), want all empty", cfg.LLMBaseURL, cfg.LLMAPIKey, cfg.LLMModel)
 	}
 }
+
+func TestLoadEnvAdminPairsAndWarnings(t *testing.T) {
+	t.Run("numbered pairs stop at gap", func(t *testing.T) {
+		t.Setenv("MONASYNC_USER", "super")
+		t.Setenv("MONASYNC_PASSWORD", "super-pw")
+		t.Setenv("MONASYNC_ADMIN1_USER", "mgr1")
+		t.Setenv("MONASYNC_ADMIN1_PASSWORD", "mgr1-pw")
+		t.Setenv("MONASYNC_ADMIN2_USER", "")
+		t.Setenv("MONASYNC_ADMIN2_PASSWORD", "")
+		t.Setenv("MONASYNC_ADMIN3_USER", "mgr3")
+		t.Setenv("MONASYNC_ADMIN3_PASSWORD", "mgr3-pw")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if len(cfg.AllEnvAccounts()) != 2 {
+			t.Fatalf("AllEnvAccounts = %+v, want 2 (super + mgr1)", cfg.AllEnvAccounts())
+		}
+		if !cfg.IsEnvAccount("super") || !cfg.IsEnvAccount("mgr1") || cfg.IsEnvAccount("mgr3") {
+			t.Errorf("IsEnvAccount unexpected: super=%v mgr1=%v mgr3=%v",
+				cfg.IsEnvAccount("super"), cfg.IsEnvAccount("mgr1"), cfg.IsEnvAccount("mgr3"))
+		}
+		if acc, ok := cfg.VerifyEnvAccount("mgr1", "mgr1-pw"); !ok || acc.IsSuperAdmin {
+			t.Errorf("VerifyEnvAccount(mgr1) = %+v, %v; want valid non-super admin", acc, ok)
+		}
+		if len(cfg.Warnings) != 0 {
+			t.Errorf("unexpected warnings: %v", cfg.Warnings)
+		}
+	})
+
+	t.Run("half-set pair warns and stops", func(t *testing.T) {
+		t.Setenv("MONASYNC_USER", "super")
+		t.Setenv("MONASYNC_PASSWORD", "super-pw")
+		t.Setenv("MONASYNC_ADMIN1_USER", "halfonly")
+		t.Setenv("MONASYNC_ADMIN1_PASSWORD", "")
+		t.Setenv("MONASYNC_ADMIN2_USER", "mgr2")
+		t.Setenv("MONASYNC_ADMIN2_PASSWORD", "mgr2-pw")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if len(cfg.AllEnvAccounts()) != 1 {
+			t.Fatalf("AllEnvAccounts = %+v, want only super", cfg.AllEnvAccounts())
+		}
+		if len(cfg.Warnings) != 1 {
+			t.Fatalf("Warnings = %v, want 1 warning for half-set pair", cfg.Warnings)
+		}
+	})
+
+	t.Run("invalid username warns and continues scanning", func(t *testing.T) {
+		t.Setenv("MONASYNC_USER", "super")
+		t.Setenv("MONASYNC_PASSWORD", "super-pw")
+		t.Setenv("MONASYNC_ADMIN1_USER", "bad name")
+		t.Setenv("MONASYNC_ADMIN1_PASSWORD", "pw1")
+		t.Setenv("MONASYNC_ADMIN2_USER", "mgr2")
+		t.Setenv("MONASYNC_ADMIN2_PASSWORD", "pw2")
+		t.Setenv("MONASYNC_ADMIN3_USER", "")
+		t.Setenv("MONASYNC_ADMIN3_PASSWORD", "")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if len(cfg.AllEnvAccounts()) != 2 || !cfg.IsEnvAccount("mgr2") {
+			t.Fatalf("AllEnvAccounts = %+v, want super + mgr2", cfg.AllEnvAccounts())
+		}
+		if len(cfg.Warnings) != 1 {
+			t.Fatalf("Warnings = %v, want 1 warning for invalid username", cfg.Warnings)
+		}
+	})
+
+	t.Run("duplicate env account warns and keeps first", func(t *testing.T) {
+		t.Setenv("MONASYNC_USER", "super-1")
+		t.Setenv("MONASYNC_PASSWORD", "super-pw")
+		t.Setenv("MONASYNC_ADMIN1_USER", "SUPER_1")
+		t.Setenv("MONASYNC_ADMIN1_PASSWORD", "dup-pw")
+		t.Setenv("MONASYNC_ADMIN2_USER", "mgr2")
+		t.Setenv("MONASYNC_ADMIN2_PASSWORD", "mgr2-pw")
+		t.Setenv("MONASYNC_ADMIN3_USER", "")
+		t.Setenv("MONASYNC_ADMIN3_PASSWORD", "")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if len(cfg.AllEnvAccounts()) != 2 || !cfg.IsEnvAccount("mgr2") {
+			t.Fatalf("AllEnvAccounts = %+v, want super-1 + mgr2", cfg.AllEnvAccounts())
+		}
+		if _, ok := cfg.VerifyEnvAccount("SUPER_1", "dup-pw"); ok {
+			t.Errorf("duplicate env account should not be active")
+		}
+		if len(cfg.Warnings) != 1 {
+			t.Fatalf("Warnings = %v, want 1 warning for duplicate env account", cfg.Warnings)
+		}
+	})
+}
+
+func TestReservedUsernames(t *testing.T) {
+	t.Setenv("MONASYNC_USER", "owneracct")
+	t.Setenv("MONASYNC_PASSWORD", "pass")
+	t.Setenv("MONASYNC_RESERVED_USERNAMES", "custom-word, Special_Name , ")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(BuiltinReservedUsernames) != 10 {
+		t.Fatalf("BuiltinReservedUsernames count = %d, want 10", len(BuiltinReservedUsernames))
+	}
+	for _, reserved := range []string{
+		"admin", "ADMIN", "administrator", "root", "system", "support",
+		"official", "nanjsync", "NanjSync", "管理者", "運営", "公式",
+		"custom_word", "CUSTOM-WORD", "special-name", "SPECIAL_NAME",
+	} {
+		if !cfg.IsReservedUsername(reserved) {
+			t.Errorf("IsReservedUsername(%q) = false, want true", reserved)
+		}
+	}
+	for _, allowed := range []string{"alice", "admin2", "support1", "custom"} {
+		if cfg.IsReservedUsername(allowed) {
+			t.Errorf("IsReservedUsername(%q) = true, want false", allowed)
+		}
+	}
+}
+
+func TestLoadSMTPConfig(t *testing.T) {
+	t.Run("unset disables SMTP with defaults", func(t *testing.T) {
+		t.Setenv("MONASYNC_USER", "super")
+		t.Setenv("MONASYNC_PASSWORD", "pass")
+		t.Setenv("MONASYNC_SMTP_HOST", "")
+		t.Setenv("MONASYNC_SMTP_PORT", "")
+		t.Setenv("MONASYNC_SMTP_USER", "")
+		t.Setenv("MONASYNC_SMTP_PASSWORD", "")
+		t.Setenv("MONASYNC_MAIL_FROM", "")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.SMTPEnabled() {
+			t.Fatal("SMTPEnabled() = true, want false")
+		}
+		if cfg.SMTPHost != "smtp.gmail.com" || cfg.SMTPPort != 587 {
+			t.Errorf("defaults = (%q, %d), want (smtp.gmail.com, 587)", cfg.SMTPHost, cfg.SMTPPort)
+		}
+		if len(cfg.Warnings) != 0 {
+			t.Errorf("unexpected warnings: %v", cfg.Warnings)
+		}
+	})
+
+	t.Run("half-set warns and disables SMTP", func(t *testing.T) {
+		t.Setenv("MONASYNC_USER", "super")
+		t.Setenv("MONASYNC_PASSWORD", "pass")
+		t.Setenv("MONASYNC_SMTP_USER", "noreply@example.com")
+		t.Setenv("MONASYNC_SMTP_PASSWORD", "")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.SMTPEnabled() {
+			t.Fatal("SMTPEnabled() = true for half-set credentials, want false")
+		}
+		if len(cfg.Warnings) != 1 {
+			t.Fatalf("Warnings = %v, want 1 warning", cfg.Warnings)
+		}
+	})
+
+	t.Run("full config enables SMTP and defaults MailFrom to SMTPUser", func(t *testing.T) {
+		t.Setenv("MONASYNC_USER", "super")
+		t.Setenv("MONASYNC_PASSWORD", "pass")
+		t.Setenv("MONASYNC_SMTP_HOST", "smtp.example.com")
+		t.Setenv("MONASYNC_SMTP_PORT", "2587")
+		t.Setenv("MONASYNC_SMTP_USER", "sender@example.com")
+		t.Setenv("MONASYNC_SMTP_PASSWORD", "app-pass")
+		t.Setenv("MONASYNC_MAIL_FROM", "")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if !cfg.SMTPEnabled() {
+			t.Fatal("SMTPEnabled() = false, want true")
+		}
+		if cfg.SMTPHost != "smtp.example.com" || cfg.SMTPPort != 2587 || cfg.MailFrom != "sender@example.com" {
+			t.Errorf("SMTP config = (%q, %d, %q)", cfg.SMTPHost, cfg.SMTPPort, cfg.MailFrom)
+		}
+	})
+}

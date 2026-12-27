@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/subtle"
 	"log"
 	"net"
 	"net/http"
@@ -130,15 +129,15 @@ func (s *Server) recordAuthFailure(ip string) {
 	s.authFail.fails[ip] = append(kept, now)
 }
 
-// verifyCredentials は環境変数の組または DB の users テーブルで資格情報を検証するで。
+// verifyCredentials は環境変数アカウント一覧または DB の users テーブルで資格情報を検証するで。
 // 照合条件を Basic 認証（同期 API 専用）とフォームログインで共通化するんや。
+// 特権判定は環境変数アカウントかどうかだけで決め、DB の is_admin 列は使わへん（決定）。
 func (s *Server) verifyCredentials(ctx context.Context, username, password string) (authInfo, bool, error) {
-	// 環境変数ユーザー (MONASYNC_USER/PASSWORD) はスーパー管理者の
-	// フォールバック認証として先に定数時間比較で照合するで。
-	if s.cfg.User != "" &&
-		subtle.ConstantTimeCompare([]byte(username), []byte(s.cfg.User)) == 1 &&
-		subtle.ConstantTimeCompare([]byte(password), []byte(s.cfg.Password)) == 1 {
-		return authInfo{username: username, isAdmin: true}, true, nil
+	if acc, ok := s.cfg.VerifyEnvAccount(username, password); ok {
+		return authInfo{username: acc.Username, isAdmin: true}, true, nil
+	}
+	if s.cfg.IsEnvAccount(username) {
+		return authInfo{}, false, nil
 	}
 	if username != "" {
 		user, verified, err := s.store.VerifyUserPassword(ctx, username, password)
@@ -146,7 +145,7 @@ func (s *Server) verifyCredentials(ctx context.Context, username, password strin
 			return authInfo{}, false, err
 		}
 		if verified {
-			return authInfo{username: user.Username, isAdmin: user.IsAdmin}, true, nil
+			return authInfo{username: user.Username, isAdmin: false}, true, nil
 		}
 	}
 	return authInfo{}, false, nil

@@ -22,10 +22,11 @@ const (
 )
 
 type loginPageData struct {
-	Username  string
-	Error     string
-	Next      string
-	CSRFToken string
+	Username    string
+	Error       string
+	Next        string
+	CSRFToken   string
+	MailEnabled bool
 }
 
 //go:embed templates/login.html
@@ -57,7 +58,8 @@ func sanitizeNext(raw string) string {
 	if !strings.HasPrefix(cleaned, "/") || strings.HasPrefix(cleaned, "//") || strings.HasPrefix(cleaned, "/\\") {
 		return "/"
 	}
-	if cleaned == "/login" || cleaned == "/logout" {
+	switch cleaned {
+	case "/login", "/logout", "/signup", "/signup/verify", "/signup/password", "/password-reset", "/password-reset/complete":
 		return "/"
 	}
 	return raw
@@ -75,8 +77,8 @@ func (s *Server) resolveSession(r *http.Request) (authInfo, bool, error) {
 	if !found {
 		return authInfo{}, false, nil
 	}
-	// 管理者権限はログイン時点の値に固定せず、毎リクエストで解決するで。
-	if s.cfg.User != "" && sess.Username == s.cfg.User {
+	// 特権判定は環境変数アカウントかどうかだけで決める（DB の is_admin は使わへん）。
+	if s.cfg.IsEnvAccount(sess.Username) {
 		return authInfo{username: sess.Username, isAdmin: true}, true, nil
 	}
 	user, found, err := s.store.GetUser(r.Context(), sess.Username)
@@ -86,7 +88,7 @@ func (s *Server) resolveSession(r *http.Request) (authInfo, bool, error) {
 	if !found {
 		return authInfo{}, false, nil
 	}
-	return authInfo{username: user.Username, isAdmin: user.IsAdmin}, true, nil
+	return authInfo{username: user.Username, isAdmin: false}, true, nil
 }
 
 // isNavigationRequest は未ログイン時に /login へリダイレクトすべき
@@ -155,8 +157,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		renderHTML(w, http.StatusOK, true, loginPageTmpl, loginPageData{
-			Next:      sanitizeNext(r.URL.Query().Get("next")),
-			CSRFToken: token,
+			Next:        sanitizeNext(r.URL.Query().Get("next")),
+			CSRFToken:   token,
+			MailEnabled: s.mailEnabled(),
 		}, "ログイン画面描けんかったわ")
 	case http.MethodPost:
 		if err := r.ParseForm(); err != nil {
@@ -192,10 +195,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			renderHTML(w, http.StatusUnauthorized, true, loginPageTmpl, loginPageData{
-				Username:  username,
-				Error:     loginErrorMessage,
-				Next:      next,
-				CSRFToken: token,
+				Username:    username,
+				Error:       loginErrorMessage,
+				Next:        next,
+				CSRFToken:   token,
+				MailEnabled: s.mailEnabled(),
 			}, "ログイン画面描けんかったわ")
 			return
 		}

@@ -31,6 +31,10 @@ type settingsPageData struct {
 	AppHeader           template.HTML
 	FontStyle           template.HTML
 	CSRFToken           string
+	EmailChangeEnabled  bool
+	CurrentEmail        string
+	PendingNewEmail     string
+	EmailError          string
 }
 
 // bbsMenuSlot は設定フォームの BBS メニュー URL 欄の1つや
@@ -170,6 +174,27 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		log.Printf("ID回数あぼーん閾値取れんかったわ: %v", err)
 	}
 
+	var (
+		emailChangeEnabled bool
+		currentEmail       string
+		pendingNewEmail    string
+		emailError         string
+	)
+	if s.mailEnabled() && !s.cfg.IsEnvAccount(username) {
+		if u, found, uerr := s.store.GetUser(r.Context(), username); uerr != nil {
+			log.Printf("ユーザー情報取れんかったわ: %v", uerr)
+		} else if found && u.Email != "" {
+			emailChangeEnabled = true
+			currentEmail = u.Email
+			emailError = r.URL.Query().Get("email_error")
+			if pending, pok, perr := s.store.LatestActiveEmailChangeCode(r.Context(), username); perr != nil {
+				log.Printf("メール変更コード確認に失敗したわ: %v", perr)
+			} else if pok {
+				pendingNewEmail = pending.Email
+			}
+		}
+	}
+
 	// 他のタブバー画面と同じで no-store や: 戻る/進むの復元は
 	// 設定を今の状態で見せなあかん (表示モードはスレ画面の
 	// 切り替えからも変わりうる) し、保存するで が古い値を
@@ -194,6 +219,10 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		AppHeader:           s.appHeader(r),
 		FontStyle:           s.fontStyle(r.Context()),
 		CSRFToken:           csrfTokenFromContext(r),
+		EmailChangeEnabled:  emailChangeEnabled,
+		CurrentEmail:        currentEmail,
+		PendingNewEmail:     pendingNewEmail,
+		EmailError:          emailError,
 	}, "設定画面描けんかったわ")
 }
 

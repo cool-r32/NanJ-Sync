@@ -11,6 +11,7 @@ import (
 	"github.com/romtenma/monasync/pkg/config"
 	"github.com/romtenma/monasync/pkg/dat"
 	"github.com/romtenma/monasync/pkg/llm"
+	"github.com/romtenma/monasync/pkg/mailer"
 	"github.com/romtenma/monasync/pkg/post"
 	"github.com/romtenma/monasync/pkg/store"
 )
@@ -88,6 +89,9 @@ type serverDeps struct {
 	// llm は AI 要約（未読分）の裏側や; nil → 機能無効（導線なし）。
 	// SetLLMService 経由でセットするで。
 	llm threadSummarizer
+	// mail はサインアップ・パスワード再設定・メールアドレス変更のメール送信基盤や。
+	// nil → これら 3 機能を無効化するで。SetMailSender 経由でセットする。
+	mail mailer.Sender
 }
 
 type summarizeState struct {
@@ -165,6 +169,14 @@ func NewWithDat(cfg config.Config, store *store.Store, datService *dat.Service) 
 	return server
 }
 
+func (s *Server) SetMailSender(sender mailer.Sender) {
+	s.mail = sender
+}
+
+func (s *Server) mailEnabled() bool {
+	return s.mail != nil
+}
+
 func (s *Server) SetPosterFactory(factory func(username string) (*post.Service, error)) {
 	if factory == nil {
 		s.poster.factory = nil
@@ -192,9 +204,9 @@ func (s *Server) posterFor(username string) threadPoster {
 	// 通ったリクエストが削除後にここへ来ても、残っとる jar を
 	// 読み込んだサービスをキャッシュして、同名再作成ユーザーに
 	// 前任者の投稿アイデンティティを渡したらあかんからな。
-	// 環境変数ユーザー (スーパー管理者) は DB 行が無くても
+	// 環境変数アカウント（スーパー管理者・管理者）は DB 行が無くても
 	// 認証が通るから対象外やで。
-	if username != s.cfg.User && s.store != nil {
+	if !s.cfg.IsEnvAccount(username) && s.store != nil {
 		if _, found, err := s.store.GetUser(context.Background(), username); err != nil || !found {
 			return nil
 		}
@@ -229,6 +241,11 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/login", s.handleLogin)
 	mux.HandleFunc("/logout", s.handleLogout)
+	mux.HandleFunc("/signup", s.handleSignup)
+	mux.HandleFunc("/signup/verify", s.handleSignupVerify)
+	mux.HandleFunc("/signup/password", s.handleSignupPassword)
+	mux.HandleFunc("/password-reset", s.handlePasswordReset)
+	mux.HandleFunc("/password-reset/complete", s.handlePasswordResetComplete)
 	mux.HandleFunc("/thread", s.handleThreadView)
 	mux.HandleFunc("/thumb", s.handleThumb)
 	mux.HandleFunc("/unread", s.handleUnreadRedirect)
@@ -238,6 +255,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/trash", s.handleTrashPage)
 	mux.HandleFunc("/history", s.handleHistoryPage)
 	mux.HandleFunc("/settings", s.handleSettings)
+	mux.HandleFunc("/settings/email", s.handleSettingsEmail)
+	mux.HandleFunc("/settings/email/verify", s.handleSettingsEmailVerify)
 	mux.HandleFunc("/settings/theme", s.handleSettingsTheme)
 	mux.HandleFunc("/settings/users", s.handleUsers)
 	mux.HandleFunc("/settings/ng/add", s.handleNGAdd)
@@ -264,6 +283,40 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/api/sync1", s.handleSync)
 	mux.HandleFunc("/api/sync3", s.handleSync)
 	return securityHeadersMiddleware(s.csrfProtect(mux))
+}
+
+// CollectStartupWarnings は起動時にログへ出すべき設定・アカウント重複の警告を集めるで。
+// 連番ペアと DB ユーザーの重なりは警告し、主ペアと DB ユーザーの残置行は対象外とする（決定）。
+func (s *Server) CollectStartupWarnings(ctx context.Context) []string {
+	warnings := make([]string, 0, len(s.cfg.Warnings))
+	warnings = append(warnings, s.cfg.Warnings...)
+	if s.store == nil {
+		return warnings
+	}
+	users, err := s.store.ListUsers(ctx)
+	if err != nil {
+		warnings = append(warnings, fmt.Sprintf("警告やで: 起動時の DB ユーザー確認に失敗したわ (%v)", err))
+		return warnings
+	}
+	for _, acc := range s.cfg.AllEnvAccounts() {
+		if acc.IsSuperAdmin {
+			continue
+		}
+		accKey := store.UsernameCollisionKey(acc.Username)
+		for _, u := range users {
+			if store.UsernameCollisionKey(u.Username) == accKey {
+				warnings = append(warnings, fmt.Sprintf("警告やで: 環境変数管理者 %q が DB ユーザー %q と重なっとるで（環境変数側が優先される）", acc.Username, u.Username))
+			}
+		}
+	}
+	return warnings
+}
+
+// LogStartupWarnings は CollectStartupWarnings の結果を標準ログへ出力するで。
+func (s *Server) LogStartupWarnings(ctx context.Context) {
+	for _, msg := range s.CollectStartupWarnings(ctx) {
+		log.Print(msg)
+	}
 }
 
 func (s *Server) ListenAndServe(ctx context.Context) error {

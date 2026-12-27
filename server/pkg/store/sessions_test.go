@@ -171,7 +171,7 @@ func TestSessionsDeleteByUserPasswordChangeAndDeleteUser(t *testing.T) {
 		t.Fatalf("SetUserPassword(ghost) = %v, want ErrUserNotFound", err)
 	}
 
-	// DeleteUser は対象ユーザーのセッションを削除し、ErrLastAdmin 時は維持すること。
+	// DeleteUser は対象ユーザー（is_admin=1 含む）のセッションを削除すること。
 	if err := st.CreateSession(ctx, "a4", "alice", SessionTTL); err != nil {
 		t.Fatal(err)
 	}
@@ -181,10 +181,10 @@ func TestSessionsDeleteByUserPasswordChangeAndDeleteUser(t *testing.T) {
 	if _, ok, _ := st.GetSession(ctx, "a4"); ok {
 		t.Fatal("alice session a4 survived DeleteUser")
 	}
-	if err := st.DeleteUser(ctx, "bob"); !errors.Is(err, ErrLastAdmin) {
-		t.Fatalf("DeleteUser(bob) = %v, want ErrLastAdmin", err)
+	if err := st.DeleteUser(ctx, "bob"); err != nil {
+		t.Fatalf("DeleteUser(bob) = %v, want nil", err)
 	}
-	if _, ok, _ := st.GetSession(ctx, "b1"); !ok {
-		t.Fatal("bob session b1 was deleted despite ErrLastAdmin rollback")
+	if _, ok, _ := st.GetSession(ctx, "b1"); ok {
+		t.Fatal("bob session b1 survived DeleteUser")
 	}
 }

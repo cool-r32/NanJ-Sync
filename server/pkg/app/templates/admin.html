@@ -161,7 +161,7 @@
         }
       }, 2000);
     </script>
-    {{else if .Fresh.EverRan}}
+    {{else if and .Fresh.EverRan (not .Fresh.ResultShown)}}
     <p class="notice" id="fresh-result">新着チェック終わったで: 新着あったスレ {{.Fresh.WithNew}} 件（{{.Fresh.Total}} 件中 {{.Fresh.Checked}} 件見た{{if .Fresh.Failed}}、{{.Fresh.Failed}} 件は見れんかった{{if .Fresh.FailedDB}}（うち {{.Fresh.FailedDB}} 件は DB の問題やった）{{end}}{{end}}）</p>
     {{end}}
     <script>
@@ -235,7 +235,7 @@
           running = true;
         }
         window.setTimeout(() => {
-          window.fetch(window.location.href, { credentials: 'same-origin', cache: 'no-store' }).then((resp) => resp.text()).then((html) => {
+          window.fetch(window.location.href, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-NanJSync-Background': '1' } }).then((resp) => resp.text()).then((html) => {
             const m = html.match(/data-total-unread="(\d+)"/);
             if (m && m[1] !== current.getAttribute('data-total-unread')) {
               if (!document.body.classList.contains('edit-mode')) {

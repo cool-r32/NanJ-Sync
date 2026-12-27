@@ -218,7 +218,44 @@
         {{end}}
       </ul>
       {{end}}
-    </section>
+    </section>{{if .EmailChangeEnabled}}
+    <section class="panel" id="email-change" style="margin-top: 18px;">
+      <h2 style="margin: 0 0 8px; font-size: 1.1rem;">メールアドレス変更</h2>
+      <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">
+        現在のメールアドレス: <strong>{{.CurrentEmail}}</strong>
+      </p>
+      {{if .EmailError}}<p role="alert" style="margin: 0 0 12px; color: var(--danger); font-weight: 700;">{{.EmailError}}</p>{{end}}
+      <form method="post" action="/settings/email">
+        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <div style="margin-top: 8px;">
+          <label for="change-new-email" style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">新しいメールアドレス</label>
+          <input id="change-new-email" type="email" name="new_email" autocomplete="email" required style="font: inherit; width: 100%; max-width: 560px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink);">
+        </div>
+        <div style="margin-top: 8px;">
+          <label for="change-current-password" style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">現在のパスワード</label>
+          <input id="change-current-password" type="password" name="current_password" autocomplete="current-password" required style="font: inherit; width: 100%; max-width: 560px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink);">
+        </div>
+        <div style="margin-top: 12px;">
+          <button type="submit" class="save-button">コードを送るで</button>
+        </div>
+      </form>
+      {{if .PendingNewEmail}}
+      <form method="post" action="/settings/email/verify" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line);">
+        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <input type="hidden" name="new_email" value="{{.PendingNewEmail}}">
+        <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 8px;">
+          変更先メールアドレス: <strong>{{.PendingNewEmail}}</strong>
+        </p>
+        <div>
+          <label for="change-email-code" style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">確認コード（6桁の数字）</label>
+          <input id="change-email-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required style="font: inherit; width: 100%; max-width: 560px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink);">
+        </div>
+        <div style="margin-top: 12px;">
+          <button type="submit" class="save-button">変更するで</button>
+        </div>
+      </form>
+      {{end}}
+    </section>{{end}}
 <!--__FORK_CREDIT_HTML__-->
   </main>
   {{.TabBar}}

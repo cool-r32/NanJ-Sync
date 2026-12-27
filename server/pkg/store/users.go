@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/mail"
 	"runtime"
 	"strings"
 	"time"
@@ -89,7 +90,36 @@ var (
 	// のや — 後から作った方が先住者の資格で投稿できてまうからな
 	// (WishList 06 二周目レビュー指摘2)。
 	ErrUsernameCollision = errors.New("username collides with an existing user after normalization")
+	// ErrInvalidEmail はメールアドレスの形があかんときのエラーや。
+	ErrInvalidEmail = errors.New("invalid email address")
+	// ErrEmailExists はそのメールアドレスが既に別ユーザーへ登録済みのエラーや。
+	ErrEmailExists = errors.New("email already exists")
 )
+
+// NormalizeEmail はメールアドレスの前後空白を落として小文字化し、
+// CR/LF の混入や net/mail の構文違反を弾くで。表示名付き
+// ("Name <a@example.com>") や山括弧付きは受け付けへん。
+func NormalizeEmail(raw string) (string, error) {
+	if strings.ContainsAny(raw, "\r\n") {
+		return "", ErrInvalidEmail
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 254 {
+		return "", ErrInvalidEmail
+	}
+	addr, err := mail.ParseAddress(trimmed)
+	if err != nil || addr.Name != "" || addr.Address != trimmed {
+		return "", ErrInvalidEmail
+	}
+	if strings.ContainsAny(addr.Address, " \t\r\n") {
+		return "", ErrInvalidEmail
+	}
+	at := strings.LastIndexByte(addr.Address, '@')
+	if at <= 0 || at == len(addr.Address)-1 {
+		return "", ErrInvalidEmail
+	}
+	return strings.ToLower(addr.Address), nil
+}
 
 // UsernameCollisionKey はユーザー名を衝突判定用に正規化するんや。
 // 単一定義の config.EnvSuffix へ委譲するで。
@@ -101,6 +131,7 @@ func UsernameCollisionKey(username string) string {
 // 外へ出さへん — 認証は VerifyUserPassword の中だけで完結するで。
 type User struct {
 	Username  string
+	Email     string
 	IsAdmin   bool
 	CreatedAt string
 }
@@ -147,10 +178,19 @@ var (
 // Argon2id でハッシュ化して、ユーザーごとのランダムソルトと
 // 一緒に保存するで。
 func (s *Store) CreateUser(ctx context.Context, username string, password string, isAdmin bool) error {
-	return s.createUser(ctx, username, password, isAdmin, true)
+	return s.createUser(ctx, username, password, isAdmin, sql.NullString{}, true)
 }
 
-func (s *Store) createUser(ctx context.Context, username string, password string, isAdmin bool, purgeResidual bool) error {
+// CreateUserWithEmail はメールアドレス付きの一般ユーザーを作るんや（サインアップ用や）。
+func (s *Store) CreateUserWithEmail(ctx context.Context, username string, password string, email string) error {
+	normEmail, err := NormalizeEmail(email)
+	if err != nil {
+		return err
+	}
+	return s.createUser(ctx, username, password, false, sql.NullString{String: normEmail, Valid: true}, true)
+}
+
+func (s *Store) createUser(ctx context.Context, username string, password string, isAdmin bool, email sql.NullString, purgeResidual bool) error {
 	if !ValidUsername(username) {
 		return ErrInvalidUsername
 	}
@@ -169,14 +209,17 @@ func (s *Store) createUser(ctx context.Context, username string, password string
 	// 衝突チェックと INSERT は同じトランザクションでやるんや:
 	// a-b と a_b を同時に作りに来ても、片方だけが通るようにやで。
 	err = s.withWriteTx(ctx, func(tx *sql.Tx) error {
-		return s.createUserTx(ctx, tx, username, hash, salt, admin, purgeResidual)
+		if err := s.createUserRowTx(ctx, tx, username, hash, salt, admin, email, purgeResidual); err != nil {
+			return err
+		}
+		return tx.Commit()
 	})
 	if err != nil {
+		if errors.Is(err, ErrUserExists) || errors.Is(err, ErrUsernameCollision) || errors.Is(err, ErrEmailExists) {
+			return err
+		}
 		if isUniqueConstraintError(err) {
 			return ErrUserExists
-		}
-		if errors.Is(err, ErrUserExists) || errors.Is(err, ErrUsernameCollision) {
-			return err
 		}
 		return fmt.Errorf("create user: %w", err)
 	}
@@ -184,7 +227,7 @@ func (s *Store) createUser(ctx context.Context, username string, password string
 	return nil
 }
 
-func (s *Store) createUserTx(ctx context.Context, tx *sql.Tx, username string, hash, salt []byte, admin int64, purgeResidual bool) error {
+func (s *Store) createUserRowTx(ctx context.Context, tx *sql.Tx, username string, hash, salt []byte, admin int64, email sql.NullString, purgeResidual bool) error {
 	rows, err := tx.QueryContext(ctx, `SELECT username FROM users`)
 	if err != nil {
 		return err
@@ -210,6 +253,16 @@ func (s *Store) createUserTx(ctx context.Context, tx *sql.Tx, username string, h
 		return err
 	}
 	rows.Close()
+	if email.Valid {
+		var dummy int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE email = ? LIMIT 1`, email.String).Scan(&dummy)
+		if err == nil {
+			return ErrEmailExists
+		}
+		if err != sql.ErrNoRows {
+			return err
+		}
+	}
 	if purgeResidual {
 		// 削除直前の進行中リクエスト等が残した残留行があっても同名再作成
 		// ユーザーへ引き継がへんよう、全ユーザーテーブルを事前掃除するで。
@@ -222,22 +275,23 @@ func (s *Store) createUserTx(ctx context.Context, tx *sql.Tx, username string, h
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO users (username, password_hash, salt, is_admin, created_at)
-		VALUES (?, ?, ?, ?, ?)
-	`, username, hash, salt, admin, nowFunc().UTC().Format(time.RFC3339Nano)); err != nil {
+		INSERT INTO users (username, password_hash, salt, is_admin, created_at, email)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, username, hash, salt, admin, nowFunc().UTC().Format(time.RFC3339Nano), email); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // GetUser はユーザーを1人返すんや、おらんかったら found=false や。
 func (s *Store) GetUser(ctx context.Context, username string) (User, bool, error) {
 	var user User
 	var isAdmin int64
+	var email sql.NullString
 	_, err := retryOnLocked(ctx, func() (struct{}, error) {
 		return struct{}{}, s.db.QueryRowContext(ctx, `
-			SELECT username, is_admin, created_at FROM users WHERE username = ?
-		`, username).Scan(&user.Username, &isAdmin, &user.CreatedAt)
+			SELECT username, is_admin, created_at, email FROM users WHERE username = ?
+		`, username).Scan(&user.Username, &isAdmin, &user.CreatedAt, &email)
 	})
 	if err == sql.ErrNoRows {
 		return User{}, false, nil
@@ -246,14 +300,88 @@ func (s *Store) GetUser(ctx context.Context, username string) (User, bool, error
 		return User{}, false, fmt.Errorf("get user: %w", err)
 	}
 	user.IsAdmin = isAdmin != 0
+	user.Email = email.String
 	return user, true, nil
+}
+
+// GetUserByEmail はメールアドレスからユーザーを引くんや、おらんかったら found=false や。
+func (s *Store) GetUserByEmail(ctx context.Context, email string) (User, bool, error) {
+	normEmail, err := NormalizeEmail(email)
+	if err != nil {
+		return User{}, false, nil
+	}
+	var user User
+	var isAdmin int64
+	var storedEmail sql.NullString
+	_, err = retryOnLocked(ctx, func() (struct{}, error) {
+		return struct{}{}, s.db.QueryRowContext(ctx, `
+			SELECT username, is_admin, created_at, email FROM users WHERE email = ?
+		`, normEmail).Scan(&user.Username, &isAdmin, &user.CreatedAt, &storedEmail)
+	})
+	if err == sql.ErrNoRows {
+		return User{}, false, nil
+	}
+	if err != nil {
+		return User{}, false, fmt.Errorf("get user by email: %w", err)
+	}
+	user.IsAdmin = isAdmin != 0
+	user.Email = storedEmail.String
+	return user, true, nil
+}
+
+// SetUserEmail はユーザーのメールアドレスを書き換えるんや。
+// セッションには触らへん（ログインし直し不要や）。
+func (s *Store) SetUserEmail(ctx context.Context, username string, email string) error {
+	normEmail, err := NormalizeEmail(email)
+	if err != nil {
+		return err
+	}
+	err = s.withWriteTx(ctx, func(tx *sql.Tx) error {
+		if err := s.setUserEmailTx(ctx, tx, username, normEmail); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+	if err != nil {
+		return err
+	}
+	s.invalidateAuthCache(username)
+	return nil
+}
+
+func (s *Store) setUserEmailTx(ctx context.Context, tx *sql.Tx, username, normEmail string) error {
+	var existingUser string
+	err := tx.QueryRowContext(ctx, `SELECT username FROM users WHERE email = ?`, normEmail).Scan(&existingUser)
+	if err == nil && existingUser != username {
+		return ErrEmailExists
+	}
+	if err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("check email uniqueness: %w", err)
+	}
+	result, err := tx.ExecContext(ctx, `
+		UPDATE users SET email = ? WHERE username = ?
+	`, normEmail, username)
+	if err != nil {
+		if isUniqueConstraintError(err) {
+			return ErrEmailExists
+		}
+		return fmt.Errorf("update user email: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("update user email rows: %w", err)
+	}
+	if affected == 0 {
+		return ErrUserNotFound
+	}
+	return nil
 }
 
 // ListUsers は全ユーザーを名前順で返すんや (管理画面用や)。
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
 		return s.db.QueryContext(ctx, `
-			SELECT username, is_admin, created_at FROM users ORDER BY username
+			SELECT username, is_admin, created_at, email FROM users ORDER BY username
 		`)
 	})
 	if err != nil {
@@ -264,10 +392,12 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	for rows.Next() {
 		var user User
 		var isAdmin int64
-		if err := rows.Scan(&user.Username, &isAdmin, &user.CreatedAt); err != nil {
+		var email sql.NullString
+		if err := rows.Scan(&user.Username, &isAdmin, &user.CreatedAt, &email); err != nil {
 			return nil, fmt.Errorf("scan user: %w", err)
 		}
 		user.IsAdmin = isAdmin != 0
+		user.Email = email.String
 		users = append(users, user)
 	}
 	if err := rows.Err(); err != nil {
@@ -295,11 +425,12 @@ func (s *Store) VerifyUserPassword(ctx context.Context, username string, passwor
 
 	var user User
 	var isAdmin int64
+	var email sql.NullString
 	var hash, salt []byte
 	_, err := retryOnLocked(ctx, func() (struct{}, error) {
 		return struct{}{}, s.db.QueryRowContext(ctx, `
-			SELECT username, password_hash, salt, is_admin, created_at FROM users WHERE username = ?
-		`, username).Scan(&user.Username, &hash, &salt, &isAdmin, &user.CreatedAt)
+			SELECT username, password_hash, salt, is_admin, created_at, email FROM users WHERE username = ?
+		`, username).Scan(&user.Username, &hash, &salt, &isAdmin, &user.CreatedAt, &email)
 	})
 	if err == sql.ErrNoRows {
 		// 時間を揃えるためのダミー照合や。結果は捨てるで。
@@ -321,6 +452,7 @@ func (s *Store) VerifyUserPassword(ctx context.Context, username string, passwor
 		return User{}, false, nil
 	}
 	user.IsAdmin = isAdmin != 0
+	user.Email = email.String
 	s.authCacheMu.Lock()
 	if s.authCacheGen == gen {
 		if s.authCache == nil {
@@ -430,7 +562,8 @@ func (s *Store) SetUserAdmin(ctx context.Context, username string, isAdmin bool)
 // DeleteUser はユーザーを消すんや。そのユーザーのデータ
 // (お気に入り・既読・ゴミ箱・設定・同期状態・ログ) も一緒に
 // 消すで — 同名で作り直したときに他人のお気に入りを引き継いだら
-// あかんからな。最後の管理者は消せへん (ErrLastAdmin や)。
+// あかんからな。特権判定は環境変数側へ移ったため、DB 側の最後の
+// 管理者制限は置かへん（決定）。
 // cookie jar ファイルは投稿モジュール側のもんやからここでは
 // 触らへん (ファイルは残るけど、ユーザーがおらん以上使われへん)。
 func (s *Store) DeleteUser(ctx context.Context, username string) error {
@@ -438,12 +571,7 @@ func (s *Store) DeleteUser(ctx context.Context, username string) error {
 		return s.deleteUserTx(ctx, tx, username)
 	})
 	if errors.Is(err, errDeleteUserNoRows) {
-		if _, found, ferr := s.GetUser(ctx, username); ferr != nil {
-			return ferr
-		} else if !found {
-			return ErrUserNotFound
-		}
-		return ErrLastAdmin
+		return ErrUserNotFound
 	}
 	if err == nil {
 		s.invalidateAuthCache(username)
@@ -458,15 +586,10 @@ func (s *Store) deleteUserTx(ctx context.Context, tx *sql.Tx, username string) e
 			return fmt.Errorf("delete user data from %s: %w", table, err)
 		}
 	}
-	// 最後の管理者は消せへん。条件を DELETE 文自体に入れて
-	// 原子的にするんや (並行削除・降格との競合対策やで)。
-	// 条件で弾かれたらトランザクションごと巻き戻るから、
-	// 先に消したデータも戻るで。
-	result, err := tx.ExecContext(ctx, `
-		DELETE FROM users
-		WHERE username = ?
-		  AND (is_admin = 0 OR (SELECT COUNT(*) FROM users WHERE is_admin != 0) > 1)
-	`, username)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM email_codes WHERE username = ?`, username); err != nil {
+		return fmt.Errorf("delete user email codes: %w", err)
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM users WHERE username = ?`, username)
 	if err != nil {
 		return fmt.Errorf("delete user: %w", err)
 	}
@@ -475,9 +598,6 @@ func (s *Store) deleteUserTx(ctx context.Context, tx *sql.Tx, username string) e
 		return fmt.Errorf("delete user rows: %w", err)
 	}
 	if affected == 0 {
-		// 巻き戻してから理由を分けるんや: おらんのか、最後の
-		// 管理者なんかやで (withWriteTx の defer tx.Rollback() と
-		// writeMu 解放後に DeleteUser 側で GetUser する)。
 		return errDeleteUserNoRows
 	}
 	if err := tx.Commit(); err != nil {
@@ -507,44 +627,13 @@ func (s *Store) execUserUpdate(ctx context.Context, query string, args ...any) e
 	return nil
 }
 
-// BootstrapLegacyAdmin は移行の仕上げや: 現在のユーザー
-// (環境変数 MONASYNC_USER / MONASYNC_PASSWORD) を最初の
-// 管理者として users テーブルへ取り込んで、退避されとった
-// 旧形式設定 (settings_legacy) をそのユーザーへ割り当てるんや。
-//
-// 冪等やで: ユーザーが既におったらパスワードも管理者フラグも
-// 触らへん (管理画面で変えたパスワードを起動のたびに環境変数で
-// 上書きしたらあかんからな)。ただし管理者が一人もおらん状態で
-// 既存ユーザーがおる場合は、そのユーザーを管理者へ昇格させる —
-// 移行直後の「管理者ゼロ」を防ぐためや。settings_legacy が
-// 無かったら設定の割り当てはせえへん。割り当ては先勝ちや:
-// 新形式に既に同じキーがあったらそっちを残すで。
-func (s *Store) BootstrapLegacyAdmin(ctx context.Context, username string, password string) error {
+// BootstrapLegacyAdmin は旧形式設定 (settings_legacy) の移行だけを行うで。
+// スーパー管理者は環境変数側の管理とし、起動時に users テーブルへ自動挿入はせえへん（決定）。
+// 既存 DB に主ペアと同名の行が残っとっても、ここでは触らず残置するで。
+// 冪等や: settings_legacy が無かったら設定の割り当てはせえへん。割り当ては先勝ちや。
+func (s *Store) BootstrapLegacyAdmin(ctx context.Context, username string, _ string) error {
 	if !ValidUsername(username) {
 		return ErrInvalidUsername
-	}
-	user, found, err := s.GetUser(ctx, username)
-	if err != nil {
-		return err
-	}
-	if !found {
-		if err := s.createUser(ctx, username, password, true, false); err != nil {
-			return fmt.Errorf("bootstrap legacy admin: %w", err)
-		}
-	} else if !user.IsAdmin {
-		var admins int64
-		_, err := retryOnLocked(ctx, func() (struct{}, error) {
-			return struct{}{}, s.db.QueryRowContext(ctx,
-				`SELECT COUNT(*) FROM users WHERE is_admin != 0`).Scan(&admins)
-		})
-		if err != nil {
-			return fmt.Errorf("count admins: %w", err)
-		}
-		if admins == 0 {
-			if err := s.SetUserAdmin(ctx, username, true); err != nil {
-				return fmt.Errorf("promote legacy admin: %w", err)
-			}
-		}
 	}
 
 	// 修正前に作られた衝突ペア (a-b と a_b 等) が残っとったら

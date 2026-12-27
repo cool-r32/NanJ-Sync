@@ -115,10 +115,22 @@ func TestTopbarRoleStyles(t *testing.T) {
 		t.Errorf("base B'' hover rule for .delete-button missing")
 	}
 
-	// D 規則（§2.2.6）: .notice-state は左 4px アクセント罫・パネル地。
-	// 挿入位置は .notice の直後で、.warn より前（順序で .warn が勝つ）。
-	if !hasTopbarRule(".notice-state", "margin: 0 0 20px; padding: 10px; border: 1px solid var(--line); border-left: 4px solid var(--accent); background: var(--panel); border-radius: 0;") {
+	// 通知バナー規則（WishList 49 続編）: .notice の枠・背景を .notice-state と
+	// 同じ様式（外周 1px 線・左 4px アクセント罫・パネル地）に統一する。
+	// 挿入位置は .notice -> .notice-state -> .warn（同詳細度の後勝ちで .warn が勝つ）。
+	const noticeUnifiedBody = "margin: 0 0 20px; padding: 10px; border: 1px solid var(--line); border-left: 4px solid var(--accent); background: var(--panel); border-radius: 0;"
+	if !hasTopbarRule(".notice {", noticeUnifiedBody) {
+		t.Errorf("base .notice rule missing or not unified with .notice-state")
+	}
+	if hasTopbarRule(".notice {", "outset") || hasTopbarRule(".notice {", "var(--panel-light)") {
+		t.Errorf("base .notice rule must not keep outset border or var(--panel-light)")
+	}
+	if !hasTopbarRule(".notice-state", noticeUnifiedBody) {
 		t.Errorf("base .notice-state rule missing or incomplete")
+	}
+	const warnUnifiedBody = "border: 1px solid var(--line); border-left: 4px solid var(--danger); background: var(--danger-bg); border-radius: 0;"
+	if !hasTopbarRule(".warn {", warnUnifiedBody) {
+		t.Errorf("base .warn rule missing outer border, danger left border, or danger background")
 	}
 	noticeIdx := findTopbarLine(".notice {")
 	stateIdx := findTopbarLine(".notice-state {")

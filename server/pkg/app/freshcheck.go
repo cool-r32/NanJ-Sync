@@ -39,9 +39,10 @@ type freshCheckStatus struct {
 	// FailedDB は Failed の内数で、DB ロック失敗だけを数えるんや。
 	// Failed は合計のまま（fetch 失敗＋Stale＋DB エラー）やで。
 	FailedDB   int       `json:"failed_db"`
-	StartedAt  time.Time `json:"-"`
-	FinishedAt time.Time `json:"-"`
-	EverRan    bool      `json:"-"` // 少なくとも1回は実行が終わっとるかどうかや
+	StartedAt   time.Time `json:"-"`
+	FinishedAt  time.Time `json:"-"`
+	EverRan     bool      `json:"-"` // 少なくとも1回は実行が終わっとるかどうかや
+	ResultShown bool      `json:"-"` // 完了結果バナーを表示済みかどうかや (WishList 48)
 }
 
 // freshStatusSnapshot は username の新着チェック状態を返すんや。
@@ -50,6 +51,25 @@ func (s *Server) freshStatusSnapshot(username string) freshCheckStatus {
 	s.fresh.mu.Lock()
 	defer s.fresh.mu.Unlock()
 	return s.fresh.status[username]
+}
+
+// consumeFreshStatusForDisplay は管理画面の描画用に新着チェック状態を返すで。
+// 完了済みかつ未表示の結果があるとき、今回だけ表示するスナップショット（ResultShown=false）
+// を返し、サーバー側の状態は表示済み（ResultShown=true）へ進めるんや（WishList 48）。
+// 実行中（Running=true）の間は消費せえへん。
+func (s *Server) consumeFreshStatusForDisplay(username string) freshCheckStatus {
+	s.fresh.mu.Lock()
+	defer s.fresh.mu.Unlock()
+	st, ok := s.fresh.status[username]
+	if !ok {
+		return freshCheckStatus{}
+	}
+	if !st.Running && st.EverRan && !st.ResultShown {
+		shown := st
+		shown.ResultShown = true
+		s.fresh.status[username] = shown
+	}
+	return st
 }
 
 func (s *Server) updateFreshStatus(username string, fn func(*freshCheckStatus)) {
@@ -147,6 +167,7 @@ func (s *Server) runFreshCheck(ctx context.Context, username string, epoch int64
 			st.Running = false
 			st.FinishedAt = time.Now()
 			st.EverRan = true
+			st.ResultShown = false
 			s.fresh.status[username] = st
 		}
 		s.fresh.mu.Unlock()

@@ -55,6 +55,9 @@ var columnMigrations = []columnMigration{
 	{table: "deleted_threads", column: "count_value", definition: "INTEGER NOT NULL DEFAULT 0"},
 	{table: "deleted_threads", column: "folder", definition: "TEXT NOT NULL DEFAULT ''"},
 	{table: "deleted_threads", column: "archived", definition: "INTEGER NOT NULL DEFAULT 0"},
+	// email は確認コードの送信先・本人確認専用や（NULL 可）。
+	// 既存ユーザーは NULL（メールアドレス未登録）で移行するで。
+	{table: "users", column: "email", definition: "TEXT"},
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -162,6 +165,26 @@ func (s *Store) migrate(ctx context.Context) error {
 		);
 		CREATE INDEX IF NOT EXISTS sessions_username
 			ON sessions (username);
+
+		-- メール確認コード (招待・パスワード再設定・メールアドレス変更の 3 用途共用)
+		-- コード本体は置かず SHA-256 ハッシュのみ保存するで。
+		CREATE TABLE IF NOT EXISTS email_codes (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			email TEXT NOT NULL,
+			username TEXT,
+			code_hash TEXT NOT NULL,
+			purpose TEXT NOT NULL,
+			ip TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			attempts INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL,
+			verified_at TEXT,
+			used_at TEXT
+		);
+		CREATE INDEX IF NOT EXISTS email_codes_email_purpose_created
+			ON email_codes (email, purpose, created_at DESC);
+		CREATE INDEX IF NOT EXISTS email_codes_ip_purpose_created
+			ON email_codes (ip, purpose, created_at DESC);
 	`)
 	if err != nil {
 		return fmt.Errorf("migrate sqlite: %w", err)
@@ -171,6 +194,15 @@ func (s *Store) migrate(ctx context.Context) error {
 		if err := ensureColumn(ctx, s.db, m.table, m.column, m.definition); err != nil {
 			return err
 		}
+	}
+
+	// users.email の部分一意インデックスや（NULL を除き 1 メール 1 アカウント）。
+	// 既存 DB では上の columnMigrations で email 列を足した後に作るで。
+	if _, err := s.db.ExecContext(ctx, `
+		CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique
+			ON users(email) WHERE email IS NOT NULL
+	`); err != nil {
+		return fmt.Errorf("create users email unique index: %w", err)
 	}
 
 	// WishList 06: 設定はユーザー別や。複数ユーザー対応前の

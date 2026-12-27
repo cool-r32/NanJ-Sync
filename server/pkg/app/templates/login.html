@@ -37,6 +37,13 @@
       color: var(--danger);
       font-weight: 700;
     }
+    .login-links {
+      margin: 16px 0 0;
+      font-size: 0.92rem;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
   </style>
 </head>
 <body>
@@ -58,7 +65,11 @@
         <div style="margin-top: 16px;">
           <button type="submit" class="save-button">ログインするで</button>
         </div>
-      </form>
+      </form>{{if .MailEnabled}}
+      <div class="login-links">
+        <a href="/signup">新規登録はこちら</a>
+        <a href="/password-reset">パスワードを忘れた場合</a>
+      </div>{{end}}
     </section>
   </main>
 </body>

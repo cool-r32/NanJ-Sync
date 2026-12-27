@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>なんJ Sync — 新規登録やで</title>
+  <!--__THEME_STYLE_HTML__-->
+  <style>
+    * { box-sizing: border-box; }
+    .panel {
+      border: 1px solid var(--line);
+      padding: 18px;
+    }
+    .login-field {
+      margin-top: 12px;
+    }
+    .login-field:first-of-type {
+      margin-top: 0;
+    }
+    .login-field label {
+      display: block;
+      font-size: 0.92rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .login-field input {
+      font: inherit;
+      width: 100%;
+      max-width: 560px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 0;
+      background: var(--input-bg);
+      color: var(--ink);
+    }
+    .login-error {
+      margin: 0 0 12px;
+      color: var(--danger);
+      font-weight: 700;
+    }
+    .auth-note {
+      margin: 12px 0 0;
+      font-size: 0.92rem;
+      color: var(--ink);
+    }
+    .auth-links {
+      margin: 16px 0 0;
+      font-size: 0.92rem;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <h1>なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></h1>
+    <section class="panel">
+      {{if .Error}}<p class="login-error" role="alert">{{.Error}}</p>{{end}}
+      <form method="post" action="/signup">
+        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <div class="login-field">
+          <label for="signup-username">ユーザー名（英数字と _ - 、32文字まで）</label>
+          <input type="text" id="signup-username" name="username" value="{{.Username}}" autocomplete="username" autofocus required>
+        </div>
+        <div class="login-field">
+          <label for="signup-email">メールアドレス</label>
+          <input type="email" id="signup-email" name="email" value="{{.Email}}" autocomplete="email" required>
+        </div>
+        <p class="auth-note">招待コードの発行にあたり、IP アドレスを記録しとるで</p>
+        <div style="margin-top: 16px;">
+          <button type="submit" class="save-button">コードを送るで</button>
+        </div>
+      </form>
+      <p class="auth-links"><a href="/login">ログイン画面へ戻るで</a></p>
+    </section>
+  </main>
+</body>
+</html>

@@ -12,6 +12,7 @@ import (
 	"github.com/romtenma/monasync/pkg/config"
 	"github.com/romtenma/monasync/pkg/dat"
 	"github.com/romtenma/monasync/pkg/llm"
+	"github.com/romtenma/monasync/pkg/mailer"
 	"github.com/romtenma/monasync/pkg/post"
 	"github.com/romtenma/monasync/pkg/store"
 	"github.com/romtenma/monasync/pkg/thumb"
@@ -38,13 +39,10 @@ func main() {
 	}
 	defer st.Close()
 
-	// WishList 06 の移行の仕上げや: 現在のユーザー (環境変数の組)
-	// を最初の管理者として users テーブルへ取り込んで、旧形式の
-	// 全体設定をそのユーザーへ割り当てるんや。冪等やから毎回
-	// 呼んでええ。失敗したら起動を止めるで — ユーザーも設定も
-	// 中途半端な状態で提供したらあかんのや。
+	// 旧形式の全体設定（settings_legacy）が残っとる場合だけ主ペアのユーザーへ割り当てるで。
+	// 環境変数アカウントは DB には作らへん（決定）。
 	if err := st.BootstrapLegacyAdmin(context.Background(), cfg.User, cfg.Password); err != nil {
-		log.Fatalf("最初の管理者の取り込みあかんかったわ: %v", err)
+		log.Fatalf("旧設定の移行あかんかったわ: %v", err)
 	}
 
 	migrateLegacyPostCookieJar(cfg)
@@ -53,10 +51,12 @@ func main() {
 	if closeDat != nil {
 		defer closeDat()
 	}
+	server.LogStartupWarnings(context.Background())
 	if closeThumb := attachOptionalThumbService(cfg, server); closeThumb != nil {
 		defer closeThumb()
 	}
 	attachOptionalLLMService(cfg, server)
+	attachOptionalMailService(cfg, server)
 	server.SetPosterFactory(buildPosterFactory(cfg))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -134,6 +134,27 @@ func attachOptionalLLMService(cfg config.Config, server *app.Server) {
 		server.SetLLMService(llmClient)
 		log.Printf("llm: AI 要約機能有効やで (設定は環境変数から来とるわ)")
 	}
+}
+
+// attachOptionalMailService は SMTP 設定が揃っとるときだけメール送信基盤を有効にするで。
+// 未設定や設定ミスでもサーバー本体は止めへん（資格情報はログに出さへん）。
+func attachOptionalMailService(cfg config.Config, server *app.Server) {
+	if !cfg.SMTPEnabled() {
+		return
+	}
+	sender, err := mailer.NewSMTPSender(mailer.SMTPConfig{
+		Host:     cfg.SMTPHost,
+		Port:     cfg.SMTPPort,
+		User:     cfg.SMTPUser,
+		Password: cfg.SMTPPassword,
+		From:     cfg.MailFrom,
+	})
+	if err != nil {
+		log.Printf("警告やで: SMTP 設定が不正なためメール送信機能を無効にしたで")
+		return
+	}
+	server.SetMailSender(sender)
+	log.Printf("mailer: メール送信機能有効やで (設定は環境変数から来とるわ)")
 }
 
 // buildPosterFactory はユーザーごとの書き込みサービス生成関数を作るで

@@ -82,30 +82,21 @@ func TestCreateUserRejectsBadNames(t *testing.T) {
 	}
 }
 
-func TestLastAdminGuards(t *testing.T) {
+func TestDeleteUserAllowsRemovingAllDBUsers(t *testing.T) {
 	st := openUsersTestStore(t)
 	ctx := context.Background()
-	if err := st.CreateUser(ctx, "admin1", "pass", true); err != nil {
-		t.Fatalf("CreateUser(admin1): %v", err)
+	if err := st.CreateUser(ctx, "user1", "pass", true); err != nil {
+		t.Fatalf("CreateUser(user1): %v", err)
 	}
 	if err := st.CreateUser(ctx, "alice", "pass", false); err != nil {
 		t.Fatalf("CreateUser(alice): %v", err)
 	}
-	if err := st.DeleteUser(ctx, "admin1"); !errors.Is(err, ErrLastAdmin) {
-		t.Fatalf("DeleteUser(last admin) err = %v, want ErrLastAdmin", err)
+	// 特権判定は環境変数側へ移ったため、is_admin=1 の最後の DB ユーザーも削除できるで。
+	if err := st.DeleteUser(ctx, "user1"); err != nil {
+		t.Fatalf("DeleteUser(user1) = %v, want nil", err)
 	}
-	if err := st.SetUserAdmin(ctx, "admin1", false); !errors.Is(err, ErrLastAdmin) {
-		t.Fatalf("SetUserAdmin(demote last admin) err = %v, want ErrLastAdmin", err)
-	}
-	// 2人目の管理者がおったら降格も削除もできるんや。
-	if err := st.SetUserAdmin(ctx, "alice", true); err != nil {
-		t.Fatalf("SetUserAdmin(promote alice): %v", err)
-	}
-	if err := st.SetUserAdmin(ctx, "admin1", false); err != nil {
-		t.Fatalf("SetUserAdmin(demote admin1 with second admin): %v", err)
-	}
-	if err := st.DeleteUser(ctx, "admin1"); err != nil {
-		t.Fatalf("DeleteUser(admin1 now normal): %v", err)
+	if err := st.DeleteUser(ctx, "alice"); err != nil {
+		t.Fatalf("DeleteUser(alice) = %v, want nil", err)
 	}
 	if err := st.DeleteUser(ctx, "ghost"); !errors.Is(err, ErrUserNotFound) {
 		t.Fatalf("DeleteUser(unknown) err = %v, want ErrUserNotFound", err)
@@ -207,28 +198,28 @@ func TestMigrationFromLegacySettings(t *testing.T) {
 			t.Fatalf("round %d Open: %v", round, err)
 		}
 		ctx := context.Background()
-		if err := st.BootstrapLegacyAdmin(ctx, "yasu", "yasu-pass"); err != nil {
+		if err := st.BootstrapLegacyAdmin(ctx, "legacyuser", "legacyuser-pass"); err != nil {
 			t.Fatalf("round %d BootstrapLegacyAdmin: %v", round, err)
 		}
-		if enabled, err := st.DeletionSyncEnabled(ctx, "yasu"); err != nil || !enabled {
-			t.Fatalf("round %d yasu deletion sync = %v, %v; want ON preserved", round, enabled, err)
+		if enabled, err := st.DeletionSyncEnabled(ctx, "legacyuser"); err != nil || !enabled {
+			t.Fatalf("round %d legacyuser deletion sync = %v, %v; want ON preserved", round, enabled, err)
 		}
-		if tree, err := st.DefaultViewTree(ctx, "yasu"); err != nil || !tree {
-			t.Fatalf("round %d yasu view tree = %v, %v; want tree preserved", round, tree, err)
+		if tree, err := st.DefaultViewTree(ctx, "legacyuser"); err != nil || !tree {
+			t.Fatalf("round %d legacyuser view tree = %v, %v; want tree preserved", round, tree, err)
 		}
-		if percent, err := st.FontSizePercent(ctx, "yasu"); err != nil || percent != 80 {
-			t.Fatalf("round %d yasu font = %d, %v; want 80 preserved", round, percent, err)
+		if percent, err := st.FontSizePercent(ctx, "legacyuser"); err != nil || percent != 80 {
+			t.Fatalf("round %d legacyuser font = %d, %v; want 80 preserved", round, percent, err)
 		}
-		if urls, err := st.BBSMenuURLs(ctx, "yasu"); err != nil || urls != "https://menu.example/bbsmenu.html" {
-			t.Fatalf("round %d yasu menu urls = %q, %v; want preserved", round, urls, err)
+		if urls, err := st.BBSMenuURLs(ctx, "legacyuser"); err != nil || urls != "https://menu.example/bbsmenu.html" {
+			t.Fatalf("round %d legacyuser menu urls = %q, %v; want preserved", round, urls, err)
 		}
 		// 他のユーザーには旧設定が漏れへんのや。
 		if enabled, err := st.DeletionSyncEnabled(ctx, "alice"); err != nil || enabled {
 			t.Fatalf("round %d alice deletion sync = %v, %v; want OFF", round, enabled, err)
 		}
-		user, ok, err := st.VerifyUserPassword(ctx, "yasu", "yasu-pass")
-		if err != nil || !ok || !user.IsAdmin {
-			t.Fatalf("round %d yasu = %+v, ok %v, err %v; want admin", round, user, ok, err)
+		// BootstrapLegacyAdmin は旧設定の移行だけを行い、DB にユーザー行は作らへん。
+		if _, found, err := st.GetUser(ctx, "legacyuser"); err != nil || found {
+			t.Fatalf("round %d GetUser = found:%v err:%v; want not created in DB", round, found, err)
 		}
 		if err := st.Close(); err != nil {
 			t.Fatalf("round %d Close: %v", round, err)
@@ -236,29 +227,28 @@ func TestMigrationFromLegacySettings(t *testing.T) {
 	}
 }
 
-// Bootstrap は既存ユーザーのパスワードも管理者フラグも
-// 上書きせえへんのや (環境変数はフォールバックやからな)。
+// BootstrapLegacyAdmin は既存 DB ユーザーのパスワードを触らず、新規ユーザーも自動作成せえへん。
 func TestBootstrapDoesNotOverwrite(t *testing.T) {
 	st := openUsersTestStore(t)
 	ctx := context.Background()
-	if err := st.BootstrapLegacyAdmin(ctx, "yasu", "first-pass"); err != nil {
-		t.Fatalf("BootstrapLegacyAdmin: %v", err)
+	if err := st.CreateUser(ctx, "legacyuser", "first-pass", false); err != nil {
+		t.Fatalf("CreateUser: %v", err)
 	}
-	if err := st.SetUserPassword(ctx, "yasu", "changed-pass"); err != nil {
+	if err := st.SetUserPassword(ctx, "legacyuser", "changed-pass"); err != nil {
 		t.Fatalf("SetUserPassword: %v", err)
 	}
-	if err := st.BootstrapLegacyAdmin(ctx, "yasu", "first-pass"); err != nil {
-		t.Fatalf("BootstrapLegacyAdmin again: %v", err)
+	if err := st.BootstrapLegacyAdmin(ctx, "legacyuser", "first-pass"); err != nil {
+		t.Fatalf("BootstrapLegacyAdmin: %v", err)
 	}
-	if _, ok, err := st.VerifyUserPassword(ctx, "yasu", "changed-pass"); err != nil || !ok {
+	if _, ok, err := st.VerifyUserPassword(ctx, "legacyuser", "changed-pass"); err != nil || !ok {
 		t.Fatalf("changed password no longer works: ok %v, err %v", ok, err)
 	}
-	if _, ok, err := st.VerifyUserPassword(ctx, "yasu", "first-pass"); err != nil || ok {
+	if _, ok, err := st.VerifyUserPassword(ctx, "legacyuser", "first-pass"); err != nil || ok {
 		t.Fatalf("old env password works against DB: ok %v, err %v; want not ok", ok, err)
 	}
 	users, err := st.ListUsers(ctx)
 	if err != nil || len(users) != 1 {
-		t.Fatalf("users = %v, %v; want exactly yasu", users, err)
+		t.Fatalf("users = %v, %v; want 1 existing user untouched", users, err)
 	}
 }
 
@@ -286,39 +276,5 @@ func TestCreateUserRejectsNormalizedCollision(t *testing.T) {
 	// ぶつからん名前は普通に作れるんや。
 	if err := st.CreateUser(ctx, "a-c", "pass", false); err != nil {
 		t.Fatalf("CreateUser(a-c): %v", err)
-	}
-}
-
-// 指摘7: 管理者2人を並行に降格・削除しても管理者ゼロには
-// ならへんのや (条件付き UPDATE/DELETE の原子性や)。
-func TestLastAdminGuardConcurrent(t *testing.T) {
-	for attempt := 0; attempt < 20; attempt++ {
-		st := openUsersTestStore(t)
-		ctx := context.Background()
-		if err := st.CreateUser(ctx, "admin1", "pass", true); err != nil {
-			t.Fatalf("CreateUser(admin1): %v", err)
-		}
-		if err := st.CreateUser(ctx, "admin2", "pass", true); err != nil {
-			t.Fatalf("CreateUser(admin2): %v", err)
-		}
-		done := make(chan error, 2)
-		go func() { done <- st.SetUserAdmin(ctx, "admin1", false) }()
-		go func() { done <- st.DeleteUser(ctx, "admin2") }()
-		<-done
-		<-done
-		users, err := st.ListUsers(ctx)
-		if err != nil {
-			t.Fatalf("ListUsers: %v", err)
-		}
-		admins := 0
-		for _, u := range users {
-			if u.IsAdmin {
-				admins++
-			}
-		}
-		if admins == 0 {
-			t.Fatalf("attempt %d: zero admins left (users=%+v)", attempt, users)
-		}
-		_ = st.Close()
 	}
 }

@@ -302,6 +302,17 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 	if unreadOnly {
 		tab = tabUnread
 	}
+	// 新着チェック結果バナーは完了直後の 1 回だけ表示する（WishList 48）。
+	// 背景の未読同期 fetch（Sec-Fetch-Dest: empty や非 HTTPS LAN 向けの
+	// X-NanJSync-Background ヘッダ）や先読みでは消費せえへん。
+	var fresh freshCheckStatus
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")), "empty") ||
+		strings.TrimSpace(r.Header.Get("X-NanJSync-Background")) == "1" ||
+		isPrefetchRequest(r) {
+		fresh = s.freshStatusSnapshot(username)
+	} else {
+		fresh = s.consumeFreshStatusForDisplay(username)
+	}
 	renderHTML(w, http.StatusOK, true, adminPageTmpl, adminPageData{
 		Username:       username,
 		Threads:        visibleThreads,
@@ -311,7 +322,7 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		Client:         clientInfo,
 		SyncLogs:       syncLogs,
 		FreshAvailable: s.dat != nil,
-		Fresh:          s.freshStatusSnapshot(username),
+		Fresh:          fresh,
 		ShowArchived:   showArchived,
 		UnreadOnly:     unreadOnly,
 		TotalUnread:    displayTotalUnread,

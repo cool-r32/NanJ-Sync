@@ -259,14 +259,16 @@ func baseThemeRules() string {
 	// 塗りをやめて .user-line (地なし・太字) にする (§2.4.1)。
 	b.WriteString(baseSel(".badge") + " { background: var(--panel-light); color: var(--ink); padding: 1px 8px; font-size: 0.78rem; font-weight: 700; white-space: nowrap; border-radius: 0; }\n")
 	b.WriteString(baseSel(".user-line") + " { font-weight: 700; margin-bottom: 8px; }\n")
-	b.WriteString(baseSel(".notice") + " { margin: 0 0 20px; padding: 10px; border: medium outset var(--page); background: var(--panel-light); border-radius: 0; }\n")
-	// D (恒常バナー) は .notice-state や：左 4px アクセント罫・
-	// パネル地で E (outset 罫) と区別する (§2.2.6)。
-	// .warn より前に置くこと：詳細度が同じで後勝ちで .warn が
+	b.WriteString(baseSel(".notice") + " { margin: 0 0 20px; padding: 10px; border: 1px solid var(--line); border-left: 4px solid var(--accent); background: var(--panel); border-radius: 0; }\n")
+	// D (恒常バナー) は .notice-state や。WishList 49 続編で .notice と
+	// 枠・背景を同じ様式に揃えたが、クラス分けとフェード挙動は維持しとる。
+	// .warn より前に置くこと：詳細度が同じ (0,2,1) の後勝ちで .notice.warn が
 	// 危険色の左罫・危険背景に上書きできるようにするためや。
 	b.WriteString(baseSel(".notice-state") + " { margin: 0 0 20px; padding: 10px; border: 1px solid var(--line); border-left: 4px solid var(--accent); background: var(--panel); border-radius: 0; }\n")
-	// 警告は .notice の後や：左罫だけ上書きするで。
-	b.WriteString(baseSel(".warn") + " { border-left: 4px solid var(--danger); background: var(--danger-bg); border-radius: 0; }\n")
+	// 警告は .notice / .notice-state の後や：外周 1px 罫を足したうえで
+	// 左罫を危険色・背景を危険色にする（エラー画面の .warn 単体でも
+	// 外周罫が付き、.notice.warn でも後勝ちで危険色上書きが効くで）。
+	b.WriteString(baseSel(".warn") + " { border: 1px solid var(--line); border-left: 4px solid var(--danger); background: var(--danger-bg); border-radius: 0; }\n")
 	// 白ベタの面はパネルにするで。
 	b.WriteString(baseSel("table", ".empty", "ul.boards", "form.post", "section.card", "article.post", ".panel", ".table-wrap", ".relay") + " { background: var(--panel); border-radius: 0; }\n")
 	// 空表示 (F) は中央寄せ・muted・罫なしや (§2.4.6)。

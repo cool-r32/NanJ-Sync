@@ -64,11 +64,10 @@
     <section class="card">
       <h2>ユーザー一覧やで</h2>
       <table class="users">
-        <tr><th>ユーザー名</th><th>種別</th><th>操作</th></tr>
+        <tr><th>ユーザー名</th><th>操作</th></tr>
         {{range .Users}}
         <tr>
-          <td>{{.Username}}{{if eq .Username $.Username}}（あんたやで）{{end}}</td>
-          <td>{{if .IsSuperAdmin}}<span class="badge">スーパー管理者やで（環境変数）</span>{{else if .IsAdmin}}<span class="badge">管理者やで</span>{{else}}通常やで{{end}}</td>
+          <td>{{.Username}}</td>
           <td>
             <div class="row-actions">
               <form class="inline" method="post" action="/settings/users">
@@ -78,36 +77,18 @@
                 <input type="password" name="password" placeholder="新しいパスワードやで" autocomplete="new-password" required>
                 <button class="sub" type="submit">パスワード変更や</button>
               </form>
-              {{if .IsSuperAdmin}}
-              {{else if .IsAdmin}}
-              <form class="inline" method="post" action="/settings/users">
-                <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
-                <input type="hidden" name="action" value="demote">
-                <input type="hidden" name="username" value="{{.Username}}">
-                <button class="sub" type="submit">通常に戻すで</button>
-              </form>
-              {{else}}
-              <form class="inline" method="post" action="/settings/users">
-                <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
-                <input type="hidden" name="action" value="promote">
-                <input type="hidden" name="username" value="{{.Username}}">
-                <button class="sub" type="submit">管理者にするで</button>
-              </form>
-              {{end}}
-              {{if and (ne .Username $.Username) (not .IsSuperAdmin)}}
               <form class="inline" method="post" action="/settings/users" onsubmit="return confirm('ほんまに消すんか？ お気に入りも設定も一緒に消えるで')">
                 <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
                 <input type="hidden" name="action" value="delete">
                 <input type="hidden" name="username" value="{{.Username}}">
                 <button class="danger" type="submit">削除や</button>
               </form>
-              {{end}}
             </div>
           </td>
         </tr>
         {{end}}
       </table>
-      <p class="sub">最後の管理者は削除も降格もできへんのや。環境変数 (MONASYNC_USER / MONASYNC_PASSWORD) の組でも管理者としてログインできるで（復旧用や）。</p>
+      <p class="sub">管理者の追加・変更は .env の書き換えと再起動で行うで（この画面からは作れへんで）。</p>
     </section>
 
     <section class="card">
@@ -119,7 +100,6 @@
         <input type="text" id="f-username" name="username" autocomplete="off" required>
         <label for="f-password">パスワードやで</label>
         <input type="password" id="f-password" name="password" autocomplete="new-password" required>
-        <label class="check"><input type="checkbox" name="is_admin" value="1">管理者にするで</label>
         <div style="margin-top: 12px;"><button type="submit">追加するで</button></div>
       </form>
       <p class="sub">UPLIFT・どんぐりの資格はこの画面では設定できへんのや。.env に UPLIFT_EMAIL_&lt;ユーザー名の大文字&gt; みたいに書いて再起動やで。</p>
