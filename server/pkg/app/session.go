@@ -39,10 +39,10 @@ func buildLoginPageTemplate() string {
 	return replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
 }
 
-// sanitizeNext はログイン後の遷移先を安全な相対パスのみに限定するで。
-// 「/ で始まり // で始まらない」相対パス以外は "/" に倒すんや。
+// sanitizeNext はログイン後の遷移先を安全な相対パスのみに限定する。
+// 「/ で始まり // で始まらない」相対パス以外は "/" に倒す。
 // http.Redirect の path.Clean 後に /\host へ化けるドットセグメント＋バックスラッシュや、
-// ログイン直後に 405 / 余分な往復になる /logout・/login も "/" に倒すで。
+// ログイン直後に 405 / 余分な往復になる /logout・/login も "/" に倒す。
 func sanitizeNext(raw string) string {
 	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.ContainsAny(raw, "\\\r\n") {
 		return "/"
@@ -77,7 +77,7 @@ func (s *Server) resolveSession(r *http.Request) (authInfo, bool, error) {
 	if !found {
 		return authInfo{}, false, nil
 	}
-	// 特権判定は環境変数アカウントかどうかだけで決める（DB の is_admin は使わへん）。
+	// 特権判定は環境変数アカウントかどうかだけで決める（DB の is_admin は使わない）。
 	if s.cfg.IsEnvAccount(sess.Username) {
 		return authInfo{username: sess.Username, isAdmin: true}, true, nil
 	}
@@ -92,9 +92,9 @@ func (s *Server) resolveSession(r *http.Request) (authInfo, bool, error) {
 }
 
 // isNavigationRequest は未ログイン時に /login へリダイレクトすべき
-// 画面遷移 GET かを判定するで。非 HTTPS の LAN 環境などではブラウザが
-// Sec-Fetch-Mode を送らへんことがあるため（実機確認）、Accept に
-// text/html を含む GET も画面遷移として扱うんや。
+// 画面遷移 GET かを判定する。非 HTTPS の LAN 環境などではブラウザが
+// Sec-Fetch-Mode を送らないことがあるため（実機確認）、Accept に
+// text/html を含む GET も画面遷移として扱う。
 func isNavigationRequest(r *http.Request) bool {
 	if r.Method != http.MethodGet {
 		return false
@@ -110,7 +110,7 @@ func isNavigationRequest(r *http.Request) bool {
 	return false
 }
 
-// authenticateSession は WebUI 専用のセッション Cookie 認証ガードや。
+// authenticateSession は WebUI 専用のセッション Cookie 認証ガード。
 // Basic 認証は一切受け付けず、WWW-Authenticate も返さない。
 func (s *Server) authenticateSession(w http.ResponseWriter, r *http.Request) (string, bool) {
 	info, ok, err := s.resolveSession(r)

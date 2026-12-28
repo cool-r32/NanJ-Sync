@@ -9,23 +9,23 @@ import (
 	"github.com/romtenma/monasync/pkg/dat"
 )
 
-// 次スレ (WishList 17) の下書きや。元スレのタイトルを 1 つ進めて、
-// >>1 をコピーして、末尾に元スレのタイトルと URL を付けるで
-// (ChMate と同じ形)。フォームは編集できるままや。
+// 次スレ (WishList 17) の下書き。元スレのタイトルを 1 つ進めて、
+// >>1 をコピーし、末尾に元スレのタイトルと URL を付ける
+// (ChMate と同じ形式)。フォームは編集可能なまま。
 
-// nextTitleMarkerRe はタイトル中の番号マーカーや: Part/その/第/
+// nextTitleMarkerRe はタイトル中の番号マーカー: Part/その/第/
 // vol/スレ + 数字。マーカーの直後の数字だけが対象で、数字の
-// 前にある文字は見へんのや。
+// 前にある文字は見ない。
 var nextTitleMarkerRe = regexp.MustCompile(`(?i:part|vol\.?|その|第|スレ)[ 　]*([0-9０-９]+)`)
 
-// nextTitleTrailingRe は末尾の裸の数字や (マーカーが無いときの
-// 対象)。末尾の空白は許すで。
+// nextTitleTrailingRe は末尾の裸の数字 (マーカーが無いときの
+// 対象)。末尾の空白は許容する。
 var nextTitleTrailingRe = regexp.MustCompile(`([0-9０-９]+)[ 　]*$`)
 
-// nextThreadTitle はタイトル中のいちばん後ろの番号を 1 つ進める
-// やつや。マーカー付きの数字か末尾の裸の数字のうち、後ろにある
-// 方の数字を進めるで。全角数字もそのまま全角で進める。番号が
-// 無かったら " Part2" を付けるで。
+// nextThreadTitle はタイトル中のいちばん後ろの番号を 1 つ進める。
+// マーカー付きの数字か末尾の裸の数字のうち、後ろにある
+// 方の数字を進める。全角数字もそのまま全角で進める。番号が
+// 無ければ " Part2" を付ける。
 func nextThreadTitle(title string) string {
 	if strings.TrimSpace(title) == "" {
 		return ""
@@ -49,9 +49,9 @@ func nextThreadTitle(title string) string {
 	return title[:bestStart] + incrementDigits(title[bestStart:bestEnd]) + title[bestEnd:]
 }
 
-// incrementDigits は数字だけの文字列を桁繰り上げで 1 つ進めるやつや。
-// int を使わへんから 19 桁超でもオーバーフローせえへんし、ゼロ埋め
-// ("Part01" → "Part02") や全角数字 ("０９" → "１０") もそのまま保つで。
+// incrementDigits は数字だけの文字列を桁繰り上げで 1 つ進める。
+// int を使わないため 19 桁超でもオーバーフローせず、ゼロ埋め
+// ("Part01" → "Part02") や全角数字 ("０９" → "１０") もそのまま保つ。
 func incrementDigits(s string) string {
 	runes := []rune(s)
 	if len(runes) == 0 {
@@ -97,9 +97,9 @@ func incrementDigits(s string) string {
 }
 
 // nextThreadPrefill は次スレ用の下書き (タイトル・本文・注意) を
-// 作るやつや。元スレがお気に入りに無かったら下書きは作らへん
-// (フォームは普通に開く)。>>1 が取れへんかったらタイトルだけ
-// 入れて、そのことを notice で返すで。
+// 作る。元スレがお気に入りに無ければ下書きは作らない
+// (フォームは通常通り開く)。>>1 が取得できなかった場合はタイトルだけ
+// 入れて、そのことを notice で返す。
 func (s *Server) nextThreadPrefill(ctx context.Context, username, threadURL string) (subject, message, notice string) {
 	record, found, err := s.store.GetThread(ctx, username, threadURL)
 	if err != nil {
@@ -113,10 +113,10 @@ func (s *Server) nextThreadPrefill(ctx context.Context, username, threadURL stri
 	if s.dat == nil {
 		return subject, "", ">>1 が取れへんかったわ。タイトルだけ入れとるで"
 	}
-	// >>1 は変わらへんから、保存しとる dat があればそれでええ。
-	// 無かったら普通の Fetch に落とすで (viewer の OFF 時と同じ
-	// 扱いや。開いたときの新着チェック設定とは関係あらへん —
-	// 差分を取りに行くんやなく、>>1 だけ要るんやからな)。
+	// >>1 は変わらないため、保存している dat があればそれでよい。
+	// 無ければ通常の Fetch に落とす (viewer の OFF 時と同じ
+	// 扱い。開いたときの新着チェック設定とは関係ない —
+	// 差分を取りに行くのではなく、>>1 だけ必要なため)。
 	var result *dat.Result
 	if cached, found, ferr := s.dat.FetchCached(ctx, threadURL); ferr == nil && found {
 		result = cached
@@ -134,13 +134,13 @@ func (s *Server) nextThreadPrefill(ctx context.Context, username, threadURL stri
 		return subject, "", ">>1 が取れへんかったわ。タイトルだけ入れとるで"
 	}
 	// >>1 のコピー (dat の <br> を改行に、実体参照を戻す)、
-	// 空行、元スレのタイトル、元スレの URL — ChMate と同じ並びや。
+	// 空行、元スレのタイトル、元スレの URL — ChMate と同じ並び。
 	message = dat.PlainBodyText(first.Body) + "\n\n" + record.Title + "\n" + threadURL
 	return subject, message, ""
 }
 
-// firstPost はスレの >>1 を返すやつや。番号 1 のレスを探して、
-// 無かったら先頭のレスを返すで。
+// firstPost はスレの >>1 を返す。番号 1 のレスを探し、
+// 無ければ先頭のレスを返す。
 func firstPost(th *dat.Thread) *dat.Post {
 	if th == nil {
 		return nil

@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// WishList 20: テーマ設定や。デフォルトは light や (今の見た目やねん);
-// 保存された値は light/dark/auto/hai のいずれかへ正規化されて、
-// 知らん値はページを壊す代わりに light へフォールバックするんやで。
+// WishList 20: テーマ設定。デフォルトは light (今の見た目)。
+// 保存された値は light/dark/auto/hai のいずれかへ正規化され、
+// 不明な値はページを壊す代わりに light へフォールバックする。
 func TestThemeSetting(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()
@@ -35,7 +35,7 @@ func TestThemeSetting(t *testing.T) {
 		t.Fatalf("Theme after auto write = %q, want %q", got, ThemeAuto)
 	}
 
-	// 灰 (hai) も 4 つ目の値として通るんや。
+	// 灰 (hai) も 4 つ目の値として通る。
 	if err := st.SetTheme(ctx, "user", ThemeHai); err != nil {
 		t.Fatalf("SetTheme (hai): %v", err)
 	}
@@ -49,7 +49,7 @@ func TestThemeSetting(t *testing.T) {
 		t.Fatalf("NormalizeTheme(\" hai \") = %q, want %q", got, ThemeHai)
 	}
 
-	// 知らん値は light へ正規化されて保存されるんや。
+	// 不明な値は light へ正規化されて保存される。
 	if err := st.SetTheme(ctx, "user", "banana"); err != nil {
 		t.Fatalf("SetTheme (unknown): %v", err)
 	}
@@ -57,7 +57,7 @@ func TestThemeSetting(t *testing.T) {
 		t.Fatalf("Theme after unknown write = %q, want %q", got, ThemeLight)
 	}
 
-	// 壊れた保存値はデフォルトとして読み戻されるんや。
+	// 壊れた保存値はデフォルトとして読み戻される。
 	if err := st.SetSetting(ctx, "user", SettingTheme, "banana"); err != nil {
 		t.Fatalf("SetSetting: %v", err)
 	}

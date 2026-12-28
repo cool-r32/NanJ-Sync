@@ -15,7 +15,7 @@ import (
 )
 
 // loginSessionCookie は /login の GET で CSRF cookie を取得し、POST /login で
-// 有効なセッション Cookie を発行して返すテストヘルパーや。
+// 有効なセッション Cookie を発行して返すテストヘルパー。
 func loginSessionCookie(t *testing.T, srv *Server, username, password string) *http.Cookie {
 	t.Helper()
 	h := srv.handler()

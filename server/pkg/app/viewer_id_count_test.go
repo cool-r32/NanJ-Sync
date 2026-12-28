@@ -14,8 +14,8 @@ import (
 )
 
 func TestComputeThreadIDCounts(t *testing.T) {
-	// レス番号順と入力順がずれていても、通し番号はレス番号順になるで。
-	// ID 無し・ワッチョイのみは対象外、重複レス番号は先勝ちや。
+	// レス番号順と入力順がずれていても、通し番号はレス番号順になる。
+	// ID 無し・ワッチョイのみは対象外、重複レス番号は先勝ち。
 	posts := []dat.Post{
 		{Number: 5, Date: "2026/12/01(火) 10:05:00.00 ID:AAA11111"},
 		{Number: 1, Date: "2026/12/01(火) 10:01:00.00 ID:AAA11111"},
@@ -85,7 +85,7 @@ func TestIDEmphasisThresholds(t *testing.T) {
 func TestRenderDateHeaderIDCountAndSingleUnchanged(t *testing.T) {
 	u := "https://example.com/test/read.cgi/board/1/"
 
-	// 合計 1 の ID は現行表示と完全に同一（カウントも段階クラスも付かへん）。
+	// 合計 1 の ID は現行表示と完全に同一（カウントも段階クラスも付かない）。
 	single := string(renderDateHeader("2026/12/01(火) 10:00:00.00 ID:ONLYONE1", u, "", idCountInfo{Occurrence: 1, Total: 1}))
 	zero := string(renderDateHeader("2026/12/01(火) 10:00:00.00 ID:ONLYONE1", u, "", idCountInfo{}))
 	if single != zero {
@@ -101,19 +101,19 @@ func TestRenderDateHeaderIDCountAndSingleUnchanged(t *testing.T) {
 		t.Errorf("no-ID header = %q, want plain date", noID)
 	}
 
-	// ワッチョイのみは対象外や。
+	// ワッチョイのみは対象外。
 	watchoiOnly := string(renderDateHeader("2026/12/01(火) 10:00:00.00 ﾜｯﾁｮｲW ab12-cd34", u, "", idCountInfo{}))
 	if strings.Contains(watchoiOnly, "id-count") || strings.Contains(watchoiOnly, "id-emph-") {
 		t.Errorf("watchoi-only header must not have count or emphasis class: %s", watchoiOnly)
 	}
 
-	// 合計 5 の 4 回目: リンクとカウント両方に id-emph-2、カウントはリンクの外や。
+	// 合計 5 の 4 回目: リンクとカウント両方に id-emph-2、カウントはリンクの外。
 	multi := string(renderDateHeader("2026/12/01(火) 10:00:00.00 ID:AbCdEf12 ﾜｯﾁｮｲW ab12-cd34", u, "", idCountInfo{Occurrence: 4, Total: 5}))
 	wantLink := `<a class="filter-link id-emph-2" href="/thread?filter=id&amp;fv=AbCdEf12&amp;url=https%3A%2F%2Fexample.com%2Ftest%2Fread.cgi%2Fboard%2F1%2F">AbCdEf12</a> <span class="id-count id-emph-2">4/5</span>`
 	if !strings.Contains(multi, " ID:"+wantLink) {
 		t.Errorf("multi header missing expected ID link+count:\ngot:  %s\nwant substring: %s", multi, " ID:"+wantLink)
 	}
-	// ワッチョイは通常リンクのままや。
+	// ワッチョイは通常リンクのまま。
 	if !strings.Contains(multi, ` ﾜｯﾁｮｲ <a class="filter-link" href=`) {
 		t.Errorf("watchoi link should remain plain filter-link: %s", multi)
 	}
@@ -208,7 +208,7 @@ func TestViewerIDCountsNormalTreeAndFiltered(t *testing.T) {
 		t.Errorf("total=1 ID must not have id-count span")
 	}
 
-	// 2. ツリー表示: レスの並びが変わっても通し番号はレス番号順のままや。
+	// 2. ツリー表示: レスの並びが変わっても通し番号はレス番号順のまま。
 	srvTree := newIDCountTestServer(t)
 	tree := getIDCountView(t, srvTree, "&view=tree")
 	for _, want := range []string{
@@ -222,7 +222,7 @@ func TestViewerIDCountsNormalTreeAndFiltered(t *testing.T) {
 		}
 	}
 
-	// 3. 抽出表示（名前抽出や ID 抽出）でもスレ全体の値のまま数え直さへん。
+	// 3. 抽出表示（名前抽出や ID 抽出）でもスレ全体の値のまま数え直さない。
 	// ID 抽出: IDFOUR04（全 4 件）は 1/4〜4/4・id-emph-2。
 	filteredID := getIDCountView(t, srv, "&filter=id&fv=IDFOUR04")
 	for i := 1; i <= 4; i++ {
@@ -247,7 +247,7 @@ func TestViewerIDCountsNormalTreeAndFiltered(t *testing.T) {
 	}}
 	seedViewerThread(t, partialSrv)
 	filteredName := getIDCountView(t, partialSrv, "&filter=name&fv="+url.QueryEscape("名前B"))
-	// 抽出対象は res 2 と res 4 の 2 件だけやが、スレ全体では 2/4 と 4/4（id-emph-2）になるで。
+	// 抽出対象は res 2 と res 4 の 2 件だけだが、スレ全体では 2/4 と 4/4（id-emph-2）になる。
 	for _, want := range []string{
 		`<span class="id-count id-emph-2">2/4</span>`,
 		`<span class="id-count id-emph-2">4/4</span>`,
@@ -260,7 +260,7 @@ func TestViewerIDCountsNormalTreeAndFiltered(t *testing.T) {
 		t.Errorf("name-filtered view must not recount within filtered subset")
 	}
 
-	// 4. テーマ共有ベース (themeStyleHTML) には ID 強調変数を入れへん（viewer.css 専用や）。
+	// 4. テーマ共有ベース (themeStyleHTML) には ID 強調変数を入れない（viewer.css 専用）。
 	if strings.Contains(themeStyleHTML, "--id-emph-") {
 		t.Errorf("themeStyleHTML must not define --id-emph-* variables")
 	}
@@ -302,7 +302,7 @@ func TestIDCountDuplicatePostNumberGuard(t *testing.T) {
 	}}
 	seedViewerThread(t, srv)
 
-	// 通常表示: OTHER999 に FIRST001 の 1/2 や id-emph-1 が誤付与されへん。
+	// 通常表示: OTHER999 に FIRST001 の 1/2 や id-emph-1 が誤付与されない。
 	normal := getIDCountView(t, srv, "")
 	if !strings.Contains(normal, `>FIRST001</a> <span class="id-count id-emph-1">1/2</span>`) {
 		t.Errorf("first post FIRST001 missing 1/2 count")
@@ -317,7 +317,7 @@ func TestIDCountDuplicatePostNumberGuard(t *testing.T) {
 		t.Errorf("duplicate post OTHER999 must not inherit FIRST001 count or emphasis class")
 	}
 
-	// 抽出表示: OTHER999 のみ抽出しても誤付与されへん。
+	// 抽出表示: OTHER999 のみ抽出しても誤付与されない。
 	filtered := getIDCountView(t, srv, "&filter=id&fv=OTHER999")
 	if strings.Contains(filtered, `class="id-count`) || strings.Contains(filtered, `class="filter-link id-emph-1"`) {
 		t.Errorf("filtered OTHER999 view must not carry FIRST001 count or emphasis class")

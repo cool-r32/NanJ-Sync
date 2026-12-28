@@ -51,9 +51,9 @@ func newViewedServer(t *testing.T) *Server {
 	return New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 }
 
-// ツリー表示やでの表示済みレス報告は、読み位置を報告された最大値まで
-// 進めるで。Now もそれに追随して、
-// Count には触らへんのや。
+// ツリー表示の表示済みレス報告は、読み位置を報告された最大値まで
+// 進める。Now もそれに追随して、
+// Count には触らない。
 func TestHandleThreadViewedAdvancesReadPosition(t *testing.T) {
 	srv := newViewedServer(t)
 	seedViewedThread(t, srv, 2, 2, 5)
@@ -67,8 +67,8 @@ func TestHandleThreadViewedAdvancesReadPosition(t *testing.T) {
 	}
 }
 
-// 保存位置より後ろの報告で読み位置が巻き戻ったらあかんのや
-// （store は max でマージするで）。
+// 保存位置より後ろの報告で読み位置が巻き戻ってはならない
+// （store は max でマージする）。
 func TestHandleThreadViewedNeverRollsBack(t *testing.T) {
 	srv := newViewedServer(t)
 	seedViewedThread(t, srv, 4, 4, 5)
@@ -83,7 +83,7 @@ func TestHandleThreadViewedNeverRollsBack(t *testing.T) {
 }
 
 // 末尾を超えた報告は、max マージで膨らませる代わりに、保存済み
-// Count にクランプされるんや。
+// Count にクランプされる。
 func TestHandleThreadViewedClampsToCount(t *testing.T) {
 	srv := newViewedServer(t)
 	seedViewedThread(t, srv, 2, 2, 5)
@@ -97,15 +97,15 @@ func TestHandleThreadViewedClampsToCount(t *testing.T) {
 	}
 }
 
-// 読んだ人自身のお気に入りの外のスレへの報告は弾かれるで。未認証の
+// 読んだ人自身のお気に入りの外のスレへの報告は弾かれる。未認証の
 // 呼び出し、POST 以外のメソッド、壊れた値も
-// 一緒に弾かれるんや。
+// 一緒に弾かれる。
 func TestHandleThreadViewedRejectsInvalidReports(t *testing.T) {
 	srv := newViewedServer(t)
 	seedViewedThread(t, srv, 2, 2, 5)
 
-	// 保存済みお気に入りやないスレ（別の板のやつとか、別のユーザーの
-	// リストのやつ）や：404 で、何も作られへんのや。
+	// 保存済みお気に入りではないスレ（別の板のものや、別のユーザーの
+	// リストのもの）：404 で、何も作られない。
 	rec := postViewed(t, srv, "url=https://example.com/test/read.cgi/board/999/&seen=3")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("non-favorite report: status = %d, want 404", rec.Code)
@@ -114,19 +114,19 @@ func TestHandleThreadViewedRejectsInvalidReports(t *testing.T) {
 		t.Fatalf("non-favorite report must not create a thread: found=%v err=%v", found, err)
 	}
 
-	// 値があらへんか壊れとるやつや：400 や。
+	// 値が無いか壊れているもの：400。
 	for _, body := range []string{
-		"seen=3",                               // url なしや
-		"url=" + viewerThreadURL,               // seen なしや
-		"url=" + viewerThreadURL + "&seen=abc", // 数字やないで
-		"url=" + viewerThreadURL + "&seen=-1",  // 負の数や
+		"seen=3",                               // url なし
+		"url=" + viewerThreadURL,               // seen なし
+		"url=" + viewerThreadURL + "&seen=abc", // 数字ではない
+		"url=" + viewerThreadURL + "&seen=-1",  // 負の数
 	} {
 		if rec := postViewed(t, srv, body); rec.Code != http.StatusBadRequest {
 			t.Fatalf("body %q: status = %d, want 400", body, rec.Code)
 		}
 	}
 
-	// 認証なしや：401 や。
+	// 認証なし：401。
 	req := httptest.NewRequest(http.MethodPost, "/threads/viewed", strings.NewReader("url="+viewerThreadURL+"&seen=3"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
@@ -135,7 +135,7 @@ func TestHandleThreadViewedRejectsInvalidReports(t *testing.T) {
 		t.Fatalf("unauthenticated: status = %d, want 401", rec.Code)
 	}
 
-	// GET は受け付けへんのや（sendBeacon は常時 post するで）。
+	// GET は受け付けない（sendBeacon は常時 post する）。
 	req = httptest.NewRequest(http.MethodGet, "/threads/viewed?url="+viewerThreadURL+"&seen=3", nil)
 	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
@@ -144,16 +144,16 @@ func TestHandleThreadViewedRejectsInvalidReports(t *testing.T) {
 		t.Fatalf("GET: status = %d, want 405", rec.Code)
 	}
 
-	// 弾かれた報告はどれも位置を動かしとらんのや。
+	// 弾かれた報告はどれも位置を動かしていない。
 	if read, now, count := viewedRecord(t, srv); read != 2 || now != 2 || count != 5 {
 		t.Fatalf("after rejected reports: read/now/count = %d/%d/%d, want 2/2/5", read, now, count)
 	}
 }
 
-// お気に入りリストは no-store で配信されるから、戻るボタンで
-// 再リクエストされるんや：スレを読んだあと（表示済みレスの報告で
-// 保存位置が進んだやつ）で Back したら、減った未読数が出なあかんのや。
-// bfcache で凍ったリストが出たらあかんので。
+// お気に入りリストは no-store で配信されるため、戻るボタンで
+// 再リクエストされる：スレを読んだあと（表示済みレスの報告で
+// 保存位置が進んだもの）で Back したら、減った未読数が出なければならない。
+// bfcache で凍ったリストが出てはならないため。
 func TestAdminPageServedNoStore(t *testing.T) {
 	srv := newViewedServer(t)
 	seedViewerThread(t, srv)
@@ -170,9 +170,9 @@ func TestAdminPageServedNoStore(t *testing.T) {
 	}
 }
 
-// 追跡スクリプトはツリー表示やでにだけ付くで。通常表示やで
-// （書き戻しでスレが末尾まで既読になるやつ）には
-// 付いたらあかんのや。
+// 追跡スクリプトはツリー表示にだけ付く。通常表示
+// （書き戻しでスレが末尾まで既読になるもの）には
+// 付いてはならない。
 func TestHandleThreadViewTrackingScriptOnlyInTreeView(t *testing.T) {
 	srv := newViewedServer(t)
 	srv.dat = stubDatFetcher{result: treeDatResult()}
@@ -186,14 +186,14 @@ func TestHandleThreadViewTrackingScriptOnlyInTreeView(t *testing.T) {
 		t.Fatal("tree view tracking should report via sendBeacon")
 	}
 	// iOS Chrome (WKWebView) では pagehide 時の sendBeacon が
-	// 届かへんことがあるから、keepalive fetch も一緒に送るで。
-	// /threads/viewed は最大値マージで冪等やから二重送信は無害や。
+	// 届かないことがあるため、keepalive fetch も一緒に送る。
+	// /threads/viewed は最大値マージで冪等のため二重送信は無害。
 	if !strings.Contains(body, "keepalive") {
 		t.Fatal("tree view tracking should also report via keepalive fetch (sendBeacon is unreliable on iOS Chrome)")
 	}
-	// 戻るボタンの経路や：離脱（Back 経由も含む）は pagehide で報告して、
-	// back/forward キャッシュの復元は pageshow で追跡を再開するんや。
-	// 永続化された状態は保持したままやで。
+	// 戻るボタンの経路：離脱（Back 経由も含む）は pagehide で報告して、
+	// back/forward キャッシュの復元は pageshow で追跡を再開する。
+	// 永続化された状態は保持したまま。
 	if !strings.Contains(body, "addEventListener('pagehide'") {
 		t.Fatal("tree view tracking should report on pagehide (the back-button exit path)")
 	}
@@ -201,9 +201,9 @@ func TestHandleThreadViewTrackingScriptOnlyInTreeView(t *testing.T) {
 		t.Fatal("tree view tracking should resume on a bfcache restore (pageshow, persisted)")
 	}
 
-	// （明示的に view=normal や：上のツリー要求は、トグルが全体に保存する
-	// ルールで全体デフォルトモードをツリーに書き換えたから、裸の要求は
-	// もう通常表示やでにはならへんのや。）
+	// （明示的に view=normal：上のツリー要求は、トグルが全体に保存する
+	// ルールで全体デフォルトモードをツリーに書き換えたため、裸の要求は
+	// もう通常表示にはならない。）
 	body = getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&view=normal")
 	if strings.Contains(body, "IntersectionObserver") || strings.Contains(body, "/threads/viewed") {
 		t.Fatal("normal view must not carry the displayed-posts tracking script")

@@ -54,11 +54,11 @@ func TestRenderBodyThumbs(t *testing.T) {
 	if !strings.Contains(out, `loading="lazy"`) {
 		t.Errorf("lazy loading missing: %s", out)
 	}
-	// 頭無し URL は https に復元されてサムネイル対象になるんや。
+	// 頭無し URL は https に復元されてサムネイル対象になる。
 	if !strings.Contains(out, `data-full="https://example.com/b.png"`) {
 		t.Errorf("headless thumb missing: %s", out)
 	}
-	// 表示テキストは書かれたままや (WishList 09 の規則は不変や)。
+	// 表示テキストは書かれたまま (WishList 09 の規則は不変)。
 	if !strings.Contains(out, ">ttps://example.com/b.png</a>") {
 		t.Errorf("headless display changed: %s", out)
 	}
@@ -79,8 +79,8 @@ func TestRenderBodyThumbsOffAndMosaicOff(t *testing.T) {
 }
 
 func TestRenderBodyThumbAnchor(t *testing.T) {
-	// BBS 生成アンカーの画像リンクも対象や。内側が URL そのもの
-	// でもサムネイルはリンクの外に1つだけ出るんや。
+	// BBS 生成アンカーの画像リンクも対象。内側が URL そのもの
+	// でもサムネイルはリンクの外に1つだけ出る。
 	body := `<a href="https://example.com/a.png">https://example.com/a.png</a>`
 	out := RenderBodyWithOptions(body, RenderOptions{Thumbs: true, Mosaic: true})
 	if strings.Count(out, `class="thumb-wrap"`) != 1 {
@@ -89,7 +89,7 @@ func TestRenderBodyThumbAnchor(t *testing.T) {
 	if strings.Index(out, "</a>") > strings.Index(out, "thumb-wrap") {
 		t.Errorf("thumb inside anchor: %s", out)
 	}
-	// 画像やないアンカーには付かへんのや。
+	// 画像でないアンカーには付かない。
 	body = `<a href="https://example.com/page">ページ</a>`
 	out = RenderBodyWithOptions(body, RenderOptions{Thumbs: true, Mosaic: true})
 	if strings.Contains(out, "thumb-wrap") {
@@ -98,7 +98,7 @@ func TestRenderBodyThumbAnchor(t *testing.T) {
 }
 
 func TestRenderBodyThumbEscapesURL(t *testing.T) {
-	// クエリに引用符が混ざっても属性を破れへんのや。
+	// クエリに引用符が混ざっても属性を破れない。
 	body := `https://example.com/a.jpg?x="onerror="alert(1)`
 	out := RenderBodyWithOptions(body, RenderOptions{Thumbs: true, Mosaic: false})
 	if strings.Contains(out, `"onerror="`) {

@@ -10,9 +10,9 @@ import (
 	"github.com/romtenma/monasync/pkg/store"
 )
 
-// postMatchesNG はレスが NGルールに1つでも当てはまるかどうかや
+// postMatchesNG はレスが NGルールに1つでも当てはまるかどうかを返す
 // (WishList 22)。種類ごとの判定は：
-//   - ワード: タグ除去後の本文に部分一致 (名前は見へん — 名前は
+//   - ワード: タグ除去後の本文に部分一致 (名前は見ない — 名前は
 //     NGネームで別々に管理する)
 //   - ID: 日付欄の ID と完全一致
 //   - ネーム: 名前の正規化 (抽出と同じ NameKey) と完全一致
@@ -60,23 +60,23 @@ func postMatchesNG(post dat.Post, rules []store.NGRule) bool {
 	return false
 }
 
-// ngIDCountMinActiveThreshold は ID 回数による自動あぼーんが有効になる最小閾値や。
-// 1 以下（既定 0 および 1）は全レスあぼーん事故を防ぐため無効扱いとするで。
+// ngIDCountMinActiveThreshold は ID 回数による自動あぼーんが有効になる最小閾値。
+// 1 以下（既定 0 および 1）は全レスあぼーん事故を防ぐため無効扱いとする。
 const ngIDCountMinActiveThreshold = 2
 
 // computeAboonSet はあぼーん (非表示) にするレス番号の集合を返す
-// や (WishList 22)。まずルールに直接当てはまるレスを集めて、
-// 連鎖が ON なら親が隠れとる子孫も集めるで。親は最初のアンカー
-// だけ (ツリー表示と同じルール) や。アンカー先は必ず小さい番号
-// やから、辿れば必ず終わるで — それでも後ろ向きのアンカーには
-// 辿らへんようにしとる。
+// (WishList 22)。まずルールに直接当てはまるレスを集め、
+// 連鎖が ON なら親が隠れている子孫も集める。親は最初のアンカー
+// のみ (ツリー表示と同じルール)。アンカー先は必ず小さい番号
+// のため、辿れば必ず終わる — それでも後ろ向きのアンカーには
+// 辿らないようにしている。
 func computeAboonSet(posts []dat.Post, rules []store.NGRule, chain bool) map[int]bool {
 	return computeAboonSetWithIDThreshold(posts, rules, chain, threadIDCounts{}, 0)
 }
 
 // computeAboonSetWithIDThreshold は NG ルールと ID 回数閾値（スレ全体合計）の
-// 和集合を直接ヒットとして集め、連鎖が ON なら両方の子孫もあぼーん対象に含めるで。
-// ID の無いレス（ワッチョイのみ含む）は自動あぼーんの対象外や。
+// 和集合を直接ヒットとして集め、連鎖が ON なら両方の子孫もあぼーん対象に含める。
+// ID の無いレス（ワッチョイのみ含む）は自動あぼーんの対象外。
 func computeAboonSetWithIDThreshold(posts []dat.Post, rules []store.NGRule, chain bool, idCounts threadIDCounts, idThreshold int) map[int]bool {
 	autoAboonActive := idThreshold >= ngIDCountMinActiveThreshold
 	hidden := make(map[int]bool, len(posts))
@@ -126,19 +126,19 @@ func computeAboonSetWithIDThreshold(posts []dat.Post, rules []store.NGRule, chai
 	return hidden
 }
 
-// aboonViewerPost はあぼーん表示のプレースホルダや: Aboon だけ立てて
-// 内容はそのまま残す。内容はテンプレート側で hidden の div に入れて、
-// 「あぼーんやで」をタップしたら表示できるで。Depth (ツリーの
-// インデント) と Context (文脈コピー) は保つで。
+// aboonViewerPost はあぼーん表示のプレースホルダ: Aboon だけ立てて
+// 内容はそのまま残す。内容はテンプレート側で hidden の div に入れ、
+// 「あぼーんやで」をタップしたら表示できる。Depth (ツリーの
+// インデント) と Context (文脈コピー) は保つ。
 // 注意：内容はページの HTML に残る (表示は隠れるだけ) —
-// ソースを見れば読めてしまう。タップ表示のための代償や。
+// ソースを見れば読めてしまう。タップ表示のための代償である。
 func aboonViewerPost(vp viewerPost) viewerPost {
 	vp.Aboon = true
 	return vp
 }
 
 // applyAboon は表示用レス一覧のうち隠す番号をあぼーん表示に
-// 置き換えるやつや。隠した件数も返すで。
+// 置き換える。隠した件数も返す。
 func applyAboon(posts []viewerPost, hidden map[int]bool) ([]viewerPost, int) {
 	count := 0
 	for i := range posts {
@@ -152,7 +152,7 @@ func applyAboon(posts []viewerPost, hidden map[int]bool) ([]viewerPost, int) {
 	return posts, count
 }
 
-// handleNGAdd は NGルールを1件追加するやつや (POST /settings/ng/add)。
+// handleNGAdd は NGルールを1件追加する (POST /settings/ng/add)。
 func (s *Server) handleNGAdd(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -174,20 +174,20 @@ func (s *Server) handleNGAdd(w http.ResponseWriter, r *http.Request) {
 		log.Printf("NGルール追加できんかったわ: %v", addErr)
 		message = "NGルールを追加できへんかったわ"
 	}
-	// 返信ポップアップ (WishList 25) からの追加は、スレに戻るで。
+	// 返信ポップアップ (WishList 25) からの追加は、スレに戻る。
 	// return_to はスレの URL だけ受け付ける (他サイトへの
-	// リダイレクトには使えへん)。追加に失敗したときは、成功と
-	// 見分けが付くようメッセージを付けて戻るで (200件上限や
+	// リダイレクトには使えない)。追加に失敗したときは、成功と
+	// 見分けが付くようメッセージを付けて戻る (200件上限や
 	// 空値・不正 kind のとき)。フラグメント (#resN) の前に
-	// 差し込む — 後ろに付けるとフラグメントの一部になるからな。
-	// スレ画面は message を注意バナーで出すで。
+	// 差し込む — 後ろに付けるとフラグメントの一部になるため。
+	// スレ画面は message を注意バナーで出す。
 	if returnTo := strings.TrimSpace(r.FormValue("return_to")); returnTo != "" {
 		if u, err := neturl.Parse(returnTo); err == nil &&
 			u.Scheme == "" && u.Host == "" && u.User == nil && u.Opaque == "" &&
 			u.Path == "/thread" && u.Query().Get("url") != "" {
 			q := u.Query()
 			q.Del("message")
-			// url パラメータを先頭に保ち、失敗時の message は末尾に付けるで。
+			// url パラメータを先頭に保ち、失敗時の message は末尾に付ける。
 			threadURLVal := q.Get("url")
 			q.Del("url")
 			parts := []string{"url=" + neturl.QueryEscape(threadURLVal)}
@@ -205,7 +205,7 @@ func (s *Server) handleNGAdd(w http.ResponseWriter, r *http.Request) {
 	redirectWithFlash(w, r, "/settings", "message", message)
 }
 
-// handleNGDelete は NGルールを1件消すやつや (POST /settings/ng/delete)。
+// handleNGDelete は NGルールを1件削除する (POST /settings/ng/delete)。
 func (s *Server) handleNGDelete(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)

@@ -7,12 +7,12 @@ import (
 	"time"
 )
 
-// HistoryRetention はユーザーごとの履歴の保持件数や (WishList 18)。
-// 読み込み履歴も書き込み履歴も、この件数を超えた古い分は捨てるで
+// HistoryRetention はユーザーごとの履歴の保持件数 (WishList 18)。
+// 読み込み履歴も書き込み履歴も、この件数を超えた古い分は捨てる。
 const HistoryRetention = 200
 
-// HistoryEntry は履歴の1行や: スレの URL とタイトル、書き込み履歴だけ抜粋を持つ。
-// At は RFC3339Nano の文字列や (他の時刻列と同じ形や)
+// HistoryEntry は履歴の1行: スレの URL とタイトル、書き込み履歴だけ抜粋を持つ。
+// At は RFC3339Nano の文字列 (他の時刻列と同じ形式)。
 type HistoryEntry struct {
 	URL     string
 	Title   string
@@ -20,8 +20,8 @@ type HistoryEntry struct {
 	At      string
 }
 
-// RecordRead は読み込み履歴に1件入れるやつや (WishList 18)。
-// スレごとに1行だけ持って、見直したら最終閲覧時刻で上書きするで。
+// RecordRead は読み込み履歴に1件入れる (WishList 18)。
+// スレごとに1行だけ持ち、見直したら最終閲覧時刻で上書きする。
 func (s *Store) RecordRead(ctx context.Context, username, threadURL, title string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -40,8 +40,8 @@ func (s *Store) RecordRead(ctx context.Context, username, threadURL, title strin
 	return s.pruneHistory(ctx, username, "read_history", "url", "viewed_at DESC, url ASC")
 }
 
-// RecordPost は書き込み履歴に1件入れるやつや (WishList 18)。
-// 投稿ごとに1行で、抜粋は本文の先頭だけや。
+// RecordPost は書き込み履歴に1件入れる (WishList 18)。
+// 投稿ごとに1行で、抜粋は本文の先頭だけ。
 func (s *Store) RecordPost(ctx context.Context, username, threadURL, title, excerpt string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -57,9 +57,9 @@ func (s *Store) RecordPost(ctx context.Context, username, threadURL, title, exce
 	return s.pruneHistory(ctx, username, "post_history", "id", "id DESC")
 }
 
-// pruneHistory は履歴テーブルから保持件数を超えた古い行を捨てるやつや。
+// pruneHistory は履歴テーブルから保持件数を超えた古い行を捨てる。
 // table/key/order はこのファイルの RecordRead/RecordPost
-// から渡す固定文字列だけや — 外部入力は絶対入らへん
+// から渡す固定文字列だけ — 外部入力は絶対に入らない。
 func (s *Store) pruneHistory(ctx context.Context, username, table, key, order string) error {
 	query := fmt.Sprintf(`
 		DELETE FROM %s
@@ -78,7 +78,7 @@ func (s *Store) pruneHistory(ctx context.Context, username, table, key, order st
 	return nil
 }
 
-// ListReadHistory は読み込み履歴を新しい順に返すやつや (WishList 18)。
+// ListReadHistory は読み込み履歴を新しい順に返す (WishList 18)。
 func (s *Store) ListReadHistory(ctx context.Context, username string, limit, offset int) ([]HistoryEntry, error) {
 	return s.listHistory(ctx, `
 		SELECT url, title, '' AS excerpt, viewed_at
@@ -89,7 +89,7 @@ func (s *Store) ListReadHistory(ctx context.Context, username string, limit, off
 	`, username, limit, offset)
 }
 
-// ListPostHistory は書き込み履歴を新しい順に返すやつや (WishList 18)。
+// ListPostHistory は書き込み履歴を新しい順に返す (WishList 18)。
 func (s *Store) ListPostHistory(ctx context.Context, username string, limit, offset int) ([]HistoryEntry, error) {
 	return s.listHistory(ctx, `
 		SELECT url, title, excerpt, posted_at
@@ -123,12 +123,12 @@ func (s *Store) listHistory(ctx context.Context, query, username string, limit, 
 	return entries, nil
 }
 
-// CountReadHistory は読み込み履歴の件数を返すやつや (ページ数用や)
+// CountReadHistory は読み込み履歴の件数を返す (ページ数用)。
 func (s *Store) CountReadHistory(ctx context.Context, username string) (int, error) {
 	return s.countHistory(ctx, "read_history", username)
 }
 
-// CountPostHistory は書き込み履歴の件数を返すやつや (ページ数用や)
+// CountPostHistory は書き込み履歴の件数を返す (ページ数用)。
 func (s *Store) CountPostHistory(ctx context.Context, username string) (int, error) {
 	return s.countHistory(ctx, "post_history", username)
 }

@@ -2,12 +2,12 @@ package store
 
 import "testing"
 
-// Unread は Count - Read や、ゼロでクランプしとるで。ChMate データでは Now は単に
-// Read を映すだけや (どっちも現在の読書位置やねん)、一方 Count は
-// 既知の総数を運ぶんや — せやから積み残しは Count - Read で、Now は
-// そいつに何の役も果たさへんのや。カウンタは独立したソースから最大値で
-// マージされるから、Read より下の Count は "caught up" っちゅう意味や、
-// 負の積み残しでは決してあらへんのやで。
+// Unread は Count - Read をゼロでクランプした値である。ChMate データでは Now は単に
+// Read を映すだけ (どちらも現在の読書位置) である一方、Count は
+// 既知の総数を持つ — そのため積み残しは Count - Read であり、Now は
+// それに関与しない。カウンタは独立したソースから最大値で
+// マージされるため、Read より下の Count は "caught up" を意味し、
+// 負の積み残しではない。
 func TestThreadRecordUnread(t *testing.T) {
 	cases := []struct {
 		name  string

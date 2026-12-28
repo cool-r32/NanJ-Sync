@@ -1,11 +1,11 @@
 package app
 
-// ズレ検出時の取得 (A案、§10.12) の回帰テストや:
+// ズレ検出時の取得 (A案、§10.12) の回帰テスト:
 // 同期が Count だけを進めて DAT キャッシュが古いままの状態
 // (「Count > キャッシュの最終レス番号」) でビューアを開いた
 // ときの挙動を、実ストア・実 DAT キャッシュ・実フェッチャ
 // (相手は httptest の偽 5ch) で固定する。
-// 調査の経緯は nanjsync-viewer-stale-investigation.md を見てや。
+// 調査の経緯は nanjsync-viewer-stale-investigation.md を参照。
 
 import (
 	"context"
@@ -259,7 +259,7 @@ func TestViewerGapFetchFailureFallsBackToStaleCache(t *testing.T) {
 	}
 }
 
-// 取得しても揃わんと分かっとるスレは、ズレがあっても開くたびの
+// 取得しても揃わないと分かっているスレは、ズレがあっても開くたびの
 // 取得を繰り返さない。
 func TestViewerGapFetchSkipsKnownDeadThreads(t *testing.T) {
 	t.Run("archived flag recorded", func(t *testing.T) {
@@ -285,7 +285,7 @@ func TestViewerGapFetchSkipsKnownDeadThreads(t *testing.T) {
 		if _, err := fx.datSvc.Fetch(ctx, fx.threadURL); err != nil {
 			t.Fatalf("initial Fetch: %v", err)
 		}
-		// 5ch 側は 1000 件まで伸びて Count も 1000 に届いとる
+		// 5ch 側は 1000 件まで伸びて Count も 1000 に届いている
 		// (IsDead の定義で DAT落ち扱い)。キャッシュは 100 のまま。
 		fx.fake.setBody(makeGapDatBody(t, 1000))
 		fx.syncSeed(t, 100, 100, 1000)

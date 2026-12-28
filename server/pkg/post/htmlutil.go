@@ -11,8 +11,8 @@ import (
 
 // sanitizeConfirmationHTML は確認ページの HTML を HTML5 パーサ
 // (golang.org/x/net/html) で DOM に落としてから、厳格なホワイトリストで
-// 再シリアライズするんや。正規表現の未閉じ引用符バイパスや閉じタグ
-// 脱出、外部 <img> ビーコン、スクリプト/イベントハンドラ残存を根絶するで。
+// 再シリアライズする。正規表現の未閉じ引用符バイパスや閉じタグ
+// 脱出、外部 <img> ビーコン、スクリプト/イベントハンドラ残存を根絶する。
 func sanitizeConfirmationHTML(page string) string {
 	doc, err := html.Parse(strings.NewReader(page))
 	if err != nil {
@@ -45,7 +45,7 @@ func findFirstElement(n *html.Node, tag string) *html.Node {
 }
 
 var (
-	// dropSubtreeTags は中身ごと捨てる要素や (スクリプト・スタイル・SVG/Math・入力部品)。
+	// dropSubtreeTags は中身ごと捨てる要素 (スクリプト・スタイル・SVG/Math・入力部品)。
 	dropSubtreeTags = map[string]bool{
 		"script": true, "style": true, "noscript": true, "template": true,
 		"svg": true, "math": true, "title": true, "head": true,
@@ -53,7 +53,7 @@ var (
 		"embed": true, "applet": true, "video": true, "audio": true,
 		"canvas": true, "picture": true, "source": true, "track": true,
 	}
-	// allowedConfirmTags は確認文言の表示に許す無害な要素だけや。
+	// allowedConfirmTags は確認文言の表示に許す無害な要素だけ。
 	allowedConfirmTags = map[string]bool{
 		"p": true, "br": true, "hr": true,
 		"b": true, "strong": true, "i": true, "em": true, "u": true, "s": true,
@@ -82,7 +82,7 @@ func writeSanitizedNode(out *strings.Builder, n *html.Node) {
 		}
 		if !allowedConfirmTags[tag] {
 			// 許可外タグ（form, input, button, img, details 等）はタグ自体を落とし、
-			// テキスト確認文言が中にあれば子ノードだけ辿るで。
+			// テキスト確認文言が中にあれば子ノードだけ辿る。
 			if tag == "img" || tag == "input" || tag == "button" || tag == "link" || tag == "meta" || tag == "base" {
 				return
 			}
@@ -91,7 +91,7 @@ func writeSanitizedNode(out *strings.Builder, n *html.Node) {
 			}
 			return
 		}
-		// <a> は安全な http/https の href が無ければタグを落としてテキストだけ残すで。
+		// <a> は安全な http/https の href が無ければタグを落としてテキストだけ残す。
 		if tag == "a" {
 			href := strings.TrimSpace(nodeAttr(n, "href"))
 			u, err := url.Parse(href)
@@ -163,9 +163,9 @@ func tokenAttr(tok html.Token, key string) (string, bool) {
 }
 
 // extractHTMLForms は HTML5 トークナイザで全 <form> の action・文書順フィールド・
-// submit ラベルを抜くんや。DOM ツリー構築による <table><form> の空化（foster
+// submit ラベルを抜く。DOM ツリー構築による <table><form> の空化（foster
 // parenting）を避けつつ、コメント内の偽タグや <script> 内の文字列を正しく無視し、
-// 未閉じ <script> で壊れたページでも後続フォームを取りこぼさへんようにするで。
+// 未閉じ <script> で壊れたページでも後続フォームを取りこぼさないようにする。
 func extractHTMLForms(page string) []parsedHTMLForm {
 	return tokenizeHTMLForms(page, 0)
 }
@@ -261,7 +261,7 @@ func (ft *formTokenizer) handleStartTag(tt html.TokenType) bool {
 	}
 
 	// <script> は閉じタグ </script> まで飛ばす。ただし未閉じの孤立 <script> で
-	// 末尾まで飲み込んだ場合は、残余テキストを再トークン化してフォームを救うで。
+	// 末尾まで飲み込んだ場合は、残余テキストを再トークン化してフォームを救う。
 	if tag == "script" && tt == html.StartTagToken {
 		nextTT := ft.z.Next()
 		if nextTT == html.TextToken {
@@ -487,7 +487,7 @@ func (ft *formTokenizer) handleInput(tok html.Token) {
 			}
 		}
 	case "button", "reset", "file":
-		// 送信対象外や
+		// 送信対象外
 	case "checkbox", "radio":
 		if _, checked := tokenAttr(tok, "checked"); checked && name != "" {
 			if value == "" {
@@ -503,8 +503,8 @@ func (ft *formTokenizer) handleInput(tok html.Token) {
 }
 
 // validateSameHostAction はフォームの action を base に対して解決し、
-// 同一ホスト・安全なスキーム・期待パスを満たすときだけ許可するんや。
-// クロスオリジンやクエリ偽装 (?bbs.cgi) への POST 乗っ取りを防ぐで。
+// 同一ホスト・安全なスキーム・期待パスを満たすときだけ許可する。
+// クロスオリジンやクエリ偽装 (?bbs.cgi) への POST 乗っ取りを防ぐ。
 func validateSameHostAction(base *url.URL, rawAction string, matchPath func(string) bool) (string, bool) {
 	if base == nil || base.Host == "" {
 		return "", false
@@ -520,7 +520,7 @@ func validateSameHostAction(base *url.URL, rawAction string, matchPath func(stri
 	if resolved.Scheme != "http" && resolved.Scheme != "https" {
 		return "", false
 	}
-	// https ページから平文 http へのダウングレードは許さへんで。
+	// https ページから平文 http へのダウングレードは許さない。
 	if base.Scheme == "https" && resolved.Scheme != "https" {
 		return "", false
 	}

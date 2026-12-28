@@ -15,7 +15,7 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// mapDatFetcher は新着チェック用に URL ごとの出来合い結果を出すんや。
+// mapDatFetcher は新着チェック用に URL ごとの固定結果を返す。
 type mapDatFetcher struct {
 	results map[string]*dat.Result
 	errs    map[string]error
@@ -54,8 +54,8 @@ const (
 	freshThreadStale = "https://example.com/test/read.cgi/board/105/"
 )
 
-// seed は ChMate の形や：Now は Read の鏡（読み位置）で、
-// Count が既知の総数を運ぶんや。
+// seed は ChMate の形：Now は Read のミラー（読み位置）で、
+// Count が既知の総数を運ぶ。
 func seedFreshThreads(t *testing.T, srv *Server) {
 	t.Helper()
 	req := syncxml.Request{
@@ -74,12 +74,12 @@ func seedFreshThreads(t *testing.T, srv *Server) {
 	}
 }
 
-// 新着チェックは、生きとるレス総数を max ガード付き進捗更新で
-// Count に畳み込むんや：Count は上がってもええけど、Read と Now —
-// つまり読み位置 — は絶対に動かへんし、何も後ろには戻らへん。
-// 「新着」の判定は既知総数の Count に対してやるで：DAT が
-// Now より大きくても Count 以下なら新着やない。Now は読んだ人が
-// 止まった場所の鏡でしかあらへんからな。
+// 新着チェックは、生きているレス総数を max ガード付き進捗更新で
+// Count に畳み込む：Count は上がってもよいが、Read と Now —
+// つまり読み位置 — は絶対に動かず、何も後ろには戻らない。
+// 「新着」の判定は既知総数の Count に対して行う：DAT が
+// Now より大きくても Count 以下なら新着ではない。Now は読者が
+// 止まった位置のミラーに過ぎないためである。
 func TestRunFreshCheck(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -127,23 +127,23 @@ func TestRunFreshCheck(t *testing.T) {
 			t.Fatalf("%s counters = %d/%d/%d, want %d/%d/%d", url, record.Read, record.Now, record.Count, read, now, count)
 		}
 	}
-	// 新着レスは Count にだけ畳み込むで。読み位置
-	// （Read/Now）には触らへん — チェックで既読にしたり、
-	// 読んだ人が進んだフリをしたりしたらあかんのや。
+	// 新着レスは Count にだけ畳み込む。読み位置
+	// （Read/Now）には触らない — チェックで既読にしたり、
+	// 読者が進んだ扱いにしたりしてはならない。
 	assertCounters(freshThreadNew, 2, 2, 5)
-	// store の既知総数は DAT より先行っとった（10 > 4）：
-	// max ガードが 10 を守るんや。
+	// store の既知総数は DAT より先行していた（10 > 4）：
+	// max ガードが 10 を守る。
 	assertCounters(freshThreadAhead, 1, 1, 10)
-	// DAT（6）は Now（3）を超えるけど既知総数（8）は超えへん：
-	// 新着やないし、Count は 8 のままや。
+	// DAT（6）は Now（3）を超えるが既知総数（8）は超えない：
+	// 新着ではなく、Count は 8 のまま。
 	assertCounters(freshThreadKnown, 3, 3, 8)
-	// 失敗したらレコードはそのままやで。
+	// 失敗したらレコードはそのまま。
 	assertCounters(freshThreadErr, 0, 0, 1)
 	assertCounters(freshThreadStale, 3, 3, 3)
 }
 
-// blockingDatFetcher は解放されるまで全 fetch を停めるんや。せやからテストが
-// 実行中のジョブを観察できるんやで。
+// blockingDatFetcher は解放されるまで全 fetch を止める。そのためテストが
+// 実行中のジョブを観察できる。
 type blockingDatFetcher struct {
 	release chan struct{}
 }
@@ -177,7 +177,7 @@ func TestFreshCheckStartRejectsConcurrentRunAndReportsStatus(t *testing.T) {
 		t.Fatal("second startFreshCheck must be rejected while a job is running")
 	}
 
-	// ステータスエンドポイントは実行中のジョブを JSON で報告するんや。
+	// ステータスエンドポイントは実行中のジョブを JSON で報告する。
 	req := httptest.NewRequest(http.MethodGet, "/threads/check-fresh/status", nil)
 	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
@@ -205,8 +205,8 @@ func TestFreshCheckStartRejectsConcurrentRunAndReportsStatus(t *testing.T) {
 		t.Fatalf("checked = %d, want 5 after release", got)
 	}
 
-	// 開始ハンドラは管理画面へリダイレクトで戻るんや（fetcher は
-	// もう解放済みやから、別のジョブも蹴るで）。
+	// 開始ハンドラは管理画面へリダイレクトで戻る（fetcher は
+	// 既に解放済みのため、別のジョブも起動する）。
 	post := httptest.NewRequest(http.MethodPost, "/threads/check-fresh", nil)
 	attachDefaultSession(t, srv, post)
 	postRec := httptest.NewRecorder()
@@ -214,7 +214,7 @@ func TestFreshCheckStartRejectsConcurrentRunAndReportsStatus(t *testing.T) {
 	if postRec.Code != http.StatusSeeOther {
 		t.Fatalf("start handler = %d, want 303", postRec.Code)
 	}
-	// store を閉じる前に、ハンドラが始めたジョブを捌き切るんや。
+	// store を閉じる前に、ハンドラが始めたジョブを完了させる。
 	deadline = time.Now().Add(5 * time.Second)
 	for srv.freshStatusSnapshot("user").Running {
 		if time.Now().After(deadline) {
@@ -224,15 +224,15 @@ func TestFreshCheckStartRejectsConcurrentRunAndReportsStatus(t *testing.T) {
 	}
 }
 
-// 管理画面そのものの H1 + チェックボタンや：未読数はバッジで出て、
-// ボタンは DAT が配線されとる時だけ出るんや。
+// 管理画面そのものの H1 + チェックボタン：未読数はバッジで出て、
+// ボタンは DAT が配線されている時だけ出る。
 func TestAdminPageShowsUnreadBadgeAndFreshButton(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
 
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 	srv.dat = stubDatFetcher{result: sampleDatResult()}
-	seedNeighborThreads(t, srv) // B: 既読 1 / レス数 4 → 未読 3； C: 既読 0 / レス数 3 → 未読 3 や
+	seedNeighborThreads(t, srv) // B: 既読 1 / レス数 4 → 未読 3； C: 既読 0 / レス数 3 → 未読 3
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	attachDefaultSession(t, srv, req)
@@ -242,8 +242,8 @@ func TestAdminPageShowsUnreadBadgeAndFreshButton(t *testing.T) {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	// （描画された <span> 形式で数えるやつや：裸のクラス名はページの
-	// CSS と保存スクリプトにも出てくるからな。）
+	// （描画された <span> 形式で数える：裸のクラス名はページの
+	// CSS と保存スクリプトにも出てくるため。）
 	if got := strings.Count(body, `<span class="unread-badge">3</span>`); got != 2 {
 		t.Fatalf("unread badges showing 3 = %d, want 2 (threads B and C)", got)
 	}
@@ -255,7 +255,7 @@ func TestAdminPageShowsUnreadBadgeAndFreshButton(t *testing.T) {
 	}
 }
 
-// isFreshDBLockedError は DB ロック失敗の文言だけ拾うんや。
+// isFreshDBLockedError は DB ロック失敗の文言だけ拾う。
 func TestIsFreshDBLockedError(t *testing.T) {
 	locked := []string{
 		"update thread: database is locked (5) (SQLITE_BUSY)",
@@ -281,7 +281,7 @@ func TestIsFreshDBLockedError(t *testing.T) {
 }
 
 // applyFreshOutcome は DB エラーを Failed の合計に残したまま、
-// FailedDB にも数えるんや。Stale・fetch 失敗は Failed だけやで。
+// FailedDB にも数える。Stale・fetch 失敗は Failed だけ。
 func TestApplyFreshOutcome(t *testing.T) {
 	var st freshCheckStatus
 	applyFreshOutcome(&st, freshOutcomeNew)
@@ -300,14 +300,14 @@ func TestApplyFreshOutcome(t *testing.T) {
 	if st.FailedDB != 1 {
 		t.Fatalf("failed_db = %d, want 1", st.FailedDB)
 	}
-	// Failed は合計のままや：FailedDB はその内数やで。
+	// Failed は合計のまま：FailedDB はその内数。
 	if st.FailedDB > st.Failed {
 		t.Fatalf("failed_db (%d) must not exceed failed (%d)", st.FailedDB, st.Failed)
 	}
 }
 
-// 新着チェック結果の表示は、DB エラーがあるときだけその件数を出すんや。
-// DB エラーが 0 のときは今まで通りの表示になるで。
+// 新着チェック結果の表示は、DB エラーがあるときだけその件数を出す。
+// DB エラーが 0 のときは従来通りの表示になる。
 func TestFreshResultShowsDBErrorCount(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -344,8 +344,8 @@ func TestFreshResultShowsDBErrorCount(t *testing.T) {
 }
 
 // WishList 48: 新着チェック結果バナー (#fresh-result) は完了直後の 1 回だけ
-// 表示し、以降の再読み込みでは出さへん。新しいチェックが終わったら再び 1 回だけ
-// 表示される。ポーリング・背景 fetch・先読み・実行中表示では消費せえへん。
+// 表示し、以降の再読み込みでは出さない。新しいチェックが終わったら再び 1 回だけ
+// 表示される。ポーリング・背景 fetch・先読み・実行中表示では消費しない。
 func TestFreshResultShownOncePerRun(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -370,7 +370,7 @@ func TestFreshResultShownOncePerRun(t *testing.T) {
 		return rec.Body.String()
 	}
 
-	// 1. 実行中はチェック中バナーが出て、結果バナーは出ず消費もされへん。
+	// 1. 実行中はチェック中バナーが出て、結果バナーは出ず消費もされない。
 	if !srv.startFreshCheck("user") {
 		t.Fatal("startFreshCheck should succeed")
 	}
@@ -388,7 +388,7 @@ func TestFreshResultShownOncePerRun(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// 3. ステータスポーリング・背景 fetch・先読みでは結果を消費せえへん。
+	// 3. ステータスポーリング・背景 fetch・先読みでは結果を消費しない。
 	pollReq := httptest.NewRequest(http.MethodGet, "/threads/check-fresh/status", nil)
 	attachDefaultSession(t, srv, pollReq)
 	pollRec := httptest.NewRecorder()
@@ -412,7 +412,7 @@ func TestFreshResultShownOncePerRun(t *testing.T) {
 		t.Fatal("ResultShown should be true after first display")
 	}
 
-	// 5. 2 回目以降の再読み込み（/ や /?unread=1）では #fresh-result は出えへん。
+	// 5. 2 回目以降の再読み込み（/ や /?unread=1）では #fresh-result は出ない。
 	if body := getAdmin("/", map[string]string{"Sec-Fetch-Dest": "document"}); strings.Contains(body, `id="fresh-result"`) {
 		t.Fatal("second reload must not display #fresh-result again")
 	}
@@ -420,7 +420,7 @@ func TestFreshResultShownOncePerRun(t *testing.T) {
 		t.Fatal("unread view reload must not display #fresh-result again")
 	}
 
-	// 6. 新しいチェックを実行して完了したら、再び 1 回だけ表示されるで。
+	// 6. 新しいチェックを実行して完了したら、再び 1 回だけ表示される。
 	srv.dat = stubDatFetcher{result: datResultWithPosts(5)}
 	if !srv.startFreshCheck("user") {
 		t.Fatal("second startFreshCheck should succeed")
@@ -452,7 +452,7 @@ func TestFreshResultConsumptionIsolatedPerUser(t *testing.T) {
 		})
 	}
 
-	// alice が 1 回表示して消費しても、bob の未表示結果は残るで。
+	// alice が 1 回表示して消費しても、bob の未表示結果は残る。
 	reqA := usersAuthedRequest(t, srv, http.MethodGet, "/", "alice", "alice-pass", nil)
 	recA := httptest.NewRecorder()
 	srv.handleAdminPage(recA, reqA)
@@ -499,7 +499,7 @@ func TestFreshRunningBannerBackgroundUnified(t *testing.T) {
 		t.Errorf("base .notice-state rule must remain unified style")
 	}
 
-	// 他画面の .notice-state にも fresh-checking が付かへん。
+	// 他画面の .notice-state にも fresh-checking が付かない。
 	_, _, trashBody := doGet(t, srv, "/trash?error=err", srv.handleTrashPage)
 	if strings.Contains(trashBody, "fresh-checking") {
 		t.Errorf("trash page must not carry fresh-checking class or rule")

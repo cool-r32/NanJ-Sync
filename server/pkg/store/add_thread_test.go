@@ -18,8 +18,8 @@ func recordsByURL(records []ThreadRecord) map[string]ThreadRecord {
 	return byURL
 }
 
-// AddThread は文書化された初期値と保護フラグ付きでスレを登録するんや;
-// 同じ URL の二回目の追加は冪等な no-op やで。
+// AddThread は文書化された初期値と保護フラグ付きでスレを登録する。
+// 同じ URL の二回目の追加は冪等な no-op。
 func TestAddThreadRegistersWithProtection(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 4, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)
@@ -68,11 +68,11 @@ func TestAddThreadRegistersWithProtection(t *testing.T) {
 	}
 }
 
-// (a) + (e): 削除同期が ON のとき、追加されたスレに触れてへん
-// 通常の変更同期はそいつをゴミ箱行きにしたらあかんのや — そいつは
-// ペイロード付きで state "a" として応答に残るんや、一方で保護されてへん
-// 欠けたスレは通常通りゴミ箱行きになるんやで (解釈がほんまに
-// 走った証拠や)。
+// (a) + (e): 削除同期が ON のとき、追加されたスレに触れていない
+// 通常の変更同期はそれをゴミ箱行きにしてはいけない — それは
+// ペイロード付きで state "a" として応答に残る一方、保護されていない
+// 欠けたスレは通常通りゴミ箱行きになる (解釈が実際に
+// 走った証拠)。
 func TestAddedThreadSurvivesDeletionInterpretedSync(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 4, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)
@@ -113,9 +113,9 @@ func TestAddedThreadSurvivesDeletionInterpretedSync(t *testing.T) {
 		t.Fatalf("trash = %+v, want only thread B (the added thread must not be trashed)", trashed)
 	}
 
-	// 保護はマージだけのラウンドでも生き残るんや (空の変更なし
-	// 同期はスナップショット全体を書き換えるんや): フラグは
-	// load → re-insert を往復せなあかんのやで。
+	// 保護はマージだけのラウンドでも生き残る (空の変更なし
+	// 同期はスナップショット全体を書き換える): フラグは
+	// load → re-insert を往復しなければならない。
 	records, state2, err := st.ReplaceSnapshot(ctx, "user", syncxml.Request{
 		SyncNumber:  state.SyncNumber,
 		Entities:    syncxml.RequestItems{},
@@ -138,7 +138,7 @@ func TestAddedThreadSurvivesDeletionInterpretedSync(t *testing.T) {
 }
 
 // (b): クライアントのリクエストが追加されたスレを運んできたら、フラグは
-// 消えるんや; それ以降そのスレは他のどれとも同じように削除解釈されるんやで。
+// 消える。それ以降そのスレは他のスレと同じように削除解釈される。
 func TestProtectionClearsOnAdoptionThenDeletionApplies(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 4, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)
@@ -152,7 +152,7 @@ func TestProtectionClearsOnAdoptionThenDeletionApplies(t *testing.T) {
 		t.Fatalf("AddThread: %v", err)
 	}
 
-	// 採用や: クライアントは今 A と C を送ってくるんや。
+	// 採用: クライアントは A と C を送ってくる。
 	_, state2, err := st.ReplaceSnapshot(ctx, "user", subsetRequest(state.SyncNumber, webuiThreadA, webuiThreadC), 99)
 	if err != nil {
 		t.Fatalf("adoption ReplaceSnapshot: %v", err)
@@ -165,7 +165,7 @@ func TestProtectionClearsOnAdoptionThenDeletionApplies(t *testing.T) {
 		t.Fatal("protection flag must clear once a client sends the thread")
 	}
 
-	// ほな C のおらんスナップショットはそいつを消すんや、通常のスレと一緒やで。
+	// 次に C が含まれないスナップショットはそれを消す (通常のスレと同じ)。
 	records, _, err := st.ReplaceSnapshot(ctx, "user", subsetRequest(state2.SyncNumber, webuiThreadA), 99)
 	if err != nil {
 		t.Fatalf("post-adoption ReplaceSnapshot: %v", err)
@@ -188,10 +188,10 @@ func TestProtectionClearsOnAdoptionThenDeletionApplies(t *testing.T) {
 	}
 }
 
-// (c): 復元の罠や。ゴミ箱から復元されたスレは次の通常の変更同期
-// (非ゼロの sync_number、最低一つスレが送られとるやつや) を生き残らな
-// あかんのや — 保護フラグより前は、その同期がどのデバイスも受け取る前に
-// そいつをまたゴミ箱行きにしとったんやで。
+// (c): 復元の罠。ゴミ箱から復元されたスレは次の通常の変更同期
+// (非ゼロの sync_number、最低一つスレが送られているもの) を生き残らなければ
+// ならない — 保護フラグより前は、その同期がどのデバイスも受け取る前に
+// それをまたゴミ箱行きにしていた。
 func TestRestoredThreadSurvivesOrdinarySync(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 4, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)
@@ -202,7 +202,7 @@ func TestRestoredThreadSurvivesOrdinarySync(t *testing.T) {
 		t.Fatalf("SetDeletionSyncEnabled: %v", err)
 	}
 
-	// B を解釈で消して、ほんでゴミ箱から復元するんや。
+	// B を解釈で消して、ゴミ箱から復元する。
 	_, state2, err := st.ReplaceSnapshot(ctx, "user", subsetRequest(state.SyncNumber, webuiThreadA), 99)
 	if err != nil {
 		t.Fatalf("ReplaceSnapshot: %v", err)
@@ -220,7 +220,7 @@ func TestRestoredThreadSurvivesOrdinarySync(t *testing.T) {
 		t.Fatal("restored thread must carry the ServerAdded protection flag")
 	}
 
-	// 罠や: B に触れてへん通常の変更同期やねん。
+	// 罠: B に触れていない通常の変更同期。
 	records, state3, err := st.ReplaceSnapshot(ctx, "user", subsetRequest(state2.SyncNumber, webuiThreadA), 99)
 	if err != nil {
 		t.Fatalf("ordinary ReplaceSnapshot: %v", err)
@@ -240,8 +240,8 @@ func TestRestoredThreadSurvivesOrdinarySync(t *testing.T) {
 		t.Fatalf("trash = %+v, want empty (restore must stick)", trashed)
 	}
 
-	// クライアントが B を送ったら (採用や)、保護は消えて後の
-	// 不在は B を通常通り消すんやで。
+	// クライアントが B を送ったら (採用)、保護は消えて後の
+	// 不在は B を通常通り消す。
 	if _, _, err := st.ReplaceSnapshot(ctx, "user", subsetRequest(state3.SyncNumber, webuiThreadA, webuiThreadB), 99); err != nil {
 		t.Fatalf("adoption ReplaceSnapshot: %v", err)
 	}
@@ -254,12 +254,12 @@ func TestRestoredThreadSurvivesOrdinarySync(t *testing.T) {
 	}
 }
 
-// 保護されたスレのタイトルなし送信は採用の証拠やあらへん:
-// ChMate 側の部分送信が保護を落としたらあかんのや。マージは
-// タイトルを保存済みレコードから埋めるんやから、フラグの判断は
-// 生のリクエストタイトルを見なあかんねん — このテストはフラグが
-// タイトルなし送信 (とその後の不在) を生き残ることを固定しとるし、
-// 初めてのタイトル付き送信では今も消えることも固定しとるんやで。
+// 保護されたスレのタイトルなし送信は採用の証拠ではない:
+// ChMate 側の部分送信が保護を落としてはいけない。マージは
+// タイトルを保存済みレコードから埋めるため、フラグの判断は
+// 生のリクエストタイトルを見なければならない — このテストはフラグが
+// タイトルなし送信 (とその後の不在) を生き残ることを固定し、
+// 初めてのタイトル付き送信では引き続き消えることも固定する。
 func TestTitleLessSendDoesNotClearProtection(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 4, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)
@@ -301,7 +301,7 @@ func TestTitleLessSendDoesNotClearProtection(t *testing.T) {
 		return record.ServerAdded
 	}
 
-	// C のタイトルなし送信や (A はタイトル付きで送るからガードは成立するんや)。
+	// C のタイトルなし送信 (A はタイトル付きで送るためガードは成立する)。
 	state = send(state.SyncNumber,
 		syncxml.RequestThread{ID: "1", URL: webuiThreadA, Title: "thread A", Read: 10, Now: 10, Count: 40},
 		syncxml.RequestThread{ID: "2", URL: webuiThreadC, Title: "", Read: 0, Now: 0, Count: 123},
@@ -310,7 +310,7 @@ func TestTitleLessSendDoesNotClearProtection(t *testing.T) {
 		t.Fatal("a title-less send cleared the protection flag")
 	}
 
-	// タイトルなし送信の後の不在でも C をゴミ箱行きにしたらあかんのや。
+	// タイトルなし送信の後の不在でも C をゴミ箱行きにしてはいけない。
 	state = send(state.SyncNumber,
 		syncxml.RequestThread{ID: "1", URL: webuiThreadA, Title: "thread A", Read: 10, Now: 10, Count: 40},
 	)
@@ -318,7 +318,7 @@ func TestTitleLessSendDoesNotClearProtection(t *testing.T) {
 		t.Fatal("protected thread was trashed after a title-less send plus absence")
 	}
 
-	// タイトル付き送信は採用や: フラグは消えるんやで。
+	// タイトル付き送信は採用: フラグは消える。
 	state = send(state.SyncNumber,
 		syncxml.RequestThread{ID: "1", URL: webuiThreadA, Title: "thread A", Read: 10, Now: 10, Count: 40},
 		syncxml.RequestThread{ID: "2", URL: webuiThreadC, Title: "thread C", Read: 0, Now: 0, Count: 123},
@@ -329,8 +329,8 @@ func TestTitleLessSendDoesNotClearProtection(t *testing.T) {
 	_ = state
 }
 
-// ゴミ箱におる URL を追加したら墓石が消えるんや (RestoreThread と
-// 同じルールや) ほんでスレを新たに登録するんやで。
+// ゴミ箱にある URL を追加したら墓石が消え (RestoreThread と
+// 同じルール)、スレを新たに登録する。
 func TestAddThreadClearsTombstone(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 4, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)

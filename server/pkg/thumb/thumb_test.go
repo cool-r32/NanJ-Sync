@@ -15,8 +15,8 @@ import (
 	"github.com/romtenma/monasync/pkg/safehttp"
 )
 
-// 最小の PNG (マジックだけ正しい形や。中継はデコードせえへん
-// から中身は問わへんで)。
+// 最小の PNG (マジックだけ正しい。中継はデコードしない
+// ため中身は問わない)。
 var testPNG = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 0}
 
 func openTestService(t *testing.T) *Service {
@@ -26,8 +26,8 @@ func openTestService(t *testing.T) *Service {
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	// モックはループバックで立てるから、テストだけプライベート
-	// 接続を許すんや。本番経路の遮断は別テストで見るで。
+	// モックはループバックで立てるため、テストだけプライベート
+	// 接続を許す。本番経路の遮断は別テストで見る。
 	s.allowPrivate.Store(true)
 	return s
 }
@@ -53,15 +53,15 @@ func TestFetchCachesPerUser(t *testing.T) {
 	if img.ContentType != "image/png" || len(img.Body) != len(testPNG) {
 		t.Fatalf("Fetch = %+v", img)
 	}
-	// 同じユーザーの2回目はキャッシュからで、上流は叩かへん。
+	// 同じユーザーの2回目はキャッシュから返し、上流は叩かない。
 	if _, err := s.Fetch(context.Background(), "alice", url); err != nil {
 		t.Fatalf("Fetch cached: %v", err)
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("upstream hits = %d, want 1", hits.Load())
 	}
-	// 別ユーザーは別行やから、自分の分として取り直すんや
-	// (同一 URL の共有はせえへん設計やで)。
+	// 別ユーザーは別行のため、自分の分として取り直す
+	// (同一 URL の共有はしない設計)。
 	if _, err := s.Fetch(context.Background(), "bob", url); err != nil {
 		t.Fatalf("Fetch bob: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestFetchRejectsBadURLs(t *testing.T) {
 
 func TestFetchBlocksPrivateIPs(t *testing.T) {
 	// 本番設定 (allowPrivate なし) では、ループバックや LAN 内
-	// アドレスへの接続は Dialer の Control で拒否されるんや。
+	// アドレスへの接続は Dialer の Control で拒否される。
 	s, err := Open(filepath.Join(t.TempDir(), "thumb_cache.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -143,8 +143,8 @@ func TestFetchBlocksPrivateIPs(t *testing.T) {
 			t.Errorf("Fetch(%q) err = %v, want ErrBlocked", rawURL, err)
 		}
 	}
-	// 整数・16進・省略形の IP 表記も接続できへんのや
-	// (解決に失敗するか、解決先 IP の検証で弾かれるかやで)。
+	// 整数・16進・省略形の IP 表記も接続できない
+	// (解決に失敗するか、解決先 IP の検証で弾かれる)。
 	for _, rawURL := range []string{
 		"http://2130706433/a.png",
 		"http://0x7f000001/a.png",
@@ -232,7 +232,7 @@ func TestFetchSizeLimit(t *testing.T) {
 
 func TestCacheEvictionPerUser(t *testing.T) {
 	s := openTestService(t)
-	// 上限を小さくして追い出しを見るんや (本番は 100MB や)。
+	// 上限を小さくして追い出しを確認する (本番は 100MB)。
 	s.limit = int64(len(testPNG)) * 2
 
 	put := func(username, url string) {
@@ -247,7 +247,7 @@ func TestCacheEvictionPerUser(t *testing.T) {
 	}
 	put("alice", "https://example.com/1.png")
 	put("alice", "https://example.com/2.png")
-	// 1 を使って最終使用を新しくしたら、追い出されるのは 2 の方や。
+	// 1 を使って最終使用を新しくすると、追い出されるのは 2 の方。
 	if _, ok, err := s.cacheGet(context.Background(), "alice", "https://example.com/1.png"); err != nil || !ok {
 		t.Fatalf("cacheGet 1: ok=%v err=%v", ok, err)
 	}
@@ -260,12 +260,12 @@ func TestCacheEvictionPerUser(t *testing.T) {
 			t.Fatalf("entry %s missing after eviction", url)
 		}
 	}
-	// bob のキャッシュは alice の追い出しに巻き込まれへんのや。
+	// bob のキャッシュは alice の追い出しに巻き込まれない。
 	put("bob", "https://example.com/2.png")
 	if _, ok, _ := s.cacheGet(context.Background(), "bob", "https://example.com/2.png"); !ok {
 		t.Fatal("bob entry missing")
 	}
-	// ユーザー削除でそのユーザーの分だけ消えるんや。
+	// ユーザー削除でそのユーザーの分だけ消える。
 	if err := s.DeleteUserThumbs(context.Background(), "alice"); err != nil {
 		t.Fatalf("DeleteUserThumbs: %v", err)
 	}
@@ -290,8 +290,8 @@ func TestFetchUpstreamError(t *testing.T) {
 }
 
 // ユーザー削除前に始まった取得が削除後に完了しても、キャッシュ
-// 行は復活せえへんのや。同名再作成 (Revive) 後は本人の新しい
-// 取得だけが保存されるで (WishList 13 二周目レビュー指摘2)。
+// 行は復活しない。同名再作成 (Revive) 後は本人の新しい
+// 取得だけが保存される (WishList 13 二周目レビュー指摘2)。
 func TestFetchDoesNotReviveCacheAfterUserDelete(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -319,14 +319,14 @@ func TestFetchDoesNotReviveCacheAfterUserDelete(t *testing.T) {
 		done <- result{img, err}
 	}()
 
-	// 取得が上流で止まっとる間にユーザーを削除するんや。
+	// 取得が上流で止まっている間にユーザーを削除する。
 	<-entered
 	if err := s.DeleteUserThumbs(context.Background(), "alice"); err != nil {
 		t.Fatalf("DeleteUserThumbs: %v", err)
 	}
 	close(release)
 
-	// 画像自体は返るけど、キャッシュには残らへんのや。
+	// 画像自体は返るが、キャッシュには残らない。
 	res := <-done
 	if res.err != nil {
 		t.Fatalf("Fetch in-flight err = %v, want nil", res.err)
@@ -338,8 +338,8 @@ func TestFetchDoesNotReviveCacheAfterUserDelete(t *testing.T) {
 		t.Fatalf("cache revived after delete: ok=%v err=%v", ok, err)
 	}
 
-	// 削除後・再作成前に始まった取得も保存せえへんのや
-	// (dead 印が付いとる間やで)。
+	// 削除後・再作成前に始まった取得も保存しない
+	// (dead 印が付いている間)。
 	if _, err := s.Fetch(context.Background(), "alice", url); err != nil {
 		t.Fatalf("Fetch while dead: %v", err)
 	}
@@ -347,7 +347,7 @@ func TestFetchDoesNotReviveCacheAfterUserDelete(t *testing.T) {
 		t.Fatal("cache saved while user dead")
 	}
 
-	// 同名再作成 (Revive) 後は本人の取得が保存されるんや。
+	// 同名再作成 (Revive) 後は本人の取得が保存される。
 	s.ReviveUserThumbs("alice")
 	if _, err := s.Fetch(context.Background(), "alice", url); err != nil {
 		t.Fatalf("Fetch after revive: %v", err)
@@ -355,8 +355,8 @@ func TestFetchDoesNotReviveCacheAfterUserDelete(t *testing.T) {
 	if _, ok, _ := s.cacheGet(context.Background(), "alice", url); !ok {
 		t.Fatal("cache not saved after revive")
 	}
-	// キャッシュヒットで上流は増えへんのや (初回・dead 時・
-	// revive 後の3回だけやで)。
+	// キャッシュヒットで上流アクセスは増えない (初回・dead 時・
+	// revive 後の3回だけ)。
 	if _, err := s.Fetch(context.Background(), "alice", url); err != nil {
 		t.Fatalf("Fetch cached after revive: %v", err)
 	}
@@ -364,7 +364,7 @@ func TestFetchDoesNotReviveCacheAfterUserDelete(t *testing.T) {
 		t.Fatalf("upstream hits = %d, want 3", hits.Load())
 	}
 
-	// 他ユーザーは alice の削除・復活に巻き込まれへんのや。
+	// 他ユーザーは alice の削除・復活に巻き込まれない。
 	if _, err := s.Fetch(context.Background(), "bob", url); err != nil {
 		t.Fatalf("Fetch bob: %v", err)
 	}

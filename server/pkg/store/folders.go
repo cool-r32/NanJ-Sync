@@ -7,15 +7,15 @@ import (
 	"strings"
 )
 
-// normalizeFolderName はフォルダ名を整えるやつや: 前後の空白を取るだけや。
-// 空文字は「未分類」の意味やから、そのまま返すで。
-// 長さの上限は設けへん (Plan.md に指定なし)。
+// normalizeFolderName はフォルダ名を整える: 前後の空白を取るだけ。
+// 空文字は「未分類」の意味なので、そのまま返す。
+// 長さの上限は設けない (Plan.md に指定なし)。
 func normalizeFolderName(folder string) string {
 	return strings.TrimSpace(folder)
 }
 
-// ListFolders はそのユーザーのフォルダ一覧を返すやつや (WishList 24)。
-// threads の folder 値から集計するで: 空文字 (未分類) は入れへん。名前順や。
+// ListFolders はそのユーザーのフォルダ一覧を返す (WishList 24)。
+// threads の folder 値から集計する: 空文字 (未分類) は入れない。名前順。
 func (s *Store) ListFolders(ctx context.Context, username string) ([]string, error) {
 	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
 		return s.db.QueryContext(ctx, `
@@ -44,10 +44,10 @@ func (s *Store) ListFolders(ctx context.Context, username string) ([]string, err
 	return folders, nil
 }
 
-// MoveThreadToFolder はスレ1件を指定フォルダへ移すやつや (WishList 24)。
-// folder が空文字なら未分類に戻すで。
-// そのスレが無ければ false を返すで。値が変わったときは
-// modified_sync も進めて古い端末同期からの誤削除を防ぐんや。
+// MoveThreadToFolder はスレ1件を指定フォルダへ移す (WishList 24)。
+// folder が空文字なら未分類に戻す。
+// そのスレが無ければ false を返す。値が変わったときは
+// modified_sync も進めて古い端末同期からの誤削除を防ぐ。
 func (s *Store) MoveThreadToFolder(ctx context.Context, username, url, folder string) (bool, error) {
 	url = strings.TrimSpace(url)
 	if url == "" {
@@ -97,7 +97,7 @@ func (s *Store) moveThreadToFolderTx(ctx context.Context, tx *sql.Tx, username, 
 	return true, nil
 }
 
-// DeleteFolder はフォルダを消すやつや (WishList 24)。そのフォルダのスレは未分類に戻すで。
+// DeleteFolder はフォルダを消す (WishList 24)。そのフォルダのスレは未分類に戻す。
 func (s *Store) DeleteFolder(ctx context.Context, username, folder string) (int64, error) {
 	folder = normalizeFolderName(folder)
 	if folder == "" {

@@ -9,10 +9,10 @@ import (
 	"github.com/romtenma/monasync/pkg/config"
 )
 
-// スレ内検索の表示テストや (WishList 23)。検索は JS だけの機能
-// やから、ここでは検索ボックスとスクリプトがページに出ることと、
-// あぼーんや文脈コピーを検索対象から外す仕組みが入っとることを見るで。
-// 実際のハイライト・移動の動きは実ブラウザの smoke で確認するで。
+// スレ内検索の表示テスト (WishList 23)。検索は JS だけの機能
+// であるため、ここでは検索ボックスとスクリプトがページに出ることと、
+// あぼーんや文脈コピーを検索対象から外す仕組みが入っていることを確認する。
+// 実際のハイライト・移動の動作は実ブラウザの smoke で確認する。
 func TestHandleThreadViewSearchBox(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -41,10 +41,10 @@ func TestHandleThreadViewSearchBox(t *testing.T) {
 			t.Fatalf("search UI should contain %q", want)
 		}
 	}
-	// 検索対象の絞り込み：見える本文だけ (あぼーんの中身と
+	// 検索対象の絞り込み：見える本文のみ (あぼーんの中身と
 	// トグルボタンの文字は対象外)、文脈コピーは対象外、
-	// 並びはレス番号順＋文書順や。日本語入力の変換中は
-	// 検索を走らせへん (isComposing) や。
+	// 並びはレス番号順＋文書順。日本語入力の変換中は
+	// 検索を走らせない (isComposing)。
 	for _, want := range []string{
 		`:scope > .post-body`,
 		`closest('button')`,

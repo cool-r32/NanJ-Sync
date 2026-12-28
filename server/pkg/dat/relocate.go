@@ -11,8 +11,8 @@ import (
 )
 
 // menuRetryInterval は同じ URL での失敗後のメニュー取得リトライを
-// レート制限するやつや：これが無かったら、メニューに届かへん日に
-// 見られる死んだスレ全部がメニューリクエスト1件ずつ食ってまうで。
+// レート制限する：これが無ければ、メニューに届かない日に
+// 見られる死んだスレ全部がメニューリクエスト1件ずつ消費してしまう。
 const menuRetryInterval = 10 * time.Minute
 
 const (
@@ -40,11 +40,11 @@ type menuCacheEntry struct {
 }
 
 // menuURLs は configuredRaw (ユーザーの bbsmenu_urls 設定値) に対する
-// BBS メニューの場所の実効リストや、設定順やで：使える URL が
-// 1つでもあったらそれ、次に静的な MenuURL 上書きを1要素リスト
-// として、次に組み込みデフォルトや。どのレベルの使えん値も
-// スキップされるで、使われることはあらへん。何も設定されとらん
-// かったら単一のデフォルトメニューやで。
+// BBS メニューの場所の実効リスト（設定順）：使える URL が
+// 1つでもあればそれ、次に静的な MenuURL 上書きを1要素リスト
+// として、次に組み込みデフォルト。どのレベルの使えない値も
+// スキップされ、使われることはない。何も設定されていなければ
+// 単一のデフォルトメニューとなる。
 func (f *Fetcher) menuURLs(configuredRaw string) []string {
 	if urls := ConfiguredMenuURLs(configuredRaw); len(urls) > 0 {
 		return urls
@@ -53,8 +53,8 @@ func (f *Fetcher) menuURLs(configuredRaw string) []string {
 }
 
 // relocationMenuURLs は板移転の解決が参照するメニューの実効
-// リストや (WishList 06): 解決は内部処理で誰の設定でもないから、
-// 静的な MenuURL 上書きか組み込みデフォルト固定やで。
+// リスト (WishList 06): 解決は内部処理で誰の設定でもないため、
+// 静的な MenuURL 上書きか組み込みデフォルト固定。
 func (f *Fetcher) relocationMenuURLs() []string {
 	if ValidMenuURL(f.MenuURL) {
 		return []string{strings.TrimSpace(f.MenuURL)}
@@ -69,17 +69,17 @@ func (f *Fetcher) menuTTL() time.Duration {
 	return DefaultMenuTTL
 }
 
-// moveKey は保存済み URL が指す場所で板を特定するやつや：
-// スキーム、ホスト、板名や。スレキーはその一部やあらへん —
-// 移転は板の性質やからな。
+// moveKey は保存済み URL が指す場所で板を特定する：
+// スキーム、ホスト、板名。スレキーはその一部ではない —
+// 移転は板の性質だからである。
 func moveKey(loc Location) string {
 	return loc.Scheme + "://" + loc.Host + "/" + loc.Board
 }
 
 // rememberedLocation は、このプロセスの前の取得がその板の移転を
 // 解決済みで、記憶がまだ新鮮なときに、loc の板の現在のホームを
-// 返すやつや。変わるのはスキームとホストだけや；板とスレキーは
-// loc 自身のやつやで。
+// 返す。変わるのはスキームとホストだけ；板とスレキーは
+// loc 自身のもの。
 func (f *Fetcher) rememberedLocation(loc Location) (Location, bool) {
 	f.moveMu.Lock()
 	defer f.moveMu.Unlock()
@@ -116,7 +116,7 @@ func (f *Fetcher) rememberLocation(from, to Location) {
 }
 
 // withBoardRelocation は記憶済み移転先で attempt を実行し、ErrNotFound 時に
-// 移転解決（スキーム・ホスト変更をともに許可）して1回だけ再試行する共通ヘルパーや。
+// 移転解決（スキーム・ホスト変更をともに許可）して1回だけ再試行する共通ヘルパー。
 func (f *Fetcher) withBoardRelocation(
 	ctx context.Context,
 	origLoc Location,
@@ -161,33 +161,33 @@ func (f *Fetcher) withBoardRelocation(
 	return err
 }
 
-// resolveBoardFrom は loc が指す板の現在のホームを見つけるやつや。
-// 移転を確立できんかったら ok は false やで。返される location は
-// loc の板とキーを保持するんや；変わるのはスキームとホストだけや。
-// 解決は順番に試すで：このプロセスが前に解決した記憶、BBS メニュー、
-// ほんで板トップページ自身のリダイレクト/告知や。成功した解決は
-// 覚えられるんや。
+// resolveBoardFrom は loc が指す板の現在のホームを見つける。
+// 移転を確立できなければ ok は false。返される location は
+// loc の板とキーを保持する；変わるのはスキームとホストだけ。
+// 解決は順番に試す：このプロセスが前に解決した記憶、BBS メニュー、
+// そして板トップページ自身のリダイレクト/告知。成功した解決は
+// 記憶される。
 //
 // excludeHost は、現在の呼び出しでこの板についてちょうど失敗した
-// ホストを指すやつや（効かんようになった覚えた移転やな）。
-// メニューも追跡も、そいつを二度と答えたらあかんのや — メニューは
-// 新しい2回目の移転に最大で TTL 分遅れることがあるし、死んだ
-// ホストを覚え直したら後の取得全部が同じ失敗をループしてまうで。
-// "" は何も除外せん。
+// ホストを指す（効かなくなった記憶済み移転）。
+// メニューも追跡も、それを二度と返してはならない — メニューは
+// 新しい2回目の移転に最大で TTL 分遅れることがあり、死んだ
+// ホストを記憶し直すと後の取得全部が同じ失敗をループしてしまう。
+// "" は何も除外しない。
 func (f *Fetcher) resolveBoardFrom(ctx context.Context, loc Location, excludeHost string) (Location, bool) {
 	if moved, ok := f.rememberedLocation(loc); ok && moved.Host != excludeHost {
 		return moved, true
 	}
 
-	// (1) BBS メニューや。板パス名がキーやで：移転前ドメインの
+	// (1) BBS メニュー。板パス名がキー：移転前ドメインの
 	// 保存済み URL は、その板に対するメニューの現在の URL に
-	// 解決されるんや。設定済みメニュー全部の候補はまずスロット順に
-	// 集めるで。ネットワークファミリーの選択はマージしたリスト全体に
-	// 対して1回だけやるんや：メニューごとに選んだら、前のメニューの
-	// 唯一のエントリ — 別のネットワークにある同名の板かもしれん — が、
+	// 解決される。設定済みメニュー全部の候補はまずスロット順に
+	// 集める。ネットワークファミリーの選択はマージしたリスト全体に
+	// 対して1回だけ行う：メニューごとに選ぶと、前のメニューの
+	// 唯一のエントリ — 別のネットワークにある同名の板かもしれない — が、
 	// 後のメニューにある保存済み URL 自身のネットワークを覆い隠して
-	// まうからや。スロット順は同ファミリー候補の同点判定では
-	// それでも効くで。
+	// しまうためである。スロット順は同ファミリー候補の同点判定では
+	// それでも効く。
 	var candidates []Location
 	for _, menu := range f.boardMenus(ctx) {
 		candidates = append(candidates, menu[loc.Board]...)
@@ -199,10 +199,10 @@ func (f *Fetcher) resolveBoardFrom(ctx context.Context, loc Location, excludeHos
 			break
 		}
 	}
-	// メニューが現行ホスト (loc.Host) 自身にその板がまだ存在すると示しとる場合、
-	// メニュー由来の他ネットワーク同名板への誤誘導（pickBoardHome）は避けるで。
-	// ただし 24h キャッシュが古くて実際に移転済みの場合もあるから、
-	// 同一ネットワークファミリー限定の trackBoardMove にはフォールスルーするんや。
+	// メニューが現行ホスト (loc.Host) 自身にその板がまだ存在すると示している場合、
+	// メニュー由来の他ネットワーク同名板への誤誘導（pickBoardHome）は避ける。
+	// ただし 24h キャッシュが古くて実際に移転済みの場合もあるため、
+	// 同一ネットワークファミリー限定の trackBoardMove にはフォールスルーする。
 	if !locInMenu {
 		if current, ok := pickBoardHome(candidates, loc, excludeHost); ok {
 			return Location{Scheme: current.Scheme, Host: current.Host, Board: loc.Board, Key: loc.Key}, true
@@ -235,8 +235,8 @@ func (f *Fetcher) ensureMenuEntryLocked(url string) *menuCacheEntry {
 	return entry
 }
 
-// getOrRefreshMenu は moveMu をネットワーク I/O 中に保持せんよう、
-// URL 単位の in-flight チャネルで並行取得を束ねつつキャッシュを返すで。
+// getOrRefreshMenu は moveMu をネットワーク I/O 中に保持しないよう、
+// URL 単位の in-flight チャネルで並行取得を束ねつつキャッシュを返す。
 func (f *Fetcher) getOrRefreshMenu(ctx context.Context, url string) menuCacheEntry {
 	now := time.Now()
 	ttl := f.menuTTL()
@@ -296,7 +296,7 @@ func (f *Fetcher) getOrRefreshMenu(ctx context.Context, url string) menuCacheEnt
 		delete(f.menuInflight, url)
 		entry := f.menus[url]
 		if err != nil {
-			// 未登録エントリのキャンセルで空エントリを作って有効キャッシュを追い出さへんで。
+			// 未登録エントリのキャンセルで空エントリを作って有効キャッシュを追い出さない。
 			if entry == nil && errors.Is(err, context.Canceled) {
 				close(call.done)
 				completed = true
@@ -431,14 +431,14 @@ func (f *Fetcher) menuBoardSet(ctx context.Context, configuredRaw string) map[st
 }
 
 // pickBoardHome は、その板名に対するメニューの候補ホームから、
-// loc の板が今どこにおるかを選ぶやつや。保存済みホスト自身の
+// loc の板が今どこにあるかを選ぶ。保存済みホスト自身の
 // 上にある候補（移転無し）か excludeHost の上にある候補
-// （ちょうど失敗した）は対象外や。残りの中では、保存済み URL
+// （ちょうど失敗した）は対象外。残りの中では、保存済み URL
 // 自身のネットワークファミリーのエントリがメニューの最初の
-// エントリに勝つで：板名はネットワークを跨いで一意やあらへんし、
+// エントリに勝つ：板名はネットワークを跨いで一意ではなく、
 // スレキーは別のネットワークの同名の板では別のスレを意味する
-// からや。同ファミリー候補が無かったら、残った最初のエントリを
-// 使うんや。最初勝ちのパースがやったのとまったく同じやで。
+// ためである。同ファミリー候補が無ければ、残った最初のエントリを
+// 使う。最初勝ちのパースが行ったのとまったく同じである。
 func pickBoardHome(candidates []Location, loc Location, excludeHost string) (Location, bool) {
 	var first Location
 	haveFirst := false
@@ -458,13 +458,13 @@ func pickBoardHome(candidates []Location, loc Location, excludeHost string) (Loc
 }
 
 // trackBoardMove は板自身のトップページに板がどこへ行ったかを
-// 聞くやつや：リクエストが最終的に別のホストへリダイレクトされるか、
+// 問い合わせる：リクエストが最終的に別のホストへリダイレクトされるか、
 // 旧ホストで配信されるページが新しいホームの板トップへリンク
-// しとるか（移転告知やな）のどっちかや。どっちも起きんかったら
-// ok は false やで。リクエストはちょうど1回だけや — クロールは
-// せん。excludeHost は、空やないとき、この板についてちょうど
-// 失敗したホストで、二度と答えたらあかんやつや
-// （resolveBoardFrom を見てや）。
+// しているか（移転告知）のどちらか。どちらも起きなければ
+// ok は false。リクエストはちょうど1回だけ — クロールは
+// しない。excludeHost は、空でないとき、この板についてちょうど
+// 失敗したホストで、二度と返してはならない
+// （resolveBoardFrom を参照）。
 func (f *Fetcher) trackBoardMove(ctx context.Context, loc Location, excludeHost string) (Location, bool) {
 	fetchCtx, cancel := context.WithTimeout(ctx, menuFetchTimeout)
 	defer cancel()
@@ -484,16 +484,16 @@ func (f *Fetcher) trackBoardMove(ctx context.Context, loc Location, excludeHost 
 		if !isValidHTTPURL(u) || u.Host == loc.Host || u.Host == excludeHost {
 			return Location{}, false
 		}
-		// 任意外部ホストへの板移転乗っ取りを防ぐため、同一ネットワークファミリーに限定するで。
+		// 任意外部ホストへの板移転乗っ取りを防ぐため、同一ネットワークファミリーに限定する。
 		if hostFamily(u.Host) != origFamily {
 			return Location{}, false
 		}
 		return Location{Scheme: u.Scheme, Host: u.Host, Board: loc.Board, Key: loc.Key}, true
 	}
 
-	// クライアントが追わんかったリダイレクトや（カスタム
-	// クライアントは拒否することがあるんや）：Location ヘッダが
-	// 移転告知やで。
+	// クライアントが追わなかったリダイレクト（カスタム
+	// クライアントは拒否することがある）：Location ヘッダが
+	// 移転告知。
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		target, err := neturl.Parse(resp.Header.Get("Location"))
 		if err != nil {
@@ -504,8 +504,8 @@ func (f *Fetcher) trackBoardMove(ctx context.Context, loc Location, excludeHost 
 		}
 		return moved(target)
 	}
-	// クライアントが追ったリダイレクトや：最終 URL が板が
-	// 今おる場所やで。
+	// クライアントが追ったリダイレクト：最終 URL が板が
+	// 今ある場所である。
 	if resp.Request != nil {
 		if newLoc, ok := moved(resp.Request.URL); ok {
 			return newLoc, true
@@ -514,9 +514,9 @@ func (f *Fetcher) trackBoardMove(ctx context.Context, loc Location, excludeHost 
 	if resp.StatusCode != http.StatusOK {
 		return Location{}, false
 	}
-	// 旧ホスト上の告知ページや：そのリンクをスキャンして、別の
-	// ホストにあるこの板のトップを探すで。他の板へのリンクは
-	// マッチせん — パスはまさにこの板の名前でなあかんのや。
+	// 旧ホスト上の告知ページ：そのリンクをスキャンして、別の
+	// ホストにあるこの板のトップを探す。他の板へのリンクは
+	// マッチしない — パスはまさにこの板の名前でなければならない。
 	body, err := readLimited(resp.Body, maxMenuSize, "board page")
 	if err != nil {
 		return Location{}, false

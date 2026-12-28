@@ -59,7 +59,7 @@ func (s *Server) handlePasswordReset(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 			return
 		}
-		// 発行系 POST は成功・失敗を問わず IP レート制限へカウントするで（決定）。
+		// 発行系 POST は成功・失敗を問わず IP レート制限へカウントする（決定）。
 		s.recordAuthFailure(ip)
 
 		token, ok := s.ensureCSRFTokenOrError(w, r)
@@ -77,8 +77,8 @@ func (s *Server) handlePasswordReset(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// 登録ユーザーがおればコード発行・送信する。不在・60秒制限・送信失敗のいずれも
-		// 応答文面は完全に同一にしてユーザーの存在有無を漏らさへん（決定）。
+		// 登録ユーザーがいればコード発行・送信する。不在・60秒制限・送信失敗のいずれも
+		// 応答文面は完全に同一にしてユーザーの存在有無を漏らさない（決定）。
 		user, found, err := s.store.GetUserByEmail(r.Context(), normEmail)
 		if err != nil {
 			log.Printf("パスワード再設定のユーザー検索でエラーや: %v", err)

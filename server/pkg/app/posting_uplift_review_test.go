@@ -10,11 +10,11 @@ import (
 	"github.com/romtenma/monasync/pkg/post"
 )
 
-// posting_uplift_review_test.go は二周目レビューのプローブや。
-// TestPostSubmitErrorRedisplayKeepsUpliftChoice の補完やで：
-// エラー再表示でチェックなし状態が残る方はあっちで見とる。
-// こっちはチェックあり状態も残らなあかん、ちゅう話や。チェック付きで
-// 送ったやつをリトライしたら、知らん間に opted out に化けたらあかんのや。
+// posting_uplift_review_test.go は二周目レビュー用のテスト。
+// TestPostSubmitErrorRedisplayKeepsUpliftChoice の補完：
+// エラー再表示でチェックなし状態が残る方はそちらで検証している。
+// こちらはチェックあり状態も残る必要がある。チェック付きで
+// 送信したものをリトライしたら、意図せず opted out に変わってはいけない。
 
 func TestReviewPostSubmitErrorRedisplayKeepsCheckedUpliftChoice(t *testing.T) {
 	poster := &stubPoster{

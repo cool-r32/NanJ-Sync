@@ -75,7 +75,7 @@ var (
 )
 
 // normalizeSnapshotLF は改行コードを LF に揃えつつ、全シナリオ間で重複する
-// インライン <style> / <script> 本文だけをプレースホルダ化して差分と容量を抑えるで。
+// インライン <style> / <script> 本文だけをプレースホルダ化して差分と容量を抑える。
 func normalizeSnapshotLF(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = snapStylePattern.ReplaceAllString(s, "<style>/* stripped */</style>")
@@ -84,7 +84,7 @@ func normalizeSnapshotLF(s string) string {
 }
 
 // TestViewerHTMLSnapshots は viewer.go 分解前後で主要7シナリオの応答 HTML が
-// バイト単位で完全一致することを検証するゲートや。
+// バイト単位で完全一致することを検証するゲート。
 func TestViewerHTMLSnapshots(t *testing.T) {
 	ctx := context.Background()
 	update := os.Getenv("UPDATE_VIEWER_SNAPSHOTS") == "1"

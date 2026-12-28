@@ -8,51 +8,51 @@ import (
 	"strings"
 )
 
-// したらば (JBBS) 対応や。
+// したらば (JBBS) 対応。
 //
-// したらば は 5ch とは別のネットワークで、独自の URL 文法を
-// 持っとるんや：
+// したらばは 5ch とは別のネットワークで、独自の URL 文法を
+// 持っている：
 //
 //	thread: https://jbbs.shitaraba.net/bbs/read.cgi/<category>/<board id>/<key>/
 //	raw:    https://jbbs.shitaraba.net/bbs/rawmode.cgi/<category>/<board id>/<key>/
 //	subject: https://jbbs.shitaraba.net/<category>/<board id>/subject.txt
 //
-// read.cgi の形は 5ch に対して「ずれとる」んや：余分なカテゴリ
-// セグメントが read.cgi と板の間に座っとるから、汎用の
+// read.cgi の形は 5ch に対して「ずれている」：余分なカテゴリ
+// セグメントが read.cgi と板の間に位置するため、汎用の
 // ParseThreadURL はカテゴリを板として、板 id をキーとして
-// 読んでまう。やから したらば は全部ここにある専用パースを
-// 通るんや。フェッチャは 5ch の導出より前にそいつで振り分けるで。
-// 板移転の解決（bbsmenu）は 5ch の仕組みやから、したらば 板には
-// 絶対に適用されへん。
+// 読んでしまう。そのためしたらばはすべてここにある専用パースを
+// 通る。フェッチャは 5ch の導出より前にそれで振り分ける。
+// 板移転の解決（bbsmenu）は 5ch の仕組みのため、したらば板には
+// 絶対に適用されない。
 //
-// ワイヤエンコーディングも違うんや：JBBS は rawmode.cgi と
+// ワイヤエンコーディングも異なる：JBBS は rawmode.cgi と
 // subject.txt を EUC-JP で配信する。5ch が Shift_JIS を使うのとは
-// 違うで。このパスのデコードは全部 DecodeEUCJP を通るんや；
-// これらのバイト列を SJIS デコーダに通したら ASCII 構造は無事でも、
-// 日本語テキストは全部文字化けしてまうで。
+// 異なる。このパスのデコードはすべて DecodeEUCJP を通る；
+// これらのバイト列を SJIS デコーダに通すと ASCII 構造は無事でも、
+// 日本語テキストはすべて文字化けしてしまう。
 
-// ShitarabaHost は したらば 形式が認識される唯一のホストや。
-// ネットワークは丸ごとこの1ホストの上に住んどるんや；他の場所で
-// その形を受け入れたら、他の板の URL を誤読してまうで。
+// ShitarabaHost はしたらば形式が認識される唯一のホスト。
+// ネットワークはこの1ホスト上に収まっている；他の場所で
+// その形を受け入れると、他の板の URL を誤読してしまう。
 const ShitarabaHost = "jbbs.shitaraba.net"
 
-// ShitarabaLocation は したらば スレを特定するやつや：カテゴリ
+// ShitarabaLocation はしたらばスレを特定する：カテゴリ
 // （最上位のグループ分け、たとえば "computer"）、その中にある
-// 数値の板 id、ほんでスレキーやで。
+// 数値の板 id、およびスレキー。
 type ShitarabaLocation struct {
 	Scheme   string
 	Host     string
 	Category string
-	Board    string // 数値の板 id や。URL に現れるまま保持しとるで
+	Board    string // 数値の板 id。URL に現れるまま保持する
 	Key      string
 }
 
-// ParseShitarabaURL は したらば read.cgi スレ URL、たとえば
+// ParseShitarabaURL はしたらば read.cgi スレ URL、たとえば
 // "https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/1504256668/"
-// みたいなやつからカテゴリ、板 id、スレキーを取り出すやつや。
-// それ以外の URL では ok は false やで、5ch URL も含むで。板 id と
-// キーは全部数字でなあかん — 形だけでは不十分なんや、カテゴリ
-// セグメントはフリーテキストやからな。
+// のようなものからカテゴリ、板 id、スレキーを取り出す。
+// それ以外の URL では ok は false（5ch URL も含む）。板 id と
+// キーはすべて数字でなければならない — 形だけでは不十分で、カテゴリ
+// セグメントはフリーテキストのためである。
 func ParseShitarabaURL(threadURL string) (ShitarabaLocation, bool) {
 	parsed, err := neturl.Parse(strings.TrimSpace(threadURL))
 	if err != nil || !isValidHTTPURL(parsed) {
@@ -78,15 +78,15 @@ func ParseShitarabaURL(threadURL string) (ShitarabaLocation, bool) {
 	}, true
 }
 
-// IsShitarabaURL はスレ URL が したらば 形式かどうかを報告する
-// やつや（ParseShitarabaURL を見てや）。
+// IsShitarabaURL はスレ URL がしたらば形式かどうかを報告する
+// （ParseShitarabaURL を参照）。
 func IsShitarabaURL(threadURL string) bool {
 	_, ok := ParseShitarabaURL(threadURL)
 	return ok
 }
 
-// IsShitarabaHost は URL のホストが したらば (jbbs.shitaraba.net) かどうかを
-// 返すやつや。板トップ URL を 5ch 新規スレ立て等から確実に弾くために使うで。
+// IsShitarabaHost は URL のホストがしたらば (jbbs.shitaraba.net) かどうかを
+// 返す。板トップ URL を 5ch 新規スレ立て等から確実に弾くために使う。
 func IsShitarabaHost(rawURL string) bool {
 	parsed, err := neturl.Parse(strings.TrimSpace(rawURL))
 	if err != nil || !isValidHTTPURL(parsed) {
@@ -107,30 +107,30 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-// RawmodeURL はスレの生データエンドポイントや：read.cgi URL の
-// スクリプト名を rawmode.cgi に差し替えたやつやで。
+// RawmodeURL はスレの生データエンドポイント：read.cgi URL の
+// スクリプト名を rawmode.cgi に差し替えたもの。
 func (l ShitarabaLocation) RawmodeURL() string {
 	return fmt.Sprintf("%s://%s/bbs/rawmode.cgi/%s/%s/%s/", l.Scheme, l.Host, l.Category, l.Board, l.Key)
 }
 
-// SubjectURL は板のスレ一覧や。JBBS は subject.txt を板トップから
-// 配信するけど、独自の行形式でや — "{key}.cgi,{title}({count})"、
-// カンマ区切りで件数は末尾の括弧の中や — 5ch のやつやあらへん；
-// ParseShitarabaSubject を見てや。
+// SubjectURL は板のスレ一覧。JBBS は subject.txt を板トップから
+// 配信するが、独自の行形式である — "{key}.cgi,{title}({count})"、
+// カンマ区切りで件数は末尾の括弧の中 — 5ch のものではない；
+// ParseShitarabaSubject を参照。
 func (l ShitarabaLocation) SubjectURL() string {
 	return fmt.Sprintf("%s://%s/%s/%s/subject.txt", l.Scheme, l.Host, l.Category, l.Board)
 }
 
 // ThreadURL はこの location の板にある、指定キーのスレの正規
-// read.cgi URL を組み立てるやつや。
+// read.cgi URL を組み立てる。
 func (l ShitarabaLocation) ThreadURL(key string) string {
 	return fmt.Sprintf("%s://%s/bbs/read.cgi/%s/%s/%s/", l.Scheme, l.Host, l.Category, l.Board, key)
 }
 
 // ShitarabaThreadURL は sourceThreadURL と同じ板にある、指定
-// キーのスレの正規 したらば read.cgi URL を組み立てるやつや。
-// ソースが したらば スレ URL やないときか、キーが空のときは
-// ok は false やで。
+// キーのスレの正規したらば read.cgi URL を組み立てる。
+// ソースがしたらばスレ URL でないときか、キーが空のときは
+// ok は false。
 func ShitarabaThreadURL(sourceThreadURL, key string) (string, bool) {
 	key = strings.TrimSpace(key)
 	if !isAllDigits(key) {
@@ -144,42 +144,42 @@ func ShitarabaThreadURL(sourceThreadURL, key string) (string, bool) {
 }
 
 // ParseShitaraba は rawmode.cgi 応答（EUC-JP バイト列）を
-// Thread にデコードするやつや。
+// Thread にデコードする。
 //
-// rawmode の形式や：1行に1レス、"<>" 区切りの7フィールドやで：
+// rawmode の形式：1行に1レス、"<>" 区切りの7フィールド：
 //
 //	レス番号<>名前<>メール<>日付<>本文<>スレタイ<>ID
 //
-// 5ch DAT との違いや。パイプラインの残りが普通の Thread を
-// 見られるよう、ここで吸収しとるで：
+// 5ch DAT との違い。パイプラインの残りが普通の Thread を
+// 見られるよう、ここで吸収している：
 //
-//   - 全行が自身のレス番号を持っとって、その番号が権威や —
+//   - 全行が自身のレス番号を持っており、その番号が正である —
 //     削除レスにもプレースホルダ行を残す 5ch DAT と違って、
-//     rawmode は削除レスの行を丸ごと落とすから、生き残った行の
-//     番号には欠番があるんや（板の subject.txt の件数は最後の
-//     レスの番号であって、行数やあらへん。JBBS スレに対する
-//     ChMate の Count/Read も同じ単位や）。やから Post.Number は
-//     行自身の番号フィールドであって、その位置やあらへん：位置で
-//     番号付けしたらストアの max-merge で単位が混ざってまう —
+//     rawmode は削除レスの行を丸ごと落とすため、生き残った行の
+//     番号には欠番がある（板の subject.txt の件数は最後の
+//     レスの番号であって、行数ではない。JBBS スレに対する
+//     ChMate の Count/Read も同じ単位である）。そのため Post.Number は
+//     行自身の番号フィールドであって、その位置ではない：位置で
+//     番号付けするとストアの max-merge で単位が混ざってしまう —
 //     ここで最後まで読んだスレでも ChMate では幻の未読が
-//     それでも表示されるんや（Count は板の最後の番号のままで、
-//     Read は行数で止まるからや）、ほんで欠番を越えた >> アンカーは
-//     間違ったレスに着地してまうで。下流は全部番号キーや
+//     表示されてしまう（Count は板の最後の番号のままで、
+//     Read は行数で止まるため）。また欠番を越えた >> アンカーは
+//     間違ったレスに着地してしまう。下流はすべて番号キーである
 //     （#resN の id、ツリービルダー、表示済みレスのトラッカー、
-//     Thread.LastPostNumber 経由の新着チェックの総数）、やから
-//     欠番は安全に流れていくんや：削除された番号へのアンカーには
-//     ただレスが無いだけや。
-//   - タイトルスロットは全行にあるけど、埋まっとるのは
-//     レス1の行だけや。
-//   - 最後のスロットは投稿者の ID — か、表示するよう設定された
-//     板ではその人のホスト — で、空のこともあるんや。これは
-//     Date フィールドに " ID:xxx" として折り込まれるで。5ch DAT が
-//     運んでビューアが表示する形や。専用ブラウザが JBBS ログに
-//     適用するのと同じ変換やで。
+//     Thread.LastPostNumber 経由の新着チェックの総数）。そのため
+//     欠番は安全に流れていく：削除された番号へのアンカーには
+//     ただレスが無いだけである。
+//   - タイトルスロットは全行にあるが、埋まっているのは
+//     レス1の行だけ。
+//   - 最後のスロットは投稿者の ID — または、表示するよう設定された
+//     板ではその人のホスト — で、空のこともある。これは
+//     Date フィールドに " ID:xxx" として折り込まれる。5ch DAT が
+//     運んでビューアが表示する形である。専用ブラウザが JBBS ログに
+//     適用するのと同じ変換。
 //
-// 本文自体が "<>" を含むこともあるんや：末尾の2スロットは
-// そのときもそれでもタイトルと ID で、その間のフィールドは本文に
-// 再結合するで。Parse が余分なフィールドを扱う方法を真似とるんや。
+// 本文自体が "<>" を含むこともある：末尾の2スロットは
+// その場合もタイトルと ID で、その間のフィールドは本文に
+// 再結合する。Parse が余分なフィールドを扱う方法を模倣している。
 func ParseShitaraba(raw []byte) *Thread {
 	text := DecodeEUCJP(raw)
 	thread := &Thread{}
@@ -192,10 +192,10 @@ func ParseShitaraba(raw []byte) *Thread {
 		if len(parts) < 5 {
 			continue
 		}
-		// レス行は自身の（正の）レス番号で始まるんや；それ以外 —
-		// ERROR 報告行、壊れた行 — はレスやあらへんからスキップや。
-		// 番号はレス自身のやつや：上の番号付けの注記を見てや。
-		// 異常に大きいレス番号が下流の配列確保や表示を破壊せんよう上限を設けるで。
+		// レス行は自身の（正の）レス番号で始まる；それ以外 —
+		// ERROR 報告行、壊れた行 — はレスではないためスキップする。
+		// 番号はレス自身のもの：上の番号付けの注記を参照。
+		// 異常に大きいレス番号が下流の配列確保や表示を破壊しないよう上限を設ける。
 		const maxShitarabaPostNumber = 100000
 		field, err := strconv.Atoi(strings.TrimSpace(parts[0]))
 		if err != nil || field <= 0 || field > maxShitarabaPostNumber {
@@ -208,16 +208,16 @@ func ParseShitaraba(raw []byte) *Thread {
 		var id string
 		switch {
 		case len(rest) >= 3:
-			// 本文フィールド、次にタイトルスロット、次に ID スロットや。
+			// 本文フィールド、次にタイトルスロット、次に ID スロット。
 			id = rest[len(rest)-1]
 			if number == 1 {
 				thread.Title = html.UnescapeString(rest[len(rest)-2])
 			}
 			rest = rest[:len(rest)-2]
 		case len(rest) == 2:
-			// 末尾スロット1つが丸ごと省略されとる。レス1は残った
-			// スロットにタイトルを保持するんや；他のレスには
-			// タイトルが無いから、そいつのは ID でしかありえへん。
+			// 末尾スロット1つが丸ごと省略されている。レス1は残った
+			// スロットにタイトルを保持する；他のレスには
+			// タイトルが無いため、それは ID でしかありえない。
 			if number == 1 {
 				thread.Title = html.UnescapeString(rest[1])
 				rest = rest[:1]
@@ -237,23 +237,23 @@ func ParseShitaraba(raw []byte) *Thread {
 }
 
 // ParseShitarabaSubject は JBBS の subject.txt（EUC-JP
-// バイト列）を板のスレ一覧にデコードするやつや。
+// バイト列）を板のスレ一覧にデコードする。
 //
-// 形式は 5ch のやつやあらへん：1行に1スレ、
+// 形式は 5ch のものではない：1行に1スレ、
 //
 //	{key}.cgi,{title}({count})
 //
-// — カンマがキーとタイトルを分けるんや（キー自身がカンマを
-// 含むことは絶対にあらへんから、分割は最初のカンマでやる）、
-// キーは ".dat" やのうて ".cgi" サフィックスを持っとる、ほんで
-// 件数は前に空白無しで末尾の括弧の中に座っとる。その件数は
-// そのスレに対する板の最後のレス番号や。ParseShitaraba の番号と
-// 同じ単位やで。タイトル自体がカンマや括弧を含むことがあるから、
+// — カンマがキーとタイトルを分ける（キー自身がカンマを
+// 含むことは絶対にないため、分割は最初のカンマで行う）、
+// キーは ".dat" ではなく ".cgi" サフィックスを持ち、そして
+// 件数は前に空白無しで末尾の括弧の中にある。その件数は
+// そのスレに対する板の最後のレス番号である。ParseShitaraba の番号と
+// 同じ単位。タイトル自体がカンマや括弧を含むことがあるため、
 // 件数は、行が ")" で終わって中身が数字としてパースできるときに、
-// 最後の "(" から取るんや；それ以外は Count を 0（不明）のままに
-// して、残り全部をタイトルとして保持するで。ParseSubject が
-// 見せるのと同じ寛容さや。カンマが無い行か、数字やないキーの
-// 行はスキップするで。
+// 最後の "(" から取る；それ以外は Count を 0（不明）のままに
+// し、残り全部をタイトルとして保持する。ParseSubject が
+// 見せるのと同じ寛容さ。カンマが無い行か、数字でないキーの
+// 行はスキップする。
 func ParseShitarabaSubject(raw []byte) []SubjectThread {
 	text := DecodeEUCJP(raw)
 	threads := make([]SubjectThread, 0, 256)
@@ -284,11 +284,11 @@ func ParseShitarabaSubject(raw []byte) []SubjectThread {
 }
 
 // isShitarabaErrorBody は rawmode 応答本文がそのエラー報告の
-// 1つかどうかを報告するやつや（"ERROR:THREAD NOT FOUND"、
-// "ERROR:STORAGE IN"、…）。rawmode はこれらを HTTP ステータスや
-// のうてプレーンテキストとして届けるから、200 応答でもそれでも
-// 失敗のことがあるんや。本物のレス行は常にその番号で始まるから、
-// "ERROR" で始まる本文がスレになることは絶対にあらへん。
+// 1つかどうかを報告する（"ERROR:THREAD NOT FOUND"、
+// "ERROR:STORAGE IN"、…）。rawmode はこれらを HTTP ステータスでは
+// なくプレーンテキストとして届けるため、200 応答でも
+// 失敗のことがある。本物のレス行は常にその番号で始まるため、
+// "ERROR" で始まる本文がスレになることは絶対にない。
 func isShitarabaErrorBody(body []byte) bool {
 	return strings.HasPrefix(strings.TrimSpace(DecodeEUCJP(body)), "ERROR")
 }

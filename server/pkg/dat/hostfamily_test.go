@@ -2,7 +2,7 @@ package dat
 
 import "testing"
 
-// TestHostFamilyFixedBaseline は hostFamily の現行入出力を固定する回帰テストや。
+// TestHostFamilyFixedBaseline は hostFamily の現行入出力を固定する回帰テスト。
 // 置換（publicsuffix 等）を行う際は、まず全件一致を確認すること。
 func TestHostFamilyFixedBaseline(t *testing.T) {
 	cases := []struct {

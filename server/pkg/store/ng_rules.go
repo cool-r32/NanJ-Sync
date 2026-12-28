@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// NGRuleKindWord / NGRuleKindID / NGRuleKindName / NGRuleKindWatchoi は NGルールの種類や
+// NGRuleKindWord / NGRuleKindID / NGRuleKindName / NGRuleKindWatchoi は NGルールの種類
 // (WishList 22、ワッチョイは WishList 25 で追加): ワード (本文に部分一致)、ID (完全一致)、
-// ネーム (名前を完全一致)、ワッチョイ (日付欄のワッチョイと完全一致) やで。
+// ネーム (名前を完全一致)、ワッチョイ (日付欄のワッチョイと完全一致)。
 const (
 	NGRuleKindWord    = "word"
 	NGRuleKindID      = "id"
@@ -18,18 +18,18 @@ const (
 	NGRuleKindWatchoi = "watchoi"
 )
 
-// MaxNGRules は1ユーザーあたりの NGルールの上限や (WishList 22)。
-// 履歴の保持件数 (200件) に揃えたで。
+// MaxNGRules は1ユーザーあたりの NGルールの上限 (WishList 22)。
+// 履歴の保持件数 (200件) に揃えている。
 const MaxNGRules = 200
 
-// NGRule は NGルール1件や。
+// NGRule は NGルール1件。
 type NGRule struct {
 	Kind      string
 	Value     string
 	CreatedAt string
 }
 
-// ListNGRules はユーザーの NGルールを種類・値の順で返すんや。
+// ListNGRules はユーザーの NGルールを種類・値の順で返す。
 func (s *Store) ListNGRules(ctx context.Context, username string) ([]NGRule, error) {
 	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
 		return s.db.QueryContext(ctx, `
@@ -55,7 +55,7 @@ func (s *Store) ListNGRules(ctx context.Context, username string) ([]NGRule, err
 	return rules, nil
 }
 
-// AddNGRule は NGルールを1件追加するんや。
+// AddNGRule は NGルールを1件追加する。
 func (s *Store) AddNGRule(ctx context.Context, username, kind, value string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -89,7 +89,7 @@ func (s *Store) AddNGRule(ctx context.Context, username, kind, value string) err
 	})
 }
 
-// DeleteNGRule は NGルールを1件消すんや。無いルールを消しても成功扱いや。
+// DeleteNGRule は NGルールを1件消す。無いルールを消しても成功扱い。
 func (s *Store) DeleteNGRule(ctx context.Context, username, kind, value string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

@@ -14,12 +14,12 @@ import (
 
 // 正規の表示順は星ランク (Dir) 降順（実機確認に基づく決定）、
 // 次に文字列としてのスレタイトル昇順、タイブレークは URL 昇順 —
-// それ以外はあらへん。未読状態はキーやない（全部既読の ★★★★★ スレが
-// 未読の ☆ スレより前に来る）。板もキーやないで（違う板のスレ同士は
+// それ以外はない。未読状態はキーではない（全部既読の ★★★★★ スレが
+// 未読の ☆ スレより前に来る）。板もキーではない（違う板のスレ同士は
 // タイトルで混ざり合う。同じ板のスレがアプリで固まって見えるのは、
-// タイトルに共通の接頭辞があるからだけや）。
-// なお compareThreadDirs 自体の昇順を反転しとるから、星ランク以外の
-// Dir 値は ★★★★★ より前に並ぶで。
+// タイトルに共通の接頭辞があるからだけである）。
+// なお compareThreadDirs 自体の昇順を反転しているため、星ランク以外の
+// Dir 値は ★★★★★ より前に並ぶ。
 func TestSortThreadsForDisplay(t *testing.T) {
 	mk := func(dir, url, title string, read, count int64) store.ThreadRecord {
 		return store.ThreadRecord{Dir: dir, URL: url, Title: title, Read: read, Now: read, Count: count}
@@ -27,21 +27,21 @@ func TestSortThreadsForDisplay(t *testing.T) {
 	egg := "https://egg.5ch.io/test/read.cgi/"
 	greta := "https://greta.5ch.net/test/read.cgi/"
 	threads := []store.ThreadRecord{
-		mk("★★★", egg+"software/1001/", "Bravo", 5, 5),    // 既読や
-		mk("★", egg+"software/1002/", "Zulu", 1, 4),       // 未読や
-		mk("★", egg+"software/1003/", "Alpha", 3, 3),      // 既読や
-		mk("★", egg+"game/1004/", "Middle", 0, 2),         // 未読や
-		mk("☆", egg+"game/1005/", "First", 2, 2),          // 既読や
-		mk("★", greta+"software/1006/", "Aardvark", 0, 1), // 未読や
-		mk("★★★★★", egg+"game/1007/", "Last", 7, 7),       // 既読や
-		// 1009 と同じタイトルや：タイブレークは URL が決めるんや。
-		mk("★", egg+"software/1008/", "Alpha", 2, 9),                  // 未読や
-		mk("★", egg+"software/1009/", "Alpha", 0, 3),                  // 未読や
-		mk("★", "https://example.com/no-board-here", "NoBoard", 1, 1), // 既読や
-		// 星ランクですらあらへんやつや：compareThreadDirs の反転で全ランクの前や。
-		mk("メモ", egg+"game/1010/", "UnknownDir", 0, 5), // 未読や
-		mk("★★★★", egg+"game/1011/", "Four", 1, 2),     // 未読や
-		mk("★★", egg+"game/1012/", "Two", 1, 1),        // 既読や
+		mk("★★★", egg+"software/1001/", "Bravo", 5, 5),    // 既読
+		mk("★", egg+"software/1002/", "Zulu", 1, 4),       // 未読
+		mk("★", egg+"software/1003/", "Alpha", 3, 3),      // 既読
+		mk("★", egg+"game/1004/", "Middle", 0, 2),         // 未読
+		mk("☆", egg+"game/1005/", "First", 2, 2),          // 既読
+		mk("★", greta+"software/1006/", "Aardvark", 0, 1), // 未読
+		mk("★★★★★", egg+"game/1007/", "Last", 7, 7),       // 既読
+		// 1009 と同じタイトル：タイブレークは URL が決める。
+		mk("★", egg+"software/1008/", "Alpha", 2, 9),                  // 未読
+		mk("★", egg+"software/1009/", "Alpha", 0, 3),                  // 未読
+		mk("★", "https://example.com/no-board-here", "NoBoard", 1, 1), // 既読
+		// 星ランクですらない値：compareThreadDirs の反転で全ランクの前。
+		mk("メモ", egg+"game/1010/", "UnknownDir", 0, 5), // 未読
+		mk("★★★★", egg+"game/1011/", "Four", 1, 2),     // 未読
+		mk("★★", egg+"game/1012/", "Two", 1, 1),        // 既読
 	}
 
 	sortThreadsForDisplay(threads)
@@ -51,18 +51,18 @@ func TestSortThreadsForDisplay(t *testing.T) {
 	}
 	wantOrder := []string{
 		egg + "game/1010/",                  // 不明な dir（compareThreadDirs 反転により先頭）
-		egg + "game/1007/",                  // ★★★★★ グループや — 既読やけど、ランクが未読状態に勝つんや
-		egg + "game/1011/",                  // ★★★★ グループや
-		egg + "software/1001/",              // ★★★ グループや
-		egg + "game/1012/",                  // ★★ グループや
-		greta + "software/1006/",            // ★、Aardvark（別ホストやけど、タイトル順は一緒や）
-		egg + "software/1003/",              // ★、Alpha、3つのうち一番小さい URL や
-		egg + "software/1008/",              // ★、Alpha や
-		egg + "software/1009/",              // ★、Alpha や
-		egg + "game/1004/",                  // ★、Middle や — game 板はグループを作らへんのや
-		"https://example.com/no-board-here", // ★、NoBoard や
-		egg + "software/1002/",              // ★、Zulu や
-		egg + "game/1005/",                  // ☆ グループや
+		egg + "game/1007/",                  // ★★★★★ グループ — 既読だが、ランクが未読状態に勝つ
+		egg + "game/1011/",                  // ★★★★ グループ
+		egg + "software/1001/",              // ★★★ グループ
+		egg + "game/1012/",                  // ★★ グループ
+		greta + "software/1006/",            // ★、Aardvark（別ホストだが、タイトル順は同じ）
+		egg + "software/1003/",              // ★、Alpha、3つのうち一番小さい URL
+		egg + "software/1008/",              // ★、Alpha
+		egg + "software/1009/",              // ★、Alpha
+		egg + "game/1004/",                  // ★、Middle — game 板はグループを作らない
+		"https://example.com/no-board-here", // ★、NoBoard
+		egg + "software/1002/",              // ★、Zulu
+		egg + "game/1005/",                  // ☆ グループ
 	}
 	for i, url := range wantOrder {
 		if threads[i].URL != url {
@@ -70,11 +70,11 @@ func TestSortThreadsForDisplay(t *testing.T) {
 		}
 	}
 
-	sortThreadsForDisplay(nil) // 空リストでも panic したらあかんのや
+	sortThreadsForDisplay(nil) // 空リストでも panic しないこと
 }
 
-// 星ランク比較だけを取り出したやつや：ChMate のランク梯子全部を
-// 昇順に並べて、不明な値は全ランクの後やで。
+// 星ランク比較だけを取り出したテスト：ChMate のランク梯子全部を
+// 昇順に並べ、不明な値は全ランクの後とする。
 func TestCompareThreadDirs(t *testing.T) {
 	ladder := []string{"☆", "★", "★★", "★★★", "★★★★", "★★★★★"}
 	for i := 0; i < len(ladder); i++ {
@@ -99,9 +99,9 @@ func TestCompareThreadDirs(t *testing.T) {
 }
 
 // groupThreadsForDisplay は表示ソート済みリストを Dir の境界だけで
-// 割って、順序は保ったままにするんや。未読状態でグループが割れることはあらへん：
-// 既読と未読が混ざっとる Dir は、見出し1つの下に
-// 1グループのまま残るんやで。
+// 分割し、順序を保ったままにする。未読状態でグループが割れることはない：
+// 既読と未読が混ざっている Dir は、見出し1つの下に
+// 1グループのまま残る。
 func TestGroupThreadsForDisplay(t *testing.T) {
 	mk := func(dir, url string, read, count int64) store.ThreadRecord {
 		return store.ThreadRecord{Dir: dir, URL: url, Read: read, Now: read, Count: count}
@@ -122,12 +122,12 @@ func TestGroupThreadsForDisplay(t *testing.T) {
 		t.Fatalf("group 2 = %+v", groups[2])
 	}
 
-	// ★ グループ1つに未読スレと既読スレが入っとるやつや：
-	// 見出しは未読/既読の切り替わりで繰り返したらあかんのや。
+	// ★ グループ1つに未読スレと既読スレが入っているケース：
+	// 見出しは未読/既読の切り替わりで繰り返さない。
 	groups = groupThreadsForDisplay([]store.ThreadRecord{
-		mk("★", "u5", 0, 3), // 未読や
-		mk("★", "u6", 2, 2), // 既読や
-		mk("☆", "u7", 1, 1), // 既読や
+		mk("★", "u5", 0, 3), // 未読
+		mk("★", "u6", 2, 2), // 既読
+		mk("☆", "u7", 1, 1), // 既読
 	})
 	if len(groups) != 2 {
 		t.Fatalf("mixed groups = %d, want 2 (%+v)", len(groups), groups)
@@ -144,14 +144,14 @@ func TestGroupThreadsForDisplay(t *testing.T) {
 	}
 }
 
-// サーバー描画の順序は、ページ自身のスクリプトでも生き残らなあかんのや：
+// サーバー描画の順序は、ページ自身のスクリプトでも維持する必要がある：
 // スクリプトの初期ソート状態は正規の "default" 順序
-// （星ランク → タイトル、compareThreadsForDisplay の鏡や）で、
-// ページ読み込み時に単一カラムで並べ直したらあかんのや — 読み込み時の
-// 単一カラムソートなんかしたら、ユーザーが見る前に
-// グルーピングが潰れてしまうで。鏡の方に板も未読も導出は要らへん：
-// どっちのキーも正規順序から落とされたから、その
-// ヘルパーもスクリプトから消えとらなあかんのや。
+// （星ランク → タイトル、compareThreadsForDisplay のミラー）で、
+// ページ読み込み時に単一カラムで並べ直さない — 読み込み時に
+// 単一カラムソートを行うと、ユーザーが見る前に
+// グルーピングが潰れてしまう。ミラー側に板も未読も導出は不要：
+// どちらのキーも正規順序から落とされたため、その
+// ヘルパーもスクリプトから消えている必要がある。
 func TestAdminPageScriptKeepsServerOrderOnLoad(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -193,13 +193,13 @@ func TestAdminPageScriptKeepsServerOrderOnLoad(t *testing.T) {
 	}
 }
 
-// 端から端までや：管理画面はお気に入りを正規順序で描くで
-// （星ランクグループ → タイトル。未読状態も板もキーやないから、
-// 未読の 1006 がタイトルだけで ★ グループの先頭に立って、
-// 既読の 1003 が未読スレの間に座るんや）。Dir ごとにグループ見出し行は
-// 1行だけや。一方 ListThreads 自体は store の素の順序を
-// 返し続けるで
-// （表示順はこのページだけの関心事や）。
+// エンドツーエンド：管理画面はお気に入りを正規順序で描画する
+// （星ランクグループ → タイトル。未読状態も板もキーではないため、
+// 未読の 1006 がタイトルだけで ★ グループの先頭に立ち、
+// 既読の 1003 が未読スレの間に来る）。Dir ごとにグループ見出し行は
+// 1行だけとする。一方 ListThreads 自体は store の素の順序を
+// 返し続ける
+// （表示順はこのページだけの関心事である）。
 func TestHandleAdminPageListsInDisplayOrder(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -229,9 +229,9 @@ func TestHandleAdminPageListsInDisplayOrder(t *testing.T) {
 		t.Fatalf("seed ReplaceSnapshot: %v", err)
 	}
 
-	// 表示ソートで store の順序は触らへんのや：スナップショット1件が
-	// updated_at を共有しとるから、ListThreads は URL 順に
-	// フォールバックするで — 下の表示順とは目に見えて違うんや。
+	// 表示ソートで store の順序は触らない：スナップショット1件が
+	// updated_at を共有しているため、ListThreads は URL 順に
+	// フォールバックする — 下の表示順とは明確に異なる。
 	stored, err := srv.store.ListThreads(ctx, "user")
 	if err != nil {
 		t.Fatalf("ListThreads: %v", err)
@@ -259,11 +259,11 @@ func TestHandleAdminPageListsInDisplayOrder(t *testing.T) {
 	}
 	body := rec.Body.String()
 
-	// 描画された全順序や：全部未分類 (フォルダ1つ) の中で、★★★ が先
+	// 描画された全順序：全部未分類 (フォルダ1つ) の中で、★★★ が先
 	// （1001）、そのあと ★ グループが純粋なタイトル順 —
 	// Aardvark（greta ホスト）、Alpha、Middle（game 板）、Zulu —
-	// で、既読と未読のスレが混ざり合って、最後に ☆（1005）や。
-	// 見出しは Dir ごとに1つやで。
+	// で、既読と未読のスレが混ざり合い、最後に ☆（1005）となる。
+	// 見出しは Dir ごとに1つ。
 	wantSequence := []string{
 		`<div class="folder-group-header"><span class="folder-name">📁 未分類 (6件)</span></div>`,
 		`<div class="dir-group-header">★★★</div>`,
@@ -289,8 +289,8 @@ func TestHandleAdminPageListsInDisplayOrder(t *testing.T) {
 	}
 }
 
-// WishList 19: スレ一覧は生 URL の行を出さへん — タイトルと板名だけや。
-// 並べ替えのタイブレークに使う URL は行の data-url に残るで。
+// WishList 19: スレ一覧は生 URL の行を出さない — タイトルと板名だけ。
+// 並べ替えのタイブレークに使う URL は行の data-url に残る。
 func TestHandleAdminPageHidesRawThreadURL(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })

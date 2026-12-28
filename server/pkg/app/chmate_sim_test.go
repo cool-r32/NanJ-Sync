@@ -53,21 +53,21 @@ func TestSimChMateEntitiesIDList(t *testing.T) {
 	fmt.Println(doSync2(t, srv, body))
 }
 
-// TestSimChMateResponseMatchesUpstreamShape は ChMate 0.8.10 の本物の
-// リクエスト形状（2026-12-03 にキャプチャしたやつ）を送るんや：
+// TestSimChMateResponseMatchesUpstreamShape は ChMate 0.8.10 の実機の
+// リクエスト形状（2026-12-03 にキャプチャしたもの）を送る：
 // ラベル 0-5 を定義する category="label" グループと、全スレを
 // 単一の dir「★」に入れた struct なしのお気に入りグループ、
-// そのうち1スレには rt/pt が付いとる、ちゅう形や。
+// そのうち1スレには rt/pt が付いている、という形。
 //
 // 2026-12-04 の revert 以降、sync3 の応答は本家 MonaSync の形状
-// そのものでなあかんのや：
-//   - ルート要素に account_type 属性はあらへん；
-//   - ラベルグループはエコーされへん（お気に入りグループだけや）；
-//   - <bd> の板エンティティはあらへん；
-//   - th エンティティに rt/pt 属性はあらへん（rt/pt 自体はパースして保存はするけど、この経路では絶対に出さへんのや）；
-//   - お気に入りグループは ref を <dir name="★"> で包む。フラットにはせえへん；
+// そのものでなければならない：
+//   - ルート要素に account_type 属性はない；
+//   - ラベルグループはエコーされない（お気に入りグループだけ）；
+//   - <bd> の板エンティティはない；
+//   - th エンティティに rt/pt 属性はない（rt/pt 自体はパースして保存するが、この経路では絶対に出さない）；
+//   - お気に入りグループは ref を <dir name="★"> で包む。フラットにはしない；
 //   - マージ済みレコードの th エンティティは payload を持つ（store の
-//     state の扱いは revert では変わっとらんから、ここに s="n" はあらへん）。
+//     state の扱いは revert では変わっていないため、ここに s="n" はない）。
 func TestSimChMateResponseMatchesUpstreamShape(t *testing.T) {
 	st := openAppTestStore(t)
 	defer st.Close()
@@ -150,7 +150,7 @@ func TestSimChMateResponseMatchesUpstreamShape(t *testing.T) {
 	}
 
 	// 変更なし同期（お気に入りグループが空）でも、同じエンティティが
-	// 同じ上流形状で返らなあかんのや。
+	// 同じ上流形状で返らなければならない。
 	emptyBody := `<sync2ch_request client_name="2chMate" client_version="0.8.10.251" sync_number="1" os="Android 13" device="samsung/SC-00A">` +
 		`<thread_group category="favorite"></thread_group></sync2ch_request>`
 	resp2 := doSync2(t, srv, emptyBody)

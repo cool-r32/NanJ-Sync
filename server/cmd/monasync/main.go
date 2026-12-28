@@ -18,8 +18,8 @@ import (
 	"github.com/romtenma/monasync/pkg/thumb"
 )
 
-// version はリリースバージョンや。CHANGELOG.md と対応させるんやで。
-// UA は互換性のため変えへん (NanJSync/1.0 固定)。起動ログに出すだけや。
+// version はリリースバージョン。CHANGELOG.md と対応させる。
+// UA は互換性のため変えない (NanJSync/1.0 固定)。起動ログに出すだけ。
 const version = app.Version
 
 func main() {
@@ -39,8 +39,8 @@ func main() {
 	}
 	defer st.Close()
 
-	// 旧形式の全体設定（settings_legacy）が残っとる場合だけ主ペアのユーザーへ割り当てるで。
-	// 環境変数アカウントは DB には作らへん（決定）。
+	// 旧形式の全体設定（settings_legacy）が残っている場合だけ主ペアのユーザーへ割り当てる。
+	// 環境変数アカウントは DB には作らない（決定）。
 	if err := st.BootstrapLegacyAdmin(context.Background(), cfg.User, cfg.Password); err != nil {
 		log.Fatalf("旧設定の移行あかんかったわ: %v", err)
 	}
@@ -67,9 +67,9 @@ func main() {
 }
 
 // migrateLegacyPostCookieJar は投稿 cookie jar がユーザー別になった
-// 際の引き継ぎや (WishList 06)。従来の post_cookies.json が残っとったら、
-// 現在のユーザーの jar (post_cookies_<username>.json) へリネームするで。
-// 先が既にあったら触らへん (そっちが正や)。
+// 際の引き継ぎ (WishList 06)。従来の post_cookies.json が残っていたら、
+// 現在のユーザーの jar (post_cookies_<username>.json) へリネームする。
+// 先が既にあれば触らない (そちらが正)。
 func migrateLegacyPostCookieJar(cfg config.Config) {
 	legacyJar := cfg.PostCookiePath
 	userJar := cfg.PostCookiePathFor(cfg.User)
@@ -83,10 +83,10 @@ func migrateLegacyPostCookieJar(cfg config.Config) {
 	}
 }
 
-// newServerWithOptionalDat は DAT キャッシュを開いて Server を組み立てるで。
-// DAT キャッシュは使い捨てや（いつでも取り直せるんや）、せやから開くのに
-// 失敗しても同期サーバーまで道連れにしたらあかんのや: 警告だけログに残して、
-// スレッドビューアなしで起動するんやで。
+// newServerWithOptionalDat は DAT キャッシュを開いて Server を組み立てる。
+// DAT キャッシュは使い捨て（いつでも取り直せる）のため、開くのに
+// 失敗しても同期サーバーまで道連れにしてはならない: 警告だけログに残して、
+// スレッドビューアなしで起動する。
 func newServerWithOptionalDat(cfg config.Config, st *store.Store) (*app.Server, func()) {
 	datCache, err := dat.OpenCache(cfg.DatCachePath)
 	if err != nil {
@@ -94,16 +94,16 @@ func newServerWithOptionalDat(cfg config.Config, st *store.Store) (*app.Server, 
 		return app.New(cfg, st), nil
 	}
 	datService := dat.NewService(datCache)
-	// BBS メニューの場所はユーザーごとの設定や (WishList 06)。
+	// BBS メニューの場所はユーザーごとの設定 (WishList 06)。
 	// メニューブラウザがリクエストユーザーの設定値を渡す形に
-	// なっとるから、ここでの配線はあらへんのや。板移転の
-	// 解決はデフォルトメニュー固定やで。
+	// なっているため、ここでの配線はない。板移転の
+	// 解決はデフォルトメニュー固定。
 	return app.NewWithDat(cfg, st, datService), func() { _ = datCache.Close() }
 }
 
-// attachOptionalThumbService は画像サムネイル中継を配線するで (WishList 13)。
-// キャッシュは使い捨てやから、開くのに失敗しても警告だけログに残して、
-// サムネイルなしで起動するんやで。
+// attachOptionalThumbService は画像サムネイル中継を配線する (WishList 13)。
+// キャッシュは使い捨てのため、開くのに失敗しても警告だけログに残して、
+// サムネイルなしで起動する。
 func attachOptionalThumbService(cfg config.Config, server *app.Server) func() {
 	thumbService, err := thumb.Open(cfg.ThumbCachePath)
 	if err != nil {
@@ -114,9 +114,9 @@ func attachOptionalThumbService(cfg config.Config, server *app.Server) func() {
 	return func() { _ = thumbService.Close() }
 }
 
-// attachOptionalLLMService は環境変数 LLM_BASE_URL が設定されとるときだけ
-// AI 要約（未読分）を有効にするで。設定ミスでも同期サーバー本体は止めず警告止まりや
-// （API キーや生 URL はログに出さへん）。
+// attachOptionalLLMService は環境変数 LLM_BASE_URL が設定されているときだけ
+// AI 要約（未読分）を有効にする。設定ミスでも同期サーバー本体は止めず警告止まり
+// （API キーや生 URL はログに出さない）。
 func attachOptionalLLMService(cfg config.Config, server *app.Server) {
 	if cfg.LLMBaseURL == "" {
 		return
@@ -136,8 +136,8 @@ func attachOptionalLLMService(cfg config.Config, server *app.Server) {
 	}
 }
 
-// attachOptionalMailService は SMTP 設定が揃っとるときだけメール送信基盤を有効にするで。
-// 未設定や設定ミスでもサーバー本体は止めへん（資格情報はログに出さへん）。
+// attachOptionalMailService は SMTP 設定が揃っているときだけメール送信基盤を有効にする。
+// 未設定や設定ミスでもサーバー本体は止めない（資格情報はログに出さない）。
 func attachOptionalMailService(cfg config.Config, server *app.Server) {
 	if !cfg.SMTPEnabled() {
 		return
@@ -157,10 +157,10 @@ func attachOptionalMailService(cfg config.Config, server *app.Server) {
 	log.Printf("mailer: メール送信機能有効やで (設定は環境変数から来とるわ)")
 }
 
-// buildPosterFactory はユーザーごとの書き込みサービス生成関数を作るで
-// (WishList 06)。投稿モジュールは読み取りと同期とは独立しとって、
-// cookie jar も UPLIFT・どんぐり資格もユーザー別や。サービスはそのユーザーが
-// 初めて書き込むときに作られるで。作れんかったら、そのユーザーの書き込みだけが無効になるんや。
+// buildPosterFactory はユーザーごとの書き込みサービス生成関数を作る
+// (WishList 06)。投稿モジュールは読み取りと同期とは独立しており、
+// cookie jar も UPLIFT・どんぐり資格もユーザー別。サービスはそのユーザーが
+// 初めて書き込むときに作られる。作れなかったら、そのユーザーの書き込みだけが無効になる。
 func buildPosterFactory(cfg config.Config) func(username string) (*post.Service, error) {
 	return func(username string) (*post.Service, error) {
 		postService, err := post.NewService(cfg.PostCookiePathFor(username))
@@ -173,10 +173,10 @@ func buildPosterFactory(cfg config.Config) func(username string) (*post.Service,
 	}
 }
 
-// attachOptionalUplift は UPLIFT 会員セッションを環境設定から配線するで。
+// attachOptionalUplift は UPLIFT 会員セッションを環境設定から配線する。
 // ユーザー別の接尾辞付き設定 (UPLIFT_EMAIL_<USERNAME> 等) が優先で、
-// 現在のユーザーは接尾辞なしの従来設定へフォールバックするんや。
-// 設定が揃ってへんかったら警告止まりで、投稿は未登録のまま続くだけやで。
+// 現在のユーザーは接尾辞なしの従来設定へフォールバックする。
+// 設定が揃っていなければ警告止まりで、投稿は未登録のまま続く。
 func attachOptionalUplift(cfg config.Config, username string, postService *post.Service) {
 	settings := cfg.UpliftFor(username)
 	if uplift := post.NewUplift(post.UpliftConfig{
@@ -193,11 +193,11 @@ func attachOptionalUplift(cfg config.Config, username string, postService *post.
 	}
 }
 
-// attachOptionalDonguri はどんぐり警備員●を環境設定から配線するで (WishList 12)。
+// attachOptionalDonguri はどんぐり警備員●を環境設定から配線する (WishList 12)。
 // ユーザー別の接尾辞付き設定 (DONGURI_EMAIL_<USERNAME> 等) が優先で、
-// 現在のユーザーは接尾辞なしの従来設定へフォールバックするんや。
+// 現在のユーザーは接尾辞なしの従来設定へフォールバックする。
 // 自動ログイン (メール+パスワード) と手動ログイン (acorn 値の直接指定) の両方に
-// 対応しとる。設定が揃っとらんかったら警告止まりで、投稿は未登録の警備員○のまま続くだけやで。
+// 対応する。設定が揃っていなければ警告止まりで、投稿は未登録の警備員○のまま続く。
 func attachOptionalDonguri(cfg config.Config, username string, postService *post.Service) {
 	donguriSettings := cfg.DonguriFor(username)
 	if donguri := post.NewDonguri(post.DonguriConfig{

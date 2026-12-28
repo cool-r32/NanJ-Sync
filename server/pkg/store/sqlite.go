@@ -15,17 +15,17 @@ import (
 
 type Store struct {
 	db *sql.DB
-	// writeMu は DB への書き込みを直列化する mutex や (C1)。
-	// 書き込みメソッドは choke point の 1 箇所だけでこれを取るで。
-	// ラッパー側・内部ヘルパーでは絶対に取らへん（二重ロックは
-	// デッドロックになるからな）。読み取りは対象外や。
-	// retryOnLocked は残しとる — 直列化の保険や。
+	// writeMu は DB への書き込みを直列化する mutex (C1)。
+	// 書き込みメソッドは choke point の 1 箇所だけでこれを取得する。
+	// ラッパー側・内部ヘルパーでは絶対に取得しない（二重ロックは
+	// デッドロックになるため）。読み取りは対象外。
+	// retryOnLocked は直列化の保険として残している。
 	writeMu sync.Mutex
 
-	// authCache は検証済み DB ユーザー資格の短命キャッシュや。
+	// authCache は検証済み DB ユーザー資格の短命キャッシュ。
 	// 同一ユーザーが /thumb 等を並列読み込みしたときに毎回 19MiB の
-	// Argon2id を走らせんようにするで。パスワード変更・権限変更・
-	// ユーザー削除/作成時に即時無効化するんや。
+	// Argon2id を走らせないようにする。パスワード変更・権限変更・
+	// ユーザー削除/作成時に即時無効化する。
 	authCacheMu  sync.Mutex
 	authCache    map[string]authCacheEntry
 	authCacheGen uint64
@@ -59,7 +59,7 @@ func Open(dbPath string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	// 単一接続＋WAL でプロセス内の同時書き込み SQLITE_BUSY を根絶するで。
+	// 単一接続＋WAL でプロセス内の同時書き込み SQLITE_BUSY を根絶する。
 	db.SetMaxOpenConns(1)
 
 	store := &Store{db: db}
@@ -112,8 +112,8 @@ func retryOnLockedErr(ctx context.Context, op func() error) error {
 	return err
 }
 
-// withWriteTx は writeMu（最外周の単一ロック）+ retryOnLocked + BeginTx/Rollback を統一するんや。
-// トランザクションの Commit は fn 側で明示的に呼ぶで (早期リターンやロールバック後の参照に対応)。
+// withWriteTx は writeMu（最外周の単一ロック）+ retryOnLocked + BeginTx/Rollback を統一する。
+// トランザクションの Commit は fn 側で明示的に呼ぶ (早期リターンやロールバック後の参照に対応)。
 func (s *Store) withWriteTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -127,7 +127,7 @@ func (s *Store) withWriteTx(ctx context.Context, fn func(tx *sql.Tx) error) erro
 	})
 }
 
-// withWriteTxResult は戻り値付きの withWriteTx や。
+// withWriteTxResult は戻り値付きの withWriteTx。
 func withWriteTxResult[T any](s *Store, ctx context.Context, fn func(tx *sql.Tx) (T, error)) (T, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -157,8 +157,8 @@ func loadClientSync(ctx context.Context, tx *sql.Tx, username string) (sql.NullI
 	return currentSync, nil
 }
 
-// bumpClientSync はクライアントの sync_number を進めるんや。
-// lastSyncAt が空でないときだけ last_sync_at も更新するで
+// bumpClientSync はクライアントの sync_number を進める。
+// lastSyncAt が空でないときだけ last_sync_at も更新する
 // (archived / フォルダ移動・削除は従来どおり sync_number のみ更新)。
 func bumpClientSync(ctx context.Context, tx *sql.Tx, username string, current sql.NullInt64, next int64, lastSyncAt string) error {
 	if !current.Valid {

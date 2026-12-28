@@ -7,8 +7,8 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// フォルダの CRUD や (WishList 24)。フォルダは threads.folder
-// の値そのものや：空文字は未分類、フォルダ一覧は DISTINCT や。
+// フォルダの CRUD (WishList 24)。フォルダは threads.folder
+// の値そのもの：空文字は未分類、フォルダ一覧は DISTINCT。
 func TestThreadFolders(t *testing.T) {
 	st := openTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -27,7 +27,7 @@ func TestThreadFolders(t *testing.T) {
 		t.Fatalf("AddThread C: %v", err)
 	}
 
-	// 新しく追加したスレは未分類や。
+	// 新しく追加したスレは未分類。
 	threads, err := st.ListThreads(ctx, "user")
 	if err != nil {
 		t.Fatalf("ListThreads: %v", err)
@@ -42,7 +42,7 @@ func TestThreadFolders(t *testing.T) {
 		t.Fatalf("ListFolders (empty) = %v, %v; want empty", folders, err)
 	}
 
-	// 移動は永続化されるで。
+	// 移動は永続化される。
 	moved, err := st.MoveThreadToFolder(ctx, "user", urlA, "あとで読む")
 	if err != nil || !moved {
 		t.Fatalf("MoveThreadToFolder A = %v, %v; want true, nil", moved, err)
@@ -51,7 +51,7 @@ func TestThreadFolders(t *testing.T) {
 	if err != nil || !moved {
 		t.Fatalf("MoveThreadToFolder B = %v, %v; want true, nil", moved, err)
 	}
-	// 前後の空白は取れるで。
+	// 前後の空白は除去される。
 	moved, err = st.MoveThreadToFolder(ctx, "user", urlC, "  仕事  ")
 	if err != nil || !moved {
 		t.Fatalf("MoveThreadToFolder C = %v, %v; want true, nil", moved, err)
@@ -61,7 +61,7 @@ func TestThreadFolders(t *testing.T) {
 		t.Fatalf("GetThread C folder = %q, found = %v, err = %v; want 仕事", record.Folder, found, err)
 	}
 
-	// フォルダ一覧は DISTINCT で名前順、未分類は入らへん。
+	// フォルダ一覧は DISTINCT で名前順、未分類は入らない。
 	folders, err = st.ListFolders(ctx, "user")
 	if err != nil {
 		t.Fatalf("ListFolders: %v", err)
@@ -70,19 +70,19 @@ func TestThreadFolders(t *testing.T) {
 		t.Fatalf("ListFolders = %v, want [あとで読む 仕事]", folders)
 	}
 
-	// ユーザー別や：bob には user のフォルダは見えへん。
+	// ユーザー別：bob には user のフォルダは見えない。
 	folders, _ = st.ListFolders(ctx, "bob")
 	if len(folders) != 0 {
 		t.Fatalf("bob ListFolders = %v, want empty", folders)
 	}
 
-	// 存在せえへんスレの移動は false や。
+	// 存在しないスレの移動は false。
 	moved, err = st.MoveThreadToFolder(ctx, "user", "https://example.com/test/read.cgi/board/999/", "あとで読む")
 	if err != nil || moved {
 		t.Fatalf("MoveThreadToFolder missing = %v, %v; want false, nil", moved, err)
 	}
 
-	// 未分類に戻せるで。
+	// 未分類に戻せる。
 	moved, err = st.MoveThreadToFolder(ctx, "user", urlB, "")
 	if err != nil || !moved {
 		t.Fatalf("MoveThreadToFolder B to unfiled = %v, %v; want true, nil", moved, err)
@@ -92,8 +92,8 @@ func TestThreadFolders(t *testing.T) {
 		t.Fatalf("GetThread B folder = %q, want empty", record.Folder)
 	}
 
-	// フォルダ削除：中のスレは消えへん、未分類に戻るだけや。
-	// 件数も変わらへん (ネガティブコントロール)。
+	// フォルダ削除：中のスレは消えず、未分類に戻るだけ。
+	// 件数も変わらない (ネガティブコントロール)。
 	before, _ := st.ListThreads(ctx, "user")
 	deleted, err := st.DeleteFolder(ctx, "user", "あとで読む")
 	if err != nil {
@@ -115,7 +115,7 @@ func TestThreadFolders(t *testing.T) {
 		t.Fatalf("ListFolders after delete = %v, want [仕事]", folders)
 	}
 
-	// 未分類は消せへん (0件扱い)。
+	// 未分類は消せない (0件扱い)。
 	deleted, err = st.DeleteFolder(ctx, "user", "")
 	if err != nil || deleted != 0 {
 		t.Fatalf("DeleteFolder empty = %d, %v; want 0, nil", deleted, err)
@@ -126,10 +126,10 @@ func TestThreadFolders(t *testing.T) {
 	}
 }
 
-// 同期でフォルダが消えへんことの証明や (WishList 24 の最重要
+// 同期でフォルダが消えないことの証明 (WishList 24 の最重要
 // テスト)。ReplaceSnapshot は threads を全消しして入れ直す
-// 方式やから、folder を引き継がへんと同期のたびに未分類に
-// 戻ってしまう — その引き継ぎをここで見るで。
+// 方式のため、folder を引き継がないと同期のたびに未分類に
+// 戻ってしまう — その引き継ぎをここで確認する。
 func TestReplaceSnapshotPreservesFolders(t *testing.T) {
 	st := openTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -150,7 +150,7 @@ func TestReplaceSnapshotPreservesFolders(t *testing.T) {
 	if _, _, err := st.ReplaceSnapshot(ctx, "user", seedReq, 30); err != nil {
 		t.Fatalf("seed ReplaceSnapshot: %v", err)
 	}
-	// A をフォルダへ、D を別のフォルダへ移す。B は未分類のままや。
+	// A をフォルダへ、D を別のフォルダへ移す。B は未分類のまま。
 	if _, err := st.MoveThreadToFolder(ctx, "user", urlA, "あとで読む"); err != nil {
 		t.Fatalf("MoveThreadToFolder A: %v", err)
 	}
@@ -158,8 +158,8 @@ func TestReplaceSnapshotPreservesFolders(t *testing.T) {
 		t.Fatalf("MoveThreadToFolder D: %v", err)
 	}
 
-	// 同期：A・B・C (新規) を送る。D は送らへん (削除同期は
-	// 既定 OFF やから残るはずや)。
+	// 同期：A・B・C (新規) を送る。D は送らない (削除同期は
+	// 既定 OFF のため残る)。
 	syncReq := syncxml.Request{
 		Entities: syncxml.RequestItems{Threads: []syncxml.RequestThread{
 			{ID: "1", URL: urlA, Title: "スレA", Read: 5, Now: 5, Count: 12},
@@ -192,7 +192,7 @@ func TestReplaceSnapshotPreservesFolders(t *testing.T) {
 		t.Fatalf("D (not in request) folder after sync = %q, want 残す", byURL[urlD].Folder)
 	}
 
-	// DB に残っとる値も同じや (返り値だけやないことを見る)。
+	// DB に残っている値も同じ (返り値だけではないことを確認する)。
 	threads, err := st.ListThreads(ctx, "user")
 	if err != nil {
 		t.Fatalf("ListThreads: %v", err)
@@ -204,7 +204,7 @@ func TestReplaceSnapshotPreservesFolders(t *testing.T) {
 	if byURL[urlA].Folder != "あとで読む" || byURL[urlD].Folder != "残す" {
 		t.Fatalf("ListThreads folders after sync = %q / %q, want あとで読む / 残す", byURL[urlA].Folder, byURL[urlD].Folder)
 	}
-	// フォルダ一覧も同期で変わらへん。
+	// フォルダ一覧も同期で変わらない。
 	folders, _ := st.ListFolders(ctx, "user")
 	if len(folders) != 2 || folders[0] != "あとで読む" || folders[1] != "残す" {
 		t.Fatalf("ListFolders after sync = %v, want [あとで読む 残す]", folders)

@@ -11,29 +11,29 @@ import (
 	"github.com/romtenma/monasync/pkg/dat"
 )
 
-// jbbs.go はしたらば（JBBS）スレへの投稿を実装しとるんやで。
-// post.go の 5ch 経路の兄弟であって、その亜種やあらへんのや。
-// 5ch の submit/classify コードには一切触らへん。JBBS の
-// 違いは全部ここに集めとるんやで。
+// jbbs.go はしたらば（JBBS）スレへの投稿を実装する。
+// post.go の 5ch 経路の兄弟であり、その亜種ではない。
+// 5ch の submit/classify コードには一切触らない。JBBS の
+// 違いはすべてここに集める。
 //
 // JBBS の write.cgi フォームは、jbbs.shitaraba.net が出して
-// 専用ブラウザが実装しとるやつや（フィールド集合と順序は
-// JDim の ArticleJBBS::create_write_message に従うんや。それは
-// 板自身の投稿フォームを写したもんや。同じフィールドは
-// ブラウザのフォームでも hidden な DIR/BBS/KEY/TIME 入力として出てくるで）：
+// 専用ブラウザが実装しているもの（フィールド集合と順序は
+// JDim の ArticleJBBS::create_write_message に従う。それは
+// 板自身の投稿フォームを写したもの。同じフィールドは
+// ブラウザのフォームでも hidden な DIR/BBS/KEY/TIME 入力として出てくる）：
 //
 //	POST {scheme}://jbbs.shitaraba.net/bbs/write.cgi/<category>/<board>/<key>/
 //	BBS=<board> KEY=<key> DIR=<category> TIME=<unix seconds>
 //	submit=書き込む NAME=.. MAIL=.. MESSAGE=..
 //
-// 全部 EUC-JP やで。フォーム値もレスポンスページもや。
-// 5ch の Shift_JIS とは違うんや。セッションはブラウザみたいに cookie ベースや。
-// cookie が無かったら、write.cgi は投稿をフォームに載せた 書き込み確認
-// ページを返すんや。そのフォームを送信したら投稿が完了して cookie がセットされるから、
-// その後の投稿は一発で通るんやで。それはまさに Service が
-// 5ch 向けに既にやっとる中継と一緒や。cookie jar は共有やで。cookie は
-// ホストをキーにしとるから、JBBS セッションは 5ch セッションと
-// 同じ本番ボリュームのファイルに永続化されるんやで。
+// すべて EUC-JP（フォーム値もレスポンスページも）。
+// 5ch の Shift_JIS とは異なる。セッションはブラウザ同様 cookie ベース。
+// cookie が無ければ、write.cgi は投稿をフォームに載せた 書き込み確認
+// ページを返す。そのフォームを送信すると投稿が完了して cookie がセットされ、
+// その後の投稿は一発で通る。これは Service が
+// 5ch 向けに既に行っている中継と同じ。cookie jar は共有。cookie は
+// ホストをキーにしているため、JBBS セッションは 5ch セッションと
+// 同じ本番ボリュームのファイルに永続化される。
 func SupportedShitarabaThreadURL(threadURL string) bool {
 	_, ok := dat.ParseShitarabaURL(threadURL)
 	return ok
@@ -49,9 +49,9 @@ func writeCGIURL(loc dat.ShitarabaLocation) string {
 }
 
 func (s *Service) postJBBS(ctx context.Context, threadURL string, loc dat.ShitarabaLocation, name, mail, message string) (*Result, error) {
-	// フィールド順序は、専用ブラウザが送る板自身の投稿フォームに従うんやで
+	// フィールド順序は、専用ブラウザが送る板自身の投稿フォームに従う
 	// （BBS、KEY、DIR、TIME、submit、
-	// NAME、MAIL、MESSAGE や）。
+	// NAME、MAIL、MESSAGE）。
 	fields := []formField{
 		{Name: "BBS", Value: loc.Board},
 		{Name: "KEY", Value: loc.Key},
@@ -65,13 +65,13 @@ func (s *Service) postJBBS(ctx context.Context, threadURL string, loc dat.Shitar
 	return s.submitJBBS(ctx, threadURL, writeCGIURL(loc), loc.ThreadURL(loc.Key), fields)
 }
 
-// submitJBBS は write.cgi への POST を1回やって、レスポンスを
-// 分類するんやで。リトライはせん。5ch 経路とまったく一緒や。referer は
-// 最初の投稿やったらスレッド URL、確認の再送信やったら write.cgi URL
-// 自身や。ブラウザや専用クライアントが2つのリクエストを繋ぐやり方を写しとるんやで。送信した
-// フィールドは分類器へ渡るんや。write.cgi が
-// 自分では送信可能なフォームを持たん確認ページを返したら、
-// 保留中の確認はまさにこれらのフィールドを再送信することにフォールバックするんやで（classifyJBBS を見てや）。
+// submitJBBS は write.cgi への POST を1回行い、レスポンスを
+// 分類する。リトライはしない。5ch 経路とまったく同じ。referer は
+// 最初の投稿ならスレッド URL、確認の再送信なら write.cgi URL
+// 自身。ブラウザや専用クライアントが2つのリクエストを繋ぐやり方を写している。送信した
+// フィールドは分類器へ渡る。write.cgi が
+// 自分では送信可能なフォームを持たない確認ページを返したら、
+// 保留中の確認はこれらのフィールドを再送信することにフォールバックする（classifyJBBS を参照）。
 func (s *Service) submitJBBS(ctx context.Context, threadURL, target, referer string, fields []formField) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
@@ -89,31 +89,31 @@ func (s *Service) submitJBBS(ctx context.Context, threadURL, target, referer str
 	return result, nil
 }
 
-// classifyJBBS は write.cgi レスポンスを Result へ変換するんやで。
-// target はフォームが POST された URL や（確認フォームの action を解決する
-// ベースや）。submitted は
-// 今 POST したフィールド集合や（フォームなし確認ページ向けのフォールバック
-// ペイロードや。下を見てや）。チェックの
-// 順序は 5ch 分類器の教訓を写しとるんや。エラー
-// シグナルが決定的で、ページ上の他の何よりも優先するんやで。
-// 確認フォームは成功フレーズより前にチェックするんや。確認ページは
-// 確認対象の投稿を映しとるからやで。
+// classifyJBBS は write.cgi レスポンスを Result へ変換する。
+// target はフォームが POST された URL（確認フォームの action を解決する
+// ベース）。submitted は
+// 今 POST したフィールド集合（フォームなし確認ページ向けのフォールバック
+// ペイロード。下を参照）。チェックの
+// 順序は 5ch 分類器の教訓を写している。エラー
+// シグナルが決定的で、ページ上の他の何よりも優先する。
+// 確認フォームは成功フレーズより前にチェックする。確認ページは
+// 確認対象の投稿を映しているため。
 //
-// write.cgi は日本語の散文だけやなく、2ch 系のマーカープロトコルも話すんや。
+// write.cgi は日本語の散文だけでなく、2ch 系のマーカープロトコルも話す。
 // そのページは機械可読なコメント <!-- 2ch_X:true -->（成功）、<!-- 2ch_X:error -->
-// （エラー）、<!-- 2ch_X:cookie -->（cookie 確認）を載せられるんやで。
+// （エラー）、<!-- 2ch_X:cookie -->（cookie 確認）を載せられる。
 // 専用クライアント（JDim、meriken のブラウザ、twopy）は
-// タイトルと並んでこれらのマーカーで分類しとるから、この分類器も
-// それらを尊重するんや。エラーマーカーはエラーチェックに加わるんやで
-// （再投稿フォームを載せたエラーページを確認として中継したら絶対あかんのや）。成功マーカーは
-// 成功チェックに加わるんや。確認フォームの後やで。マーカーは
-// 映された投稿テキストで偽造できんからや（write.cgi が
-// それを HTML エスケープするんや）。せやけど順序付けにコストはかからへんのやで。
+// タイトルと並んでこれらのマーカーで分類しているため、この分類器も
+// それらを尊重する。エラーマーカーはエラーチェックに加わる
+// （再投稿フォームを載せたエラーページを確認として中継してはならない）。成功マーカーは
+// 成功チェックに加わる（確認フォームの後）。マーカーは
+// 映された投稿テキストで偽造できないため（write.cgi が
+// それを HTML エスケープする）、順序付けにコストはかからない。
 func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, page string, submitted []formField) *Result {
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		// スレッドへ戻るリダイレクトは投稿が着地したってことやで。
+		// スレッドへ戻るリダイレクトは投稿が着地したことを示す。
 		// 専用クライアントも write.cgi のリダイレクトを
-		// 同じように成功として扱っとるんや。
+		// 同じように成功として扱っている。
 		if location := resp.Header.Get("Location"); strings.Contains(location, "read.cgi") {
 			return &Result{Kind: KindSuccess, ThreadURL: threadURL, Message: "書き込んだで！"}
 		}
@@ -127,10 +127,10 @@ func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, pa
 		return &Result{Kind: KindError, ThreadURL: threadURL, Message: message, Detail: excerptText(page)}
 	}
 
-	// write.cgi は一部の失敗を、HTML ページやなくて "ERROR" で始まるプレーンテキストの
-	// ボディとして報告することもあるんやで。
-	// どっちの形もステータス 200 でもエラーや。2ch_X:error コメントだけでマークされた
-	// エラーページも同じやで。
+	// write.cgi は一部の失敗を、HTML ページではなく "ERROR" で始まるプレーンテキストの
+	// ボディとして報告することもある。
+	// どちらの形もステータス 200 でもエラー。2ch_X:error コメントだけでマークされた
+	// エラーページも同じ。
 	if pageHasErrorTitle(page) || strings.Contains(page, "2ch_X:error") ||
 		strings.HasPrefix(strings.TrimSpace(visibleText(page)), "ERROR") {
 		return &Result{Kind: KindError, ThreadURL: threadURL, Message: classifyJBBSError(page), Detail: excerptText(page)}
@@ -141,13 +141,13 @@ func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, pa
 		return s.buildConfirmationResult(threadURL, confirmation, true, false, false, nil, confirmPrompt)
 	}
 
-	// 自分では送信可能なフォームを持たん確認ページや。
+	// 自分では送信可能なフォームを持たない確認ページ。
 	// ページのシグナル（書き込み確認 タイトルか
-	// 2ch_X:cookie マーカーや）が、投稿が
-	// レスポンスが今セットした cookie のために保留されとるって言っとるんや。JDim の JBBS 経路は
-	// cookie が存在するようになったら元の投稿を再送信してこの形を完了させるんや。せやから保留中の確認は
-	// フィールドを送信されたとおりそのまま運ぶんやで。読者の
-	// ボタン押下がそれらを同じ write.cgi ターゲットへ送るんや。
+	// 2ch_X:cookie マーカー）が、投稿が
+	// レスポンスが今セットした cookie のために保留されていることを示す。JDim の JBBS 経路は
+	// cookie が存在するようになったら元の投稿を再送信してこの形を完了させる。そのため保留中の確認は
+	// フィールドを送信されたとおりそのまま運ぶ。読者の
+	// ボタン押下がそれらを同じ write.cgi ターゲットへ送る。
 	if jbbsConfirmationSignal(page) {
 		fallback := &extractedConfirmation{
 			action:      target,
@@ -173,10 +173,10 @@ func jbbsConfirmationSignal(page string) bool {
 	return match != nil && strings.Contains(match[1], "書き込み確認")
 }
 
-// classifyJBBSError は write.cgi エラーページを WebUI の言葉で名付けるんやで。
-// 5ch 分類器と同じでキーワードベースや（write.cgi の答えは散文やからな）。
-// レスポンス自身のテキストは呼び出し側が Result の detail として残すんや。何も
-// 自動ではリトライせんのやで。
+// classifyJBBSError は write.cgi エラーページを WebUI の言葉で名付ける。
+// 5ch 分類器と同じくキーワードベース（write.cgi の応答は散文のため）。
+// レスポンス自身のテキストは呼び出し側が Result の detail として残す。何も
+// 自動ではリトライしない。
 func classifyJBBSError(page string) string {
 	text := visibleText(page)
 	switch {

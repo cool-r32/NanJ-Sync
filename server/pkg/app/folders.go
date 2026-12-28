@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// handleFolderMove はスレ1件のフォルダ移動や
+// handleFolderMove はスレ1件のフォルダ移動を行う
 // (POST /threads/folder/move、WishList 24)。フォームは select
-// の folder と text の new_folder の両方を送る：new_folder が
-// 空やなかったらそっちが勝つ (新規フォルダ作成)。空文字は
-// 未分類に戻すで。移動したら一覧へ戻って知らせるで。
+// の folder と text の new_folder の両方を送る: new_folder が
+// 空でなければそちらを優先する (新規フォルダ作成)。空文字は
+// 未分類に戻す。移動後は一覧へ戻って通知する。
 func (s *Server) handleFolderMove(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -36,8 +36,8 @@ func (s *Server) handleFolderMove(w http.ResponseWriter, r *http.Request) {
 	if folder == "" {
 		folder = strings.TrimSpace(r.FormValue("folder"))
 	}
-	// 「未分類」は未分類グループの表示名と被るから、フォルダ名には
-	// 使えへん。使えたら同じ見出しが2つ並んで区別がつかへん。
+	// 「未分類」は未分類グループの表示名と重複するため、フォルダ名には
+	// 使用不可。許可すると同じ見出しが2つ並んで区別がつかなくなる。
 	if folder == "未分類" {
 		http.Error(w, "「未分類」はフォルダ名に使えへんわ", http.StatusBadRequest)
 		return
@@ -60,10 +60,10 @@ func (s *Server) handleFolderMove(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, redirectTarget(r, fmt.Sprintf("フォルダ「%s」へ移したで", folder)), http.StatusSeeOther)
 }
 
-// handleFolderDelete はフォルダの削除や
+// handleFolderDelete はフォルダの削除を行う
 // (POST /threads/folder/delete、WishList 24)。中のスレは
-// 消さへん — 全部未分類に戻すだけや。戻した件数を一覧へ
-// 戻って知らせるで。
+// 消さず、すべて未分類に戻すだけである。戻した件数を一覧へ
+// 戻って通知する。
 func (s *Server) handleFolderDelete(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)

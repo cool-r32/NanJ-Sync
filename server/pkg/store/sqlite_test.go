@@ -186,9 +186,9 @@ func TestReplaceSnapshotBuildsUnionStatuses(t *testing.T) {
 		byURL[record.URL] = record
 	}
 
-	// フォークの意味論や: リクエストにおらんスレは保持されるんや、消されへん。
-	// 返されるレコードは全部 state "a" を運ぶんや (ペイロードなしの "n" は決してあらへん) ほしたら
-	// 再構築スタイルのクライアント (ChMate) がそいつらを再構築できるんやで; ReplaceSnapshot を見えや。
+	// フォークの意味論: リクエストにないスレは削除されず保持される。
+	// 返されるレコードはすべて state "a" を持つ (ペイロードなしの "n" は返さない)。これにより
+	// 再構築スタイルのクライアント (ChMate) がそれらを再構築できる (ReplaceSnapshot を参照)。
 	if _, ok := byURL["https://example.com/test/read.cgi/board/100/"]; !ok {
 		t.Fatal("server-only thread should be kept when omitted from the request")
 	}
@@ -276,8 +276,8 @@ func TestReplaceSnapshotUsesSyncNumberForRemoteAdd(t *testing.T) {
 		byURL[record.URL] = record
 	}
 
-	// フォークの意味論や: スレは省略で取り除かれることは決してあらへんし、古い
-	// クライアントが再送信したスレは他のどのアップサートとも同じようにマージされるんや。
+	// フォークの意味論: スレは省略で取り除かれることはなく、古い
+	// クライアントが再送信したスレは他のどのアップサートとも同じようにマージされる。
 	if _, ok := byURL["https://example.com/test/read.cgi/board/200/"]; !ok {
 		t.Fatal("re-sent stale thread should be kept")
 	}
@@ -403,9 +403,9 @@ func TestDeleteThreadRemovesThreadAndCreatesTombstone(t *testing.T) {
 		ThreadGroup: syncxml.RequestGroup{Dirs: []syncxml.RequestDir{{Name: "★", IDList: "1"}}},
 	}
 
-	// フォークの意味論や: 墓石は帳簿付けだけやねん。そのスレを再送信する
-	// クライアントは (例: 古い sync_number でバックアップから復元されたやつや)
-	// 拒否される代わりにそいつを復活させるんやで。
+	// フォークの意味論: 墓石は帳簿付けだけである。そのスレを再送信する
+	// クライアント (例: 古い sync_number でバックアップから復元された端末) は
+	// 拒否される代わりにそのスレを復活させる。
 	records, _, err = st.ReplaceSnapshot(ctx, "user", staleReq, 30)
 	if err != nil {
 		t.Fatalf("ReplaceSnapshot after admin delete: %v", err)
@@ -563,8 +563,8 @@ func TestUpdateThreadUpdatesUpdatedAtOnlyOnProgressChange(t *testing.T) {
 	}
 }
 
-// ChMate はデバイスで何も変わってへんとき空のお気に入りグループを送るんや。
-// それは保存済みスナップショットにとって no-op でなあかんのや、完全な削除やあらへんで。
+// ChMate はデバイスで何も変わっていないとき空のお気に入りグループを送る。
+// それは保存済みスナップショットにとって no-op であり、完全削除ではない。
 func TestReplaceSnapshotEmptyDeltaSyncKeepsAllThreads(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 4, 4, 12, 0, 0, 0, time.Local)))
 
@@ -615,8 +615,8 @@ func TestReplaceSnapshotEmptyDeltaSyncKeepsAllThreads(t *testing.T) {
 	}
 }
 
-// バックアップから復元された電話は、管理 UI 経由で消されたスレを再送信するんや、
-// バックアップの古い sync_number を使ってな。墓石はそいつを拒否したらあかんのやで。
+// バックアップから復元された端末は、バックアップの古い sync_number を使って
+// 管理 UI 経由で消されたスレを再送信する。墓石はそれを拒否してはならない。
 func TestReplaceSnapshotResurrectsAdminDeletedThread(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 4, 4, 12, 0, 0, 0, time.Local)))
 
@@ -645,7 +645,7 @@ func TestReplaceSnapshotResurrectsAdminDeletedThread(t *testing.T) {
 		t.Fatalf("DeleteThread: %v", err)
 	}
 
-	// 復元された電話は今も削除前の sync_number と完全なお気に入りリストを保持しとるんや。
+	// 復元された端末は削除前の sync_number と完全なお気に入りリストを保持している。
 	restoredReq := syncxml.Request{
 		SyncNumber: state.SyncNumber,
 		Entities: syncxml.RequestItems{Threads: []syncxml.RequestThread{
@@ -675,8 +675,8 @@ func TestReplaceSnapshotResurrectsAdminDeletedThread(t *testing.T) {
 	}
 }
 
-// 二台のデバイスが交互に同期するんや、各々触ったスレだけを送ってな。
-// 読書位置は最大値でマージせなあかんし、どのスレも消えたらあかんのやで。
+// 2 台のデバイスがそれぞれ触ったスレだけを送って交互に同期する。
+// 読書位置は最大値でマージし、どのスレも消えてはならない。
 func TestReplaceSnapshotTwoClientsMergeByMax(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 4, 4, 12, 0, 0, 0, time.Local)))
 
@@ -690,7 +690,7 @@ func TestReplaceSnapshotTwoClientsMergeByMax(t *testing.T) {
 	urlB := "https://example.com/test/read.cgi/board/200/"
 	urlC := "https://example.com/test/read.cgi/board/300/"
 
-	// デバイス 1 や: 初回の完全同期やねん。
+	// デバイス 1: 初回の完全同期。
 	device1Req := syncxml.Request{
 		SyncNumber: 0,
 		ClientID:   111,
@@ -705,7 +705,7 @@ func TestReplaceSnapshotTwoClientsMergeByMax(t *testing.T) {
 		t.Fatalf("device1 ReplaceSnapshot: %v", err)
 	}
 
-	// デバイス 2 や: A をもっと読み進めて、C を見つけて、B には決して触れへんのや。
+	// デバイス 2: A をもっと読み進め、C を見つけ、B には決して触れない。
 	device2Req := syncxml.Request{
 		SyncNumber: state1.SyncNumber,
 		ClientID:   222,
@@ -723,7 +723,7 @@ func TestReplaceSnapshotTwoClientsMergeByMax(t *testing.T) {
 		t.Fatalf("records after device2 sync = %d, want 3", len(records))
 	}
 
-	// デバイス 1 がまたや: B の進捗だけを報告するんや。
+	// デバイス 1 (2 回目): B の進捗だけを報告する。
 	device1Req2 := syncxml.Request{
 		SyncNumber: state2.SyncNumber,
 		ClientID:   111,

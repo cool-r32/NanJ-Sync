@@ -138,13 +138,13 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 }
 
 // buildResponse は素の MonaSync の sync3 レスポンス組み立てで、
-// 上流とバイト単位で等価に保っとる: account_type 属性なし、
+// 上流とバイト単位で等価に保っている: account_type 属性なし、
 // <bd> 板 entities なし、rt/pt 出力なし、refs は保存された
 // 通りの record の dir でグループ化して <dir> 要素の中に
 // 入れる。フォークの sync3 追加分は 2026-12-04 に巻き戻した
-// (Phase 0-C で ChMate は entities 形式をまったく取り込めん
-// ことが分かったから、このパスで直すもんは残っとらんかった
-// んや; 本番は legacy レスポンスを使うで)
+// (Phase 0-C で ChMate は entities 形式をまったく取り込めない
+// ことが分かったため、このパスで直すものは残っていなかった;
+// 本番は legacy レスポンスを使う)
 func buildResponse(records []store.ThreadRecord, state store.ClientState) syncxml.Response {
 	type groupedThread struct {
 		id     string
@@ -326,7 +326,7 @@ func encodeResponseWriter(w http.ResponseWriter, r *http.Request) (io.Writer, fu
 	}, nil
 }
 
-// extractExtraGroups は favorite 以外の全 thread_group の生 XML を改行連結で返すで。
+// extractExtraGroups は favorite 以外の全 thread_group の生 XML を改行連結で返す。
 // 自己閉じタグや単一引用符属性も正確に扱うため xml.Decoder のトークン走査で切り出す。
 func extractExtraGroups(body []byte) string {
 	dec := xml.NewDecoder(bytes.NewReader(body))

@@ -9,7 +9,7 @@ func TestNGIDCountThresholdSetting(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()
 
-	// 未設定は 0（無効）や。
+	// 未設定は 0（無効）。
 	got, err := st.NGIDCountThreshold(ctx, "alice")
 	if err != nil {
 		t.Fatalf("NGIDCountThreshold (unset): %v", err)
@@ -18,7 +18,7 @@ func TestNGIDCountThresholdSetting(t *testing.T) {
 		t.Fatalf("NGIDCountThreshold (unset) = %d, want 0", got)
 	}
 
-	// 0, 1, 2, 10 の往復。1 は保存上そのまま保持されるで（無効扱いは消費側の責務）。
+	// 0, 1, 2, 10 の往復。1 は保存上そのまま保持される（無効扱いは消費側の責務）。
 	for _, want := range []int{0, 1, 2, 10} {
 		if err := st.SetNGIDCountThreshold(ctx, "alice", want); err != nil {
 			t.Fatalf("SetNGIDCountThreshold(%d): %v", want, err)
@@ -29,12 +29,12 @@ func TestNGIDCountThresholdSetting(t *testing.T) {
 		}
 	}
 
-	// ユーザー分離: bob は既定 0 のままや。
+	// ユーザー分離: bob は既定 0 のまま。
 	if got, err := st.NGIDCountThreshold(ctx, "bob"); err != nil || got != 0 {
 		t.Fatalf("bob NGIDCountThreshold = %d, %v; want 0", got, err)
 	}
 
-	// 負数は保存時に 0 へ正規化されるで。
+	// 負数は保存時に 0 へ正規化される。
 	for _, neg := range []int{-1, -99} {
 		if err := st.SetNGIDCountThreshold(ctx, "alice", neg); err != nil {
 			t.Fatalf("SetNGIDCountThreshold(%d): %v", neg, err)
@@ -47,7 +47,7 @@ func TestNGIDCountThresholdSetting(t *testing.T) {
 		}
 	}
 
-	// 不正な保存値は 0 として読み戻されるで。
+	// 不正な保存値は 0 として読み戻される。
 	for _, bad := range []string{"abc", "", "-5"} {
 		if err := st.SetSetting(ctx, "alice", SettingNGIDCountThreshold, bad); err != nil {
 			t.Fatalf("SetSetting(%q): %v", bad, err)

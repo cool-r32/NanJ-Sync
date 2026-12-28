@@ -13,7 +13,7 @@ import (
 	"github.com/romtenma/monasync/pkg/store"
 )
 
-// NG のスレ画面表示テストや (WishList 22): あぼーん表示
+// NG のスレ画面表示テスト (WishList 22): あぼーん表示
 // 「あぼーんやで」と件数バナー、連鎖の ON/OFF。
 func ngViewerResult() *dat.Result {
 	date := "2026/12/03(木) 20:15:30 ID:abcdefgh"
@@ -67,7 +67,7 @@ func TestHandleThreadViewNGAboon(t *testing.T) {
 		t.Fatal("view should show the aboon placeholder")
 	}
 	// 内容はタップ表示のため hidden の div に残る — ページには
-	// 1回だけ (見える本文としては) 出て、トグルボタンも1つや。
+	// 1回だけ (見える本文としては) 出て、トグルボタンも1つ。
 	if !strings.Contains(body, `class="aboon-content" hidden`) {
 		t.Fatal("abooned post content should be inside a hidden div")
 	}
@@ -97,7 +97,7 @@ func TestHandleThreadViewNGChain(t *testing.T) {
 	if !strings.Contains(body, "3件あぼーんしたで") {
 		t.Fatal("chain ON: banner should count 3 abooned posts")
 	}
-	// 子も孫もあぼーんされる — トグルボタンが3つあるはずや。
+	// 子も孫もあぼーんされる — トグルボタンが3つある。
 	// 内容は hidden の div の中に1回ずつ残る。
 	if strings.Count(body, `class="aboon-toggle"`) != 3 {
 		t.Fatalf("chain ON: aboon toggles = %d, want 3", strings.Count(body, `class="aboon-toggle"`))
@@ -109,7 +109,7 @@ func TestHandleThreadViewNGChain(t *testing.T) {
 		t.Fatal("unrelated posts must stay visible")
 	}
 
-	// ツリー表示でも同じや (連鎖はツリーの親子関係で決まる)。
+	// ツリー表示でも同様 (連鎖はツリーの親子関係で決まる)。
 	treeBody := getNGThreadView(t, srv, "&view=tree")
 	if !strings.Contains(treeBody, "3件あぼーんしたで") {
 		t.Fatal("tree view with chain ON: banner should count 3 abooned posts")
@@ -123,8 +123,8 @@ func TestHandleThreadViewNGTreeContextCopy(t *testing.T) {
 	// ツリー表示を最初に開く (通常表示は既読を末尾まで進めてしまうので、
 	// 文脈コピーの確認はツリーを先に開く必要がある)。seed は既読2:
 	// レス3は >>2 (既読の隠れたレス) への返信で、その文脈コピーが出る。
-	// ツリー表示は既読を進めへんから、連鎖の切り替え前後を同じ
-	// サーバーで見られるで。
+	// ツリー表示は既読を進めないため、連鎖の切り替え前後を同じ
+	// サーバーで確認できる。
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
@@ -164,7 +164,7 @@ func TestHandleThreadViewNGTreeContextCopy(t *testing.T) {
 }
 
 func TestHandleThreadViewNGWithFilter(t *testing.T) {
-	// 抽出と NG の組み合わせ：抽出で絞ったあとに NG を適用するで。
+	// 抽出と NG の組み合わせ：抽出で絞ったあとに NG を適用する。
 	// 名前「名無しさん」で抽出すると全5レスが対象で、レス2だけあぼーん。
 	srv := ngViewerServer(t, false)
 	body := getNGThreadView(t, srv, "&filter=name&fv="+neturl.QueryEscape("名無しさん"))
@@ -183,7 +183,7 @@ func TestHandleThreadViewNGWithFilter(t *testing.T) {
 }
 
 func TestHandleThreadViewNGNone(t *testing.T) {
-	// ルールが無ければあぼーんは出えへん (ネガティブコントロール)。
+	// ルールがなければあぼーんは出ない (ネガティブコントロール)。
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
@@ -192,7 +192,7 @@ func TestHandleThreadViewNGNone(t *testing.T) {
 
 	body := getNGThreadView(t, srv, "")
 	// トグルスクリプト自体は常に描かれる (JS の中に「あぼーんやで」が
-	// 出る) から、表示としてはトグルボタンとバナーが無いことを見るで。
+	// 出る) ため、表示としてはトグルボタンとバナーがないことを確認する。
 	if strings.Contains(body, `class="aboon-toggle"`) || strings.Contains(body, "あぼーんしたで") {
 		t.Fatal("no rules: view must not contain any aboon display")
 	}
@@ -207,7 +207,7 @@ func TestHandleNGAddDelete(t *testing.T) {
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 	ctx := context.Background()
 
-	// GET は 405 や。
+	// GET は 405。
 	req := httptest.NewRequest(http.MethodGet, "/settings/ng/add", nil)
 	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
@@ -216,7 +216,7 @@ func TestHandleNGAddDelete(t *testing.T) {
 		t.Fatalf("GET add: status = %d, want 405", rec.Code)
 	}
 
-	// 追加するで。
+	// 追加。
 	form := strings.NewReader("kind=word&value=荒らし")
 	req = httptest.NewRequest(http.MethodPost, "/settings/ng/add", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -231,7 +231,7 @@ func TestHandleNGAddDelete(t *testing.T) {
 		t.Fatalf("after add: rules = %v, want 1 word rule", rules)
 	}
 
-	// 設定画面にルールが出るで。
+	// 設定画面にルールが出る。
 	req = httptest.NewRequest(http.MethodGet, "/settings", nil)
 	attachDefaultSession(t, srv, req)
 	rec = httptest.NewRecorder()
@@ -243,7 +243,7 @@ func TestHandleNGAddDelete(t *testing.T) {
 		t.Fatal("settings page should list the added rule")
 	}
 
-	// 消すで。
+	// 削除。
 	form = strings.NewReader("kind=word&value=荒らし")
 	req = httptest.NewRequest(http.MethodPost, "/settings/ng/delete", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -259,15 +259,15 @@ func TestHandleNGAddDelete(t *testing.T) {
 	}
 }
 
-// message パラメータはスレ画面の上の注意バナーに出るで
-// (返信ポップアップからの NG 追加が失敗したときの行き先や)。
+// message パラメータはスレ画面の上の注意バナーに出る
+// (返信ポップアップからの NG 追加が失敗したときの遷移先)。
 func TestThreadViewShowsMessageBanner(t *testing.T) {
 	srv := ngViewerServer(t, false)
 	body := getNGThreadView(t, srv, "&message="+neturl.QueryEscape("NGルールを追加できへんかったわ"))
 	if !strings.Contains(body, `<p class="notice" id="thread-message">NGルールを追加できへんかったわ</p>`) {
 		t.Errorf("thread view should show the message banner")
 	}
-	// メッセージバナーは一時的なお知らせやから、8秒でフェードして消える
+	// メッセージバナーは一時的なお知らせのため、8秒でフェードして消える
 	// スクリプトがページにあること。DAT落ち・1000件などの状態バナーは対象外。
 	if !strings.Contains(body, `getElementById('thread-message')`) {
 		t.Errorf("thread view should include the message auto-dismiss script")
@@ -277,9 +277,9 @@ func TestThreadViewShowsMessageBanner(t *testing.T) {
 	}
 }
 
-// oyster 取得かつ 1000件のスレは、両方のお知らせが出るで：
-// DAT落ち（過去ログ倉庫から持ってきた）と1000件（もう書き込めへん）の
-// どっちも本当のことやからな。
+// oyster 取得かつ 1000件のスレは、両方のお知らせが出る：
+// DAT落ち（過去ログ倉庫から取得した）と1000件（もう書き込めない）の
+// どちらも事実であるため。
 func TestViewerShowsBothArchivedAndFullNotices(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })

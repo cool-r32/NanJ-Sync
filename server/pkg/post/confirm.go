@@ -9,13 +9,13 @@ import (
 	"time"
 )
 
-// pendingPost は読者のボタン押下を待っとる確認やで。フォームの action とフィールドは bbs.cgi が配信した
-// とおりそのままや。単回使用トークンの後ろでサーバー側に保持しとるんや。jbbs は
-// したらば確認をマークするんや。その再送信は bbs.cgi（Shift_JIS）やなくて write.cgi 経路（EUC-JP）を通るんやで。
+// pendingPost は読者のボタン押下を待っている確認である。フォームの action とフィールドは bbs.cgi が配信した
+// とおりそのまま。単回使用トークンの後ろでサーバー側に保持している。jbbs は
+// したらば確認をマークする。その再送信は bbs.cgi（Shift_JIS）ではなく write.cgi 経路（EUC-JP）を通る。
 // noUplift は最初の送信の投稿ごとの UPLIFT
-// 選択を運ぶんや（WishList 08）。noDonguri は同じくどんぐりの
-// 選択や（WishList 12）。再送信は同じ投稿やから、
-// 同じ選択で送るんやで。
+// 選択を運ぶ（WishList 08）。noDonguri は同じくどんぐりの
+// 選択（WishList 12）。再送信は同じ投稿のため、
+// 同じ選択で送る。
 type pendingPost struct {
 	threadURL string
 	action    string
@@ -83,8 +83,8 @@ func (s *Service) storePending(threadURL string, extracted *extractedConfirmatio
 	return token, nil
 }
 
-// takePending は token 向けの保留中投稿を取り除いて返すんやで。
-// expectNewThread が非 nil のときは種別不一致のトークンを拒否する（消費もせえへん）。
+// takePending は token 向けの保留中投稿を取り除いて返す。
+// expectNewThread が非 nil のときは種別不一致のトークンを拒否する（消費もしない）。
 func (s *Service) takePending(token string, expectNewThread *bool) *pendingPost {
 	if token == "" {
 		return nil
@@ -109,8 +109,8 @@ func (s *Service) takePending(token string, expectNewThread *bool) *pendingPost 
 func (s *Service) buildConfirmationResult(threadURL string, extracted *extractedConfirmation, jbbs, noUplift, noDonguri bool, nt *newThreadInfo, prompt string) *Result {
 	token, err := s.storePending(threadURL, extracted, jbbs, noUplift, noDonguri, nt)
 	if err != nil {
-		// トークンが無かったら確認は中継できんのやで。
-		// 読者の投稿を黙って落とすんやなく、エラーとして報告するためにフォールスルーするんや。
+		// トークンが無かったら確認は中継できない。
+		// 読者の投稿を黙って落とすのではなく、エラーとして報告するためにフォールスルーする。
 		return &Result{Kind: KindError, ThreadURL: threadURL, Message: "確認画面を中継できんかったわ。もう一回やってや"}
 	}
 	res := &Result{
@@ -153,11 +153,11 @@ func extractConfirmationForm(page, baseURL string, matchPath func(string) bool) 
 	return nil, false
 }
 
-// extractConfirmation は確認ページ内の bbs.cgi フォームを見つけて、中継に要る部品へ分割するんやで。解決済みの
+// extractConfirmation は確認ページ内の bbs.cgi フォームを見つけて、中継に要る部品へ分割する。解決済みの
 // フォーム action、ボタン押下が送信するはずの順序付きフィールド
-// （配信順の hidden/data フィールドで、押された submit 自身の名前/値がその位置にあるんや）、フォームコントロールを取り除いた表示用のボディ内容や。
-// ページが bbs.cgi フォームを載せてへんかったら ok は false や。つまり確認
-// ページやあらへんってことやで。
+// （配信順の hidden/data フィールドで、押された submit 自身の名前/値がその位置にある）、フォームコントロールを取り除いた表示用のボディ内容。
+// ページが bbs.cgi フォームを載せていなければ ok は false。つまり確認
+// ページではないということ。
 func extractConfirmation(page, baseURL string) (*extractedConfirmation, bool) {
 	return extractConfirmationForm(page, baseURL, isBBSCGIPath)
 }
@@ -173,11 +173,11 @@ func resolveAction(base *url.URL, action string) (string, error) {
 	return base.ResolveReference(ref).String(), nil
 }
 
-// confirmationBody は表示用にページのボディ内容を抽出するんやで。
-// 文言 ― 投稿プレビュー、注意事項や ― は配信されたとおりそのまま残すんや（避けられん SJIS→UTF-8 デコードの後やけどな）。
+// confirmationBody は表示用にページのボディ内容を抽出する。
+// 文言 ― 投稿プレビュー、注意事項など ― は配信されたとおりそのまま残す（避けられない SJIS→UTF-8 デコードの後ではあるが）。
 // HTML5 パーサによるホワイトリスト再シリアライズ（htmlutil.go の sanitizeConfirmationHTML）を通して
 // スクリプト・イベントハンドラ・外部メディア・フォームコントロールをすべて除去し、
-// 中継ページで生きとるコントロールは WebUI 自身の確認ボタンだけにするで。
+// 中継ページで生きているコントロールは WebUI 自身の確認ボタンだけにする。
 func confirmationBody(page string) string {
 	return sanitizeConfirmationHTML(page)
 }

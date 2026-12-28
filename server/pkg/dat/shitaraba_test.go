@@ -14,11 +14,11 @@ import (
 )
 
 // toEUCJP はフィクスチャ文字列を JBBS が実際に配信する方法で
-// エンコードするやつや。したらば フィクスチャは toSJIS を使ったら
-// あかんのや：SJIS バイト列では、本物の EUC-JP ワイヤ形式が画面で
-// 文字化けしとるのにテストはかつて通ってたんや（ASCII 区切りは
-// どっちみちデコードできるから、壊れたのは日本語テキストだけや —
-// ユーザーが見るもんとまったく同じや）。
+// エンコードする。したらばフィクスチャは toSJIS を使っては
+// いけない：SJIS バイト列では、本物の EUC-JP ワイヤ形式が画面で
+// 文字化けしているのにテストはかつて通っていた（ASCII 区切りは
+// いずれにせよデコードできるため、壊れたのは日本語テキストだけ —
+// ユーザーが見るものとまったく同じである）。
 func toEUCJP(t *testing.T, s string) []byte {
 	t.Helper()
 	out, _, err := transform.String(japanese.EUCJP.NewEncoder(), s)
@@ -30,10 +30,10 @@ func toEUCJP(t *testing.T, s string) []byte {
 
 const shitarabaThreadURL = "https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/1504256668/"
 
-// shitarabaFixture は本物のワイヤ形式の rawmode.cgi 応答や：
+// shitarabaFixture は本物のワイヤ形式の rawmode.cgi 応答：
 // 1行に1レス、"<>" 区切りの7フィールド（番号、名前、メール、日付、
-// 本文、タイトル、ID）やで。レス3は削除されとるから、板自身の
-// 番号付けには欠番があるんや；レス5の本文自体が "<>" を含んどるで。
+// 本文、タイトル、ID）。レス3は削除されているため、板自身の
+// 番号付けには欠番がある；レス5の本文自体が "<>" を含んでいる。
 func shitarabaFixture(t *testing.T) []byte {
 	t.Helper()
 	return toEUCJP(t, "1<>名無しさん<>sage<>2024/09/01(日) 10:00:00<>スレ立て本文です<>したらばテストスレ<>AbCdEfGh\n"+
@@ -66,22 +66,22 @@ func TestParseShitarabaURL(t *testing.T) {
 		t.Fatal("IsShitarabaURL should be true for the fixture URL")
 	}
 
-	// キーの後の末尾の表示サフィックスは許容されるんや。5ch 形式と
-	// 同じやで。
+	// キーの後の末尾の表示サフィックスは許容される。5ch 形式と
+	// 同じ。
 	if _, ok := ParseShitarabaURL(shitarabaThreadURL + "l50"); !ok {
 		t.Fatal("ParseShitarabaURL should tolerate a view suffix")
 	}
 
 	for _, bad := range []string{
-		// 5ch 形式や（5ch ホストでも JBBS ホストでも同じや）。
+		// 5ch 形式（5ch ホストでも JBBS ホストでも同じ）。
 		"https://egg.5ch.io/test/read.cgi/software/1740123456/",
 		"https://jbbs.shitaraba.net/bbs/read.cgi/software/1740123456/",
-		// 別のホストにあるずれた形は したらば やあらへん。
+		// 別のホストにあるずれた形はしたらばではない。
 		"https://example.com/bbs/read.cgi/computer/44649/1504256668/",
-		// 板 id とキーは数字でなあかんのや。
+		// 板 id とキーは数字でなければならない。
 		"https://jbbs.shitaraba.net/bbs/read.cgi/computer/abcde/1504256668/",
 		"https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/notakey/",
-		// キーセグメントが欠けとるんや。
+		// キーセグメントが欠けている。
 		"https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/",
 		"https://example.com/not-a-thread",
 		"not a url",
@@ -110,11 +110,11 @@ func TestParseShitaraba(t *testing.T) {
 	if len(thread.Posts) != 4 {
 		t.Fatalf("posts = %d, want 4 (post 3 deleted): %+v", len(thread.Posts), thread.Posts)
 	}
-	// 番号は板自身のやつ（各行の最初のフィールド）や、位置や
-	// あらへん：削除されたレス3が欠番を残すんや、ほんでレス番号
-	// 単位の総数は最後の番号、5 や — 板の subject.txt が件数として
-	// 報告するのと同じ 5 やで。位置で番号付けしたら、パイプラインに
-	// 総数 4 を渡して、ChMate の Count/Read と単位が混ざってまうで。
+	// 番号は板自身のもの（各行の最初のフィールド）であり、位置では
+	// ない：削除されたレス3が欠番を残し、そしてレス番号
+	// 単位の総数は最後の番号、5 — 板の subject.txt が件数として
+	// 報告するのと同じ 5 である。位置で番号付けすると、パイプラインに
+	// 総数 4 を渡して、ChMate の Count/Read と単位が混ざってしまう。
 	wantNumbers := []int{1, 2, 4, 5}
 	for i, post := range thread.Posts {
 		if post.Number != wantNumbers[i] {
@@ -124,27 +124,27 @@ func TestParseShitaraba(t *testing.T) {
 	if got := thread.LastPostNumber(); got != 5 {
 		t.Fatalf("LastPostNumber = %d, want 5", got)
 	}
-	// ID スロットは日付に " ID:xxx" として折り込まれるんや。5ch DAT が
-	// 運んでビューアが表示する形やで。
+	// ID スロットは日付に " ID:xxx" として折り込まれる。5ch DAT が
+	// 運んでビューアが表示する形。
 	if thread.Posts[0].Date != "2024/09/01(日) 10:00:00 ID:AbCdEfGh" {
 		t.Fatalf("post 1 date = %q, want the ID folded in", thread.Posts[0].Date)
 	}
 	if thread.Posts[0].Name != "名無しさん" || thread.Posts[0].Mail != "sage" || thread.Posts[0].Body != "スレ立て本文です" {
 		t.Fatalf("post 1 = %+v", thread.Posts[0])
 	}
-	// アンカーはツリービルダーのために手付かずで生き残るんや。
+	// アンカーはツリービルダーのために手付かずで生き残る。
 	if thread.Posts[1].Body != ">>1 ありがとう" {
 		t.Fatalf("post 2 body = %q", thread.Posts[1].Body)
 	}
 	if thread.Posts[1].Date != "2024/09/01(日) 10:01:00 ID:XyZ12345" {
 		t.Fatalf("post 2 date = %q", thread.Posts[1].Date)
 	}
-	// 空の ID スロットは日付をそのままにするんや。
+	// 空の ID スロットは日付をそのままにする。
 	if thread.Posts[2].Date != "2024/09/01(日) 10:03:00" || thread.Posts[2].Body != "3は削除済みで欠番です" {
 		t.Fatalf("post 3 (board no. 4) = %+v, want no ID appended", thread.Posts[2])
 	}
-	// 本文の中の "<>" は再結合されるんや；タイトルと ID なのは
-	// 末尾の2スロットだけやで。
+	// 本文の中の "<>" は再結合される；タイトルと ID なのは
+	// 末尾の2スロットだけ。
 	if thread.Posts[3].Body != "区切り<>を含む本文" {
 		t.Fatalf("post 4 (board no. 5) body = %q, want the inner <> kept", thread.Posts[3].Body)
 	}
@@ -157,8 +157,8 @@ func TestParseShitarabaSkipsBrokenLines(t *testing.T) {
 		"7<>名前だけ\n"+
 		"8<>名前<>メール<>日付<>本文のみ\n")
 	thread := ParseShitaraba(raw)
-	// 正常な形式の行だけが生き残るんや、自身の板番号（8）を
-	// 保持してな：番号が位置に付け直されることはあらへん。
+	// 正常な形式の行だけが生き残り、自身の板番号（8）を
+	// 保持する：番号が位置に付け直されることはない。
 	if len(thread.Posts) != 1 || thread.Posts[0].Number != 8 || thread.Posts[0].Body != "本文のみ" {
 		t.Fatalf("posts = %+v, want only the well-formed line, with its own number 8", thread.Posts)
 	}
@@ -168,10 +168,10 @@ func TestParseShitarabaSkipsBrokenLines(t *testing.T) {
 }
 
 // hostRewriteTransport はリクエストをテストサーバのアドレスに
-// 書き換えるやつや、取得テストが本物の jbbs.shitaraba.net URL
+// 書き換える。取得テストが本物の jbbs.shitaraba.net URL
 // （ParseShitarabaURL が受け入れる唯一のホスト）をローカルモックに
-// 対して使えるようにな。テストが本物の したらば に届くことは
-// 絶対にあらへん。
+// 対して使えるようにするためである。テストが本物のしたらばに届くことは
+// 絶対にない。
 type hostRewriteTransport struct {
 	target *neturl.URL
 	base   http.RoundTripper
@@ -225,9 +225,9 @@ func TestFetchShitaraba(t *testing.T) {
 		t.Fatalf("thread = %+v", result.Thread)
 	}
 
-	// rawmode には差分形式があらへん：2回目の取得はもう1回の
-	// 完全な無条件 GET や（Range 無し、If-Modified-Since 無し）、
-	// キャッシュが温まっとってもな。
+	// rawmode には差分形式がない：2回目の取得はもう1回の
+	// 完全な無条件 GET になる（Range 無し、If-Modified-Since 無し）。
+	// キャッシュが温まっていても同様。
 	if _, err := svc.Fetch(context.Background(), shitarabaThreadURL); err != nil {
 		t.Fatalf("second Fetch: %v", err)
 	}
@@ -288,10 +288,10 @@ func TestFetchShitarabaErrors(t *testing.T) {
 }
 
 func TestParseShitarabaSubject(t *testing.T) {
-	// 本物の JBBS ワイヤ形式や："{key}.cgi,{title}({count})" —
-	// カンマ区切り、.cgi サフィックス、件数の前に空白無しやで。
+	// 本物の JBBS ワイヤ形式："{key}.cgi,{title}({count})" —
+	// カンマ区切り、.cgi サフィックス、件数の前に空白無し。
 	// （5ch の "{key}.dat<>{title} ({count})" 形式はここでは
-	// スレ0件にパースされるんや、逆も同じや。）
+	// スレ0件にパースされる。逆も同じ。）
 	raw := toEUCJP(t, "1504256668.cgi,したらばテストスレ(5)\n"+
 		"1504300000.cgi,カンマ,入りタイトル(12)\n"+
 		"1504400000.cgi,括弧(その2)入りの話(34)\n"+
@@ -305,20 +305,20 @@ func TestParseShitarabaSubject(t *testing.T) {
 	if threads[0].Key != "1504256668" || threads[0].Title != "したらばテストスレ" || threads[0].Count != 5 {
 		t.Fatalf("threads[0] = %+v", threads[0])
 	}
-	// タイトル内のカンマは生き残るんや：分割は最初のカンマだけやで。
+	// タイトル内のカンマは生き残る：分割は最初のカンマだけ。
 	if threads[1].Title != "カンマ,入りタイトル" || threads[1].Count != 12 {
 		t.Fatalf("threads[1] = %+v", threads[1])
 	}
-	// タイトル内の括弧は生き残るんや：件数は ")" で終わる行の
-	// 最後の "(" から来るで。
+	// タイトル内の括弧は生き残る：件数は ")" で終わる行の
+	// 最後の "(" から来る。
 	if threads[2].Title != "括弧(その2)入りの話" || threads[2].Count != 34 {
 		t.Fatalf("threads[2] = %+v", threads[2])
 	}
-	// 末尾の件数が無いんや：Count は 0（不明）のまま、タイトルは丸ごとや。
+	// 末尾の件数が無い：Count は 0（不明）のまま、タイトルは丸ごと保持する。
 	if threads[3].Title != "件数なしスレ" || threads[3].Count != 0 {
 		t.Fatalf("threads[3] = %+v", threads[3])
 	}
-	// 5ch 形式は JBBS 入力やあらへん。
+	// 5ch 形式は JBBS 入力ではない。
 	if got := ParseShitarabaSubject(toEUCJP(t, "1504256668.dat<>したらばテストスレ (5)\n")); len(got) != 0 {
 		t.Fatalf("5ch-form line parsed as %d threads, want 0", len(got))
 	}
@@ -347,8 +347,8 @@ func TestFetchShitarabaSubject(t *testing.T) {
 		t.Fatalf("threads = %+v", threads)
 	}
 
-	// サービスのエントリポイントは したらば URL を同じ取得に
-	// 振り分けるんや（板ページが呼ぶのはこれや）。
+	// サービスのエントリポイントはしたらば URL を同じ取得に
+	// 振り分ける（板ページが呼ぶのはこれ）。
 	threads, err = svc.FetchSubject(context.Background(), shitarabaThreadURL)
 	if err != nil {
 		t.Fatalf("Service.FetchSubject: %v", err)
@@ -360,8 +360,8 @@ func TestFetchShitarabaSubject(t *testing.T) {
 		t.Fatalf("service request path = %q, want the したらば subject.txt", gotPath)
 	}
 
-	// 5ch URL はそれでも 5ch の導出を通るんや（ほんで非スレ URL は
-	// それでもそこで失敗するで）。
+	// 5ch URL はそれでも 5ch の導出を通る（そして非スレ URL は
+	// それでもそこで失敗する）。
 	if _, err := svc.FetchSubject(context.Background(), "https://example.com/not-a-thread"); err == nil ||
 		!strings.Contains(err.Error(), "cannot derive board") {
 		t.Fatalf("FetchSubject(bad URL) err = %v, want the cannot-derive-board error", err)

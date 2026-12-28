@@ -11,8 +11,8 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// delayedMapFetcher は fetch 1 回ごとに少し待つんや。書き込みフェーズが
-// 時間方向に広がるから、同期の書き込みと重なる窓ができるで。
+// delayedMapFetcher は fetch 1 回ごとに少し待つ。書き込みフェーズが
+// 時間方向に広がるため、同期の書き込みと重なる窓ができる。
 type delayedMapFetcher struct {
 	results map[string]*dat.Result
 	delay   time.Duration
@@ -32,8 +32,8 @@ func (d delayedMapFetcher) FetchCached(_ context.Context, _ string) (*dat.Result
 	return nil, false, nil
 }
 
-// seedFreshThreadsN は n 件のスレをシードするんや。どのスレも Read/Now=1、
-// Count=2 で、fetch は 5 レス返すから新着ありになるで。
+// seedFreshThreadsN は n 件のスレをシードする。どのスレも Read/Now=1、
+// Count=2 で、fetch は 5 レス返すため新着ありになる。
 func seedFreshThreadsN(t *testing.T, srv *Server, n int) ([]string, syncxml.Request) {
 	t.Helper()
 	threads := make([]syncxml.RequestThread, 0, n)
@@ -63,12 +63,12 @@ func seedFreshThreadsN(t *testing.T, srv *Server, n int) ([]string, syncxml.Requ
 	return urls, req
 }
 
-// TestFreshCheckConcurrencySync は C1 の競合再現テストや：新着チェックが
-// 走っとる最中に ChMate 同期（ReplaceSnapshot）を繰り返しかけても、
+// TestFreshCheckConcurrencySync は C1 の競合再現テスト：新着チェックが
+// 走っている最中に ChMate 同期（ReplaceSnapshot）を繰り返しかけても、
 // 同期が SQLITE_BUSY で失敗したり、新着チェックがスレを「見れんかった」
-// 扱いで落としたりしたらあかんのや。同期は runFreshCheck が返るまで
-// ループで繰り返し呼ぶで。fetch をブロックしたままやと書き込みフェーズに
-// 入らへんから、再現窓がほぼ無くなるんや。
+// 扱いで落としたりしてはならない。同期は runFreshCheck が返るまで
+// ループで繰り返し呼ぶ。fetch をブロックしたままだと書き込みフェーズに
+// 入らないため、再現窓がほぼ無くなる。
 func TestFreshCheckConcurrencySync(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -91,15 +91,15 @@ func TestFreshCheckConcurrencySync(t *testing.T) {
 			}
 			srv.dat = delayedMapFetcher{results: results, delay: tc.delay}
 
-			// startFreshCheck 経由で走らせるんや。runFreshCheck を
-			// 直呼びすると Running が立たへん（Running を立てるのは
-			// startFreshCheck 側や）から、重なりの観察ができへん。
+			// startFreshCheck 経由で走らせる。runFreshCheck を
+			// 直呼びすると Running が立たない（Running を立てるのは
+			// startFreshCheck 側）ため、重なりの観察ができない。
 			if !srv.startFreshCheck("user") {
 				t.Fatal("startFreshCheck should start the job")
 			}
 
-			// 新着チェックが返るまで同期を繰り返すで。dailyLimit は
-			// -1（無制限）にしとるから、回数制限ではねられへん。
+			// 新着チェックが返るまで同期を繰り返す。dailyLimit は
+			// -1（無制限）にしているため、回数制限ではねられない。
 			syncAttempts := 0
 			syncErrors := 0
 			var firstErr error
@@ -113,7 +113,7 @@ func TestFreshCheckConcurrencySync(t *testing.T) {
 					}
 				}
 			}
-			// ジョブが終わるまで待つんや（runFreshCheck の defer が
+			// ジョブが終わるまで待つ（runFreshCheck の defer が
 			// Running を落とすのと、ポーリングの隙間を埋めるため）。
 			deadline := time.Now().Add(5 * time.Second)
 			for srv.freshStatusSnapshot("user").Running {

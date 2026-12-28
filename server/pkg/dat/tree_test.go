@@ -98,8 +98,8 @@ func TestBuildTreeMultipleAnchorsFirstOnly(t *testing.T) {
 }
 
 func TestBuildTreeAnchorCycleStaysFinite(t *testing.T) {
-	// 1 が 2 を引用（前方）、2 が 1 を引用：テキスト上の循環や。
-	// 前のレスはルートのままで、後のやつはその下にぶら下がるで。
+	// 1 が 2 を引用（前方）、2 が 1 を引用：テキスト上の循環。
+	// 前のレスはルートのままで、後のレスはその下にぶら下がる。
 	posts := treePosts(
 		"&gt;&gt;2 先取り", // 1 → forward reference, root
 		"&gt;&gt;1 返信",  // 2 → 1
@@ -195,7 +195,7 @@ func TestBuildTreeDeterministic(t *testing.T) {
 	if !reflect.DeepEqual(first, second) {
 		t.Fatalf("same input gave different output:\n%v\n%v", first, second)
 	}
-	// 出力は入力順やのうてレスの集合に依存せなあかんのや。
+	// 出力は入力順ではなくレスの集合に依存しなければならない。
 	shuffled := []Post{posts[3], posts[0], posts[5], posts[2], posts[4], posts[1]}
 	if got := BuildTree(shuffled); !reflect.DeepEqual(got, first) {
 		t.Fatalf("shuffled input gave different output:\n%v\n%v", got, first)
@@ -207,7 +207,7 @@ func TestBuildTreeDeterministic(t *testing.T) {
 
 func TestBuildTreeAnchorInsideLinkTextParent(t *testing.T) {
 	// レンダラは外部リンクのテキストとして書かれた >> アンカーを
-	// リンク化するから、ツリーもそいつを親として扱わなあかんのや。
+	// リンク化するため、ツリーもそれを親として扱わなければならない。
 	posts := treePosts(
 		"root",
 		`<a href="http://example.com">&gt;&gt;1</a> リンク内アンカー`,

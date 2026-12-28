@@ -75,12 +75,12 @@ func TestParseExtractsTitleAndPosts(t *testing.T) {
 }
 
 func TestDecodeSJISToleratesMachineDependentChars(t *testing.T) {
-	// 髙（hashigodaka）は古典的な MS932 機種依存文字や。
+	// 髙（hashigodaka）は古典的な MS932 機種依存文字。
 	raw := toSJIS(t, "髙橋さん")
 	if got := DecodeSJIS(raw); got != "髙橋さん" {
 		t.Fatalf("DecodeSJIS = %q, want 髙橋さん", got)
 	}
-	// おかしなバイト列がデコードを失敗させたらあかんのや。
+	// おかしなバイト列がデコードを失敗させてはならない。
 	if got := DecodeSJIS([]byte{0x82, 0x20, 0x82}); strings.Contains(got, "\x00") {
 		t.Fatalf("DecodeSJIS produced NUL for invalid input: %q", got)
 	}
@@ -136,9 +136,9 @@ func TestRenderBodyLinkifiesURLs(t *testing.T) {
 }
 
 func TestRenderBodyLinkifiesHeadlessURLs(t *testing.T) {
-	// WishList 09 や：先頭の "h" 無しで打たれた URL もリンク化
-	// されるんや。見えるテキストは書かれたまま正確に残るで；
-	// "h" を復元するのは href だけや（ttps は https に復元される）。
+	// WishList 09：先頭の "h" 無しで打たれた URL もリンク化
+	// される。見えるテキストは書かれたまま正確に残る；
+	// "h" を復元するのは href だけ（ttps は https に復元される）。
 	cases := []struct {
 		body string
 		want string
@@ -149,11 +149,11 @@ func TestRenderBodyLinkifiesHeadlessURLs(t *testing.T) {
 			`<a href="http://example.com/page" rel="noopener noreferrer" target="_blank">tp://example.com/page</a>`},
 		{"see ttps://example.com/page end",
 			`<a href="https://example.com/page" rel="noopener noreferrer" target="_blank">ttps://example.com/page</a>`},
-		// クエリは生き残るで。完全な URL のやつと同じ方法でエスケープされるんや。
+		// クエリは生き残る。完全な URL の場合と同じ方法でエスケープされる。
 		{"ttp://example.com/?a=1&b=2",
 			`<a href="http://example.com/?a=1&amp;b=2" rel="noopener noreferrer" target="_blank">ttp://example.com/?a=1&amp;b=2</a>`},
-		// 文の句読点はリンクの外に残るで。完全な URL に対するのと
-		// まったく同じや。
+		// 文の句読点はリンクの外に残る。完全な URL に対するのと
+		// まったく同じ。
 		{"これ ttp://example.com/page。",
 			`<a href="http://example.com/page" rel="noopener noreferrer" target="_blank">ttp://example.com/page</a>。`},
 		{"（ttp://example.com/page）",
@@ -165,9 +165,9 @@ func TestRenderBodyLinkifiesHeadlessURLs(t *testing.T) {
 		}
 	}
 
-	// 完全な http URL はそれでも自身の最初の文字でマッチするんや：
-	// アンカー1つ、本物の href、ほんでその真ん中から切り出された
-	// 入れ子の頭無しマッチはあらへん。
+	// 完全な http URL はそれでも自身の最初の文字でマッチする：
+	// アンカー1つ、本物の href、そしてその真ん中から切り出された
+	// 入れ子の頭無しマッチはない。
 	out := RenderBody("see http://example.com/page end")
 	want := `<a href="http://example.com/page" rel="noopener noreferrer" target="_blank">http://example.com/page</a>`
 	if !strings.Contains(out, want) {
@@ -177,8 +177,8 @@ func TestRenderBodyLinkifiesHeadlessURLs(t *testing.T) {
 		t.Fatalf("full URL should produce exactly one anchor: %s", out)
 	}
 
-	// 頭無し URL と完全な URL は1つの本文に共存するんや、ほんで
-	// その隣にある >>N アンカーはそれでもジャンプリンクになるで。
+	// 頭無し URL と完全な URL は1つの本文に共存し、
+	// その隣にある >>N アンカーはそれでもジャンプリンクになる。
 	out = RenderBody("&gt;&gt;12 ttp://example.com/a と https://example.com/b")
 	for _, want := range []string{
 		`<a href="#res12">&gt;&gt;12</a>`,
@@ -193,10 +193,10 @@ func TestRenderBodyLinkifiesHeadlessURLs(t *testing.T) {
 
 func TestRenderBodyHandlesBBSEscapedText(t *testing.T) {
 	// 本物の DAT 本文は投稿者テキストを BBS が既に HTML
-	// エスケープした状態で保存しとる：投稿者の ">>123" は
-	// "&gt;&gt;123" として届くんや。表示はそいつを ">>123" と
-	// 表示するジャンプリンクに変えなあかん、リテラルテキスト
-	// "&gt;&gt;123" を見せたらあかんのや。
+	// エスケープした状態で保存している：投稿者の ">>123" は
+	// "&gt;&gt;123" として届く。表示はそれを ">>123" と
+	// 表示するジャンプリンクに変える必要があり、リテラルテキスト
+	// "&gt;&gt;123" を見せてはならない。
 	out := RenderBody("テスト &gt;&gt;123 です")
 	if !strings.Contains(out, `<a href="#res123">&gt;&gt;123</a>`) {
 		t.Fatalf("stored anchor should become an in-thread jump: %s", out)
@@ -205,9 +205,9 @@ func TestRenderBodyHandlesBBSEscapedText(t *testing.T) {
 		t.Fatalf("anchor was double-escaped: %s", out)
 	}
 
-	// 投稿者が打った "<script>" は "&lt;script&gt;" として届くんや：
-	// テキスト "<script>" として表示されなあかん、生きとるタグとしては
-	// 絶対にあかん。
+	// 投稿者が打った "<script>" は "&lt;script&gt;" として届く：
+	// テキスト "<script>" として表示しなければならず、生きているタグとしては
+	// 絶対に出してはならない。
 	out = RenderBody(`&lt;script&gt;alert(1)&lt;/script&gt;`)
 	if strings.Contains(out, "<script>") {
 		t.Fatalf("script tag survived: %s", out)
@@ -216,10 +216,10 @@ func TestRenderBodyHandlesBBSEscapedText(t *testing.T) {
 		t.Fatalf("stored script text should display as text: %s", out)
 	}
 
-	// 保存されたエンティティは投稿者が打った文字に往復するんや：
-	// "&amp;" は "&" と表示されて、"&gt;" をリテラルに打った
+	// 保存されたエンティティは投稿者が打った文字に往復する：
+	// "&amp;" は "&" と表示され、"&gt;" をリテラルに打った
 	// 投稿者（"&amp;gt;" として保存される）はそれでも "&gt;" を
-	// 見るで。
+	// 見る。
 	out = RenderBody("a &amp; b &gt; c")
 	if out != "a &amp; b &gt; c" {
 		t.Fatalf("stored entities should round-trip: %s", out)
@@ -229,15 +229,15 @@ func TestRenderBodyHandlesBBSEscapedText(t *testing.T) {
 		t.Fatalf("poster-typed entity should stay literal: %s", out)
 	}
 
-	// エスケープされたクエリで保存された URL は、生のやつと
-	// 同じ方法でリンク化されるんや。
+	// エスケープされたクエリで保存された URL は、生のものと
+	// 同じ方法でリンク化される。
 	out = RenderBody("see https://example.com/page?a=1&amp;b=2 end")
 	if !strings.Contains(out, `<a href="https://example.com/page?a=1&amp;b=2"`) {
 		t.Fatalf("stored URL should linkify with escaped query: %s", out)
 	}
 
 	// 内側テキストがエスケープされて保存された read.cgi アンカーは、
-	// それでも ">>45" と表示するジャンプになるんや。
+	// それでも ">>45" と表示するジャンプになる。
 	out = RenderBody(`<a href="../test/read.cgi/board/1234567890/45">&gt;&gt;45</a>`)
 	if !strings.Contains(out, `<a href="#res45">`) || !strings.Contains(out, "&gt;&gt;45") {
 		t.Fatalf("read.cgi anchor with stored inner text: %s", out)
@@ -248,11 +248,11 @@ func TestRenderBodyHandlesBBSEscapedText(t *testing.T) {
 }
 
 func TestRenderNameFormatsBBSDecorations(t *testing.T) {
-	// 本番で見られた形や：長い投稿者名、板の太字ラッピングから
+	// 本番で見られた形：長い投稿者名、板の太字ラッピングから
 	// 残った迷子の "</b>"、緑のログインレベル span、ワッチョイ
-	// サフィックス、ほんで絶対に閉じられへん末尾の "<b>" や。
-	// 迷子の閉じは落とされて、閉じられとらんタグは最後に閉じられるんや；
-	// それ以外は全部 read.cgi が見せるように表示されるで。
+	// サフィックス、そして絶対に閉じられない末尾の "<b>"。
+	// 迷子の閉じタグは落とされ、閉じられていないタグは最後に閉じられる；
+	// それ以外は全部 read.cgi が見せるように表示される。
 	in := `今、天王星のwiki見てきたら軌道傾斜角(i) が0.774°だった</b> <span style="color:green;">警備員[Lv.0][新芽]</span><b> </b>(ﾜｯﾁｮｲ 97a8-IhGB)<b>`
 	want := `今、天王星のwiki見てきたら軌道傾斜角(i) が0.774°だった <span style="color:green">警備員[Lv.0][新芽]</span><b> </b>(ﾜｯﾁｮｲ 97a8-IhGB)<b></b>`
 	if out := RenderName(in); out != want {
@@ -261,33 +261,33 @@ func TestRenderNameFormatsBBSDecorations(t *testing.T) {
 }
 
 func TestRenderNameAllowsPlainFormattingTags(t *testing.T) {
-	// 本番で見られた2番目の形や：板は投稿者テキストの後に空の
-	// <small></small>（CSS バッジのプレースホルダ）を追加するんや。
-	// そいつは通って何も無いものとして表示されるから、名前は
-	// 打たれたとおり正確に表示されるで。
+	// 本番で見られた2番目の形：板は投稿者テキストの後に空の
+	// <small></small>（CSS バッジのプレースホルダ）を追加する。
+	// それは通って何も無いものとして表示されるため、名前は
+	// 打たれたとおり正確に表示される。
 	in := `今、天王星のwiki見てきたら軌道傾斜角(i) が0.774°だった <small></small> (ﾜｯﾁｮｲ cfb0-dN/i)`
 	if out := RenderName(in); out != in {
 		t.Fatalf("RenderName =\n%s\nwant unchanged:\n%s", out, in)
 	}
 
 	cases := map[string]string{
-		// プレーンな書式タグは通るで。
+		// プレーンな書式タグは通る。
 		`<small>小</small>`: `<small>小</small>`,
 		`<i>斜</i>`:         `<i>斜</i>`,
 		`<u>下線</u>`:        `<u>下線</u>`,
 		`<s>取消</s>`:        `<s>取消</s>`,
-		// <small> の中のテキストは保持されるんや、ほんで色装飾との
-		// 入れ子は両方向で動くで。
+		// <small> の中のテキストは保持され、色装飾との
+		// 入れ子は両方向で動く。
 		`<small><span style="color:green">警備員</span></small>`: `<small><span style="color:green">警備員</span></small>`,
 		`<span style="color:red"><small>x</small></span>`:     `<span style="color:red"><small>x</small></span>`,
-		// 属性を運ぶ書式タグはホワイトリストに入っとらん：属性付き
-		// <b> と同じく、開きタグはテキストとして出されて、その閉じは
-		// 迷子になって落ちるんや。
+		// 属性を運ぶ書式タグはホワイトリストに入っていない：属性付き
+		// <b> と同じく、開きタグはテキストとして出され、その閉じタグは
+		// 迷子になって落ちる。
 		`<small class="badge">x</small>`: `&lt;small class=&#34;badge&#34;&gt;x`,
 		`<i onclick="alert(1)">x</i>`:    `&lt;i onclick=&#34;alert(1)&#34;&gt;x`,
-		// 閉じられとらんタグは最後に閉じられるんや、ほんで入れ子が
-		// おかしい閉じは他のホワイトリスト入りのタグと同じく
-		// バランスを取り直すで。
+		// 閉じられていないタグは最後に閉じられ、入れ子が
+		// おかしい閉じタグは他のホワイトリスト入りのタグと同じく
+		// バランスを取り直す。
 		`<small>小`:            `<small>小</small>`,
 		`<small><b>x</small>`: `<small><b>x</b></small>`,
 	}
@@ -311,14 +311,14 @@ func TestRenderNamePlainNamesUnchanged(t *testing.T) {
 		}
 	}
 	// 保存されたエンティティは本文テキストとまったく同じように
-	// 往復するんや：投稿者の ">"（"&gt;" として保存）は ">" と
-	// 表示されるで。
+	// 往復する：投稿者の ">"（"&gt;" として保存）は ">" と
+	// 表示される。
 	if out := RenderName("名無し &gt; テスト &amp; 例"); out != "名無し &gt; テスト &amp; 例" {
 		t.Fatalf("stored entities should round-trip: %s", out)
 	}
-	// 投稿者が打ったタグは "&lt;b&gt;" として保存されて届くんや。
-	// テキストのままでおらなあかん、生きとるマークアップになったら
-	// 絶対にあかん。
+	// 投稿者が打ったタグは "&lt;b&gt;" として保存されて届く。
+	// テキストのままにしなければならず、生きているマークアップになっては
+	// 絶対にならない。
 	if out := RenderName("&lt;b&gt;太字&lt;/b&gt;"); out != "&lt;b&gt;太字&lt;/b&gt;" {
 		t.Fatalf("poster-typed tag should stay text: %s", out)
 	}
@@ -345,12 +345,12 @@ func TestRenderNameNeutralisesXSS(t *testing.T) {
 			t.Errorf("RenderName(%q) = %q, must not contain %q", tc.in, out, tc.banned)
 		}
 	}
-	// 敵対的なタグを落としても、そのテキストは保持されるんや。
+	// 敵対的なタグを落としても、そのテキストは保持される。
 	if out := RenderName(`<a href="javascript:alert(1)">click</a>`); !strings.Contains(out, "click") {
 		t.Fatalf("link text should remain: %s", out)
 	}
 	// 敵対的な余分な属性を運ぶ有効な span は、正規化された色
-	// だけを持って通るで。
+	// だけを持って通る。
 	out := RenderName(`<span style="color:red" onclick="alert(1)">x</span>`)
 	if out != `<span style="color:red">x</span>` {
 		t.Fatalf("span should be re-emitted with the color only: %s", out)
@@ -359,16 +359,16 @@ func TestRenderNameNeutralisesXSS(t *testing.T) {
 
 func TestRenderNameRepairsBrokenTags(t *testing.T) {
 	cases := map[string]string{
-		// 閉じられとらんタグは最後に閉じられるんや。
+		// 閉じられていないタグは最後に閉じられる。
 		`<b>太字`:                      `<b>太字</b>`,
 		`<span style="color:blue">x`: `<span style="color:blue">x</span>`,
-		// 入れ子がおかしい閉じは、その内側で開かれたタグのバランスを取り直すで。
+		// 入れ子がおかしい閉じタグは、その内側で開かれたタグのバランスを取り直す。
 		`<b><span style="color:red">x</b>y`: `<b><span style="color:red">x</span></b>y`,
-		// 迷子の閉じタグは落とされるんや。
+		// 迷子の閉じタグは落とされる。
 		`前</span>後`: `前後`,
 		`</b>名前`:    `名前`,
-		// 有効な色の無い span/font はタグを落とすけど、テキストは
-		// 保持するで。
+		// 有効な色の無い span/font はタグを落とすが、テキストは
+		// 保持する。
 		`<span class="badge">x</span>`:            `x`,
 		`<font size="4">x</font>`:                 `x`,
 		`<span style="font-weight:bold">x</span>`: `x`,
@@ -393,7 +393,7 @@ func TestRenderNameNormalisesColors(t *testing.T) {
 			t.Errorf("RenderName(%q) = %q, want %q", in, out, want)
 		}
 	}
-	// 範囲外か不正な形式の色はタグを落とすで。
+	// 範囲外か不正な形式の色はタグを落とす。
 	for _, in := range []string{
 		`<font color="rgb(999,0,0)">x</font>`,
 		`<span style="color:rgb(999,0,0)">x</span>`,
@@ -439,7 +439,7 @@ func openTestCache(t *testing.T) *Cache {
 }
 
 // datTestServer は差し替え可能なハンドラから DAT コンテンツを
-// 配信して、最後のリクエストのヘッダを記録するやつや。
+// 配信し、最後のリクエストのヘッダを記録する。
 func datTestServer(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *http.Request) {
 	t.Helper()
 	var lastReq *http.Request
@@ -473,7 +473,7 @@ func TestFetchFullThenDelta(t *testing.T) {
 				t.Error("delta fetch should send a Range header")
 			}
 			w.WriteHeader(http.StatusPartialContent)
-			// 差分は最後のキャッシュバイト（改行）から始まるんや。
+			// 差分は最後のキャッシュバイト（改行）から始まる。
 			_, _ = w.Write(full[len(first)-1:])
 		}
 	})
@@ -638,8 +638,8 @@ func TestFetchBadDeltaRefetchesFull(t *testing.T) {
 			_, _ = w.Write(first)
 		case "bad-delta":
 			if r.Header.Get("Range") != "" {
-				// 改行で始まらん差分は拒否されなあかんのや；クライアントは
-				// ほしたら Range 無しで取り直すで。
+				// 改行で始まらない差分は拒否されなければならない；クライアントは
+				// その後 Range 無しで取り直す。
 				w.WriteHeader(http.StatusPartialContent)
 				_, _ = w.Write([]byte("XXXX"))
 				return

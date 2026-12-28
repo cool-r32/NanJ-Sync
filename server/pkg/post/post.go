@@ -1,30 +1,30 @@
 // Package post は Sync2ch-WebUI の 5ch 投稿
-// （書き込み）を独自モジュールとして実装しとるんやで。読み取り経路（pkg/dat）や
-// 同期からはわざわざ独立させとるんや。5ch が投稿フローを変えて
-// このモジュールが壊れても、止まるのは投稿だけやで。
+// （書き込み）を独自モジュールとして実装している。読み取り経路（pkg/dat）や
+// 同期からはあえて独立させており、5ch が投稿フローを変更して
+// このモジュールが壊れても、停止するのは投稿だけである。
 //
-// 設計は、ユーザーが適応させた posting-research.md の条件に従っとるんやで。
+// 設計は、ユーザーが適応させた posting-research.md の条件に従う。
 //
-//   - どんぐりの認証情報は、デフォルトでは使わへんし保存もせんのや。
-//     サーバーは自分自身の未登録の警備員として投稿するんや。識別は
-//     永続的な cookie jar（jar.go を見てや）とサーバーの自宅 IP で
-//     やるんやで。板が投稿を拒否したら（レベル、ホスト規制、その他や）、
-//     その拒否はそのまま表示するんや。回避しようとするもんは何も
-//     あらへんのやで。オプトイン例外は2つや。UPLIFT（5ch の有料
-//     メンバーシップ、uplift.go を見てや）と、どんぐりの警備員●
-//     ログイン（donguri.go を見てや、WishList 12）や。運営者が
-//     環境変数経由で渡す認証情報は ― 設定ストア経由では絶対
-//     あらへん ― メモリ上にだけ保持して、セッションを取得するため
-//     だけに使うんや。どっちが失敗しても、黙って上の未登録投稿へ
-//     劣化するんやで。レベル稼ぎの自動投稿は絶対に入れへんのや。
-//   - bbs.cgi が確認ページで答えたら、そのページの
-//     内容は無修正で読者へ中継するんや。送信するのは読者自身のボタン押下だけやで（Confirm を見てや）。何も
-//     確認を自動送信せんのやで。
+//   - どんぐりの認証情報は、デフォルトでは使用せず保存もしない。
+//     サーバーは自身を未登録の警備員として投稿する。識別は
+//     永続的な cookie jar（jar.go を参照）とサーバーの自宅 IP で
+//     行う。板が投稿を拒否した場合（レベル、ホスト規制、その他）、
+//     その拒否はそのまま表示する。回避を試みる処理は一切
+//     持たない。オプトイン例外は 2 つある。UPLIFT（5ch の有料
+//     メンバーシップ、uplift.go を参照）と、どんぐりの警備員●
+//     ログイン（donguri.go を参照、WishList 12）である。運営者が
+//     環境変数経由で渡す認証情報は ― 設定ストア経由では決して
+//     渡さない ― メモリ上にのみ保持し、セッション取得のため
+//     だけに使う。どちらが失敗しても、黙って上記の未登録投稿へ
+//     劣化する。レベル稼ぎの自動投稿は決して入れない。
+//   - bbs.cgi が確認ページを返した場合は、そのページの
+//     内容を無修正で読者へ中継する。送信するのは読者自身のボタン押下だけである（Confirm を参照）。
+//     確認を自動送信することはない。
 //   - 確認ページへの唯一の機械的な変更は
-//     フォームの送信経路や。cookie はサーバー側にあるから、
-//     フォームは WebUI の中継エンドポイントへ向け直して、その
-//     フィールドはサーバー側で運ぶんや。表示内容（投稿
-//     プレビュー、注意事項）とフィールド値は、配信されたとおりそのままやで。
+//     フォームの送信経路である。cookie はサーバー側にあるため、
+//     フォームは WebUI の中継エンドポイントへ向け直し、その
+//     フィールドはサーバー側で運ぶ。表示内容（投稿
+//     プレビュー、注意事項）とフィールド値は、配信されたとおりそのまま保持する。
 package post
 
 import (
@@ -44,28 +44,28 @@ import (
 )
 
 // testAllowLoopback は pkg/post の単体テスト (httptest.NewServer) でのみ
-// *_test.go から true にするフックや。本番バイナリでは常に false やで。
+// *_test.go から true にするフックである。本番バイナリでは常に false とする。
 var testAllowLoopback bool
 
 const maxPendingConfirmations = 32
 
-// DefaultUserAgent は Monazilla の慣習に従っとるんやで。読み取り経路の UA と揃えて、
-// 投稿と読み取りが1つのクライアントとして見えるようにしとるんや。
+// DefaultUserAgent は Monazilla の慣習に従う。読み取り経路の UA と揃え、
+// 投稿と読み取りが 1 つのクライアントとして見えるようにしている。
 const DefaultUserAgent = dat.DefaultUserAgent
 
-// DefaultTimeout は bbs.cgi 往復1回を制限するんやで。HTTP サーバーの
-// WriteTimeout は 15s やから、投稿はその十分内側で終わらなあかんのや。
+// DefaultTimeout は bbs.cgi 往復 1 回を制限する。HTTP サーバーの
+// WriteTimeout は 15s であるため、投稿はその十分内側で終わる必要がある。
 const DefaultTimeout = 10 * time.Second
 
-// confirmTTL は、中継した確認ページが送信可能なままでおれる時間やで。
-// bbs.cgi 自身のセッションウィンドウは文書化されとらんのや。15分は
-// 人間がボタンを押すには十分余裕があって、古いトークンが溜まらん程度に短いんやで。
+// confirmTTL は、中継した確認ページが送信可能なままでいられる時間である。
+// bbs.cgi 自身のセッションウィンドウは文書化されていない。15 分は
+// 人間がボタンを押すには十分余裕があり、古いトークンが溜まらない程度に短い。
 const confirmTTL = 15 * time.Minute
 
-// maxResponseSize は bbs.cgi レスポンスの上限やで。
+// maxResponseSize は bbs.cgi レスポンスの上限である。
 const maxResponseSize = 1 << 20
 
-// Kind は投稿か確認の結果カテゴリやで。
+// Kind は投稿または確認の結果カテゴリである。
 type Kind int
 
 const (
@@ -74,17 +74,17 @@ const (
 	KindError
 )
 
-// Confirmation は中継された bbs.cgi 確認ページやで。BodyHTML は
+// Confirmation は中継された bbs.cgi 確認ページである。BodyHTML は
 // ページのボディ内容（UTF-8）で、フォームコントロールと全ての
-// アクティブコンテンツを取り除いたもんや。WebUI はそれを Token を送信する自前のフォームで包むんやで。
-// 元のフィールド値はサーバーから決して出ていかへんのや。
+// アクティブコンテンツを取り除いたものである。WebUI はそれを Token を送信する自前のフォームで包む。
+// 元のフィールド値はサーバーから決して出ていかない。
 type Confirmation struct {
 	Token       string
 	BodyHTML    string
 	SubmitLabel string
 }
 
-// Result は Post か Confirm の結果やで。
+// Result は Post または Confirm の結果である。
 type Result struct {
 	Kind         Kind
 	ThreadURL    string
@@ -104,25 +104,25 @@ func postedBody(fields []formField) string {
 	return ""
 }
 
-// formField は順序付きフォームの名前/値ペア1つやで。順序が大事なんや。
-// bbs.cgi はフィールド順序を気にすると報告されとるし、
-// 確認フォームのフィールドは配信された順序で再生されるんやで。
+// formField は順序付きフォームの名前/値ペア 1 つを表す。順序が重要であり、
+// bbs.cgi はフィールド順序を気にすると報告されているため、
+// 確認フォームのフィールドは配信された順序で再生する。
 type formField struct {
 	Name  string
 	Value string
 }
 
-// SupportedThreadURL は、スレッド URL がこのモジュールで投稿できる形式かどうかを返すんやで。
-// スレッドキーが unix タイムスタンプ数値（9桁以上）の read.cgi URL や。このチェックが大事なんは、
-// ParseThreadURL がずれた形も受け付けるからや。したらばの
-// /read.cgi/<category>/<board>/<key>/ は、例えば短い
-// 板 ID をキースロットに入れるんや。そういうやつは、導出される bbs.cgi ターゲットと
-// bbs/key フィールドが黙って間違ってまうんやで。タイムスタンプキーで同じ bbs.cgi プロトコルを話す板（5ch とその
-// ミラー、open2ch 式の板）は通るんやで。
+// SupportedThreadURL は、スレッド URL がこのモジュールで投稿できる形式かどうかを返す。
+// スレッドキーが unix タイムスタンプ数値（9 桁以上）の read.cgi URL が対象である。このチェックが重要なのは、
+// ParseThreadURL がずれた形も受け付けるためである。例えばしたらばの
+// /read.cgi/<category>/<board>/<key>/ は短い
+// 板 ID をキースロットに入れる。そのような URL では、導出される bbs.cgi ターゲットと
+// bbs/key フィールドが黙って誤ってしまう。タイムスタンプキーで同じ bbs.cgi プロトコルを話す板（5ch とその
+// ミラー、open2ch 式の板）は通過する。
 func SupportedThreadURL(threadURL string) bool {
-	// したらばはここからは決して投稿できんのや。板 ID がどう見えてもやで。下の数字チェックが
-	// たまたま今日の短い板 ID を拒否しとるけど、除外は
-	// ネットワークの性質であって、ID の長さの性質やあらへんのやで。
+	// したらばはここからは決して投稿できない。板 ID がどう見えても同様である。下の数字チェックが
+	// たまたま現在の短い板 ID を拒否しているが、除外は
+	// ネットワークの性質であって、ID の長さの性質ではない。
 	if dat.IsShitarabaURL(threadURL) {
 		return false
 	}
@@ -138,24 +138,24 @@ func SupportedThreadURL(threadURL string) bool {
 	return true
 }
 
-// PostOptions は投稿フォームが提示する投稿ごとの選択を運ぶんやで。
+// PostOptions は投稿フォームが提示する投稿ごとの選択を運ぶ。
 type PostOptions struct {
-	// NoUplift はこの1投稿を ― bbs.cgi が
-	// 確認ページで答えたら、その再送信も ―
-	// UPLIFT メンバーシップセッションなしで送信するんや。プロバイダが設定されとってもやで
-	// （WishList 08：投稿フォームのチェックが外れた「UPLIFT で書き込むで」ボックスや）。影響を受けるのはこの投稿だけやで。
-	// プロバイダのキャッシュ済みセッションはそのまま残して、
-	// 次にオプトアウトせん投稿がまたそれを提示するんやで。したらば投稿はこのオプションを無視するんや。
-	// メンバーシップセッションは元々そっちには適用されとらんからやで。
+	// NoUplift はこの 1 投稿を ― bbs.cgi が
+	// 確認ページを返した場合は、その再送信も ―
+	// UPLIFT メンバーシップセッションなしで送信する。プロバイダが設定されていても同様である
+	// （WishList 08：投稿フォームのチェックが外れた「UPLIFT で書き込むで」ボックス）。影響を受けるのはこの投稿だけである。
+	// プロバイダのキャッシュ済みセッションはそのまま残し、
+	// 次にオプトアウトしない投稿が再びそれを提示する。したらば投稿はこのオプションを無視する。
+	// メンバーシップセッションはもともとそちらには適用されないためである。
 	NoUplift bool
-	// NoDonguri はこの1投稿を ― bbs.cgi が確認ページで答えたら、
-	// その再送信も ― どんぐり警備員●の acorn なしで送信するんや。
-	// プロバイダが設定されとってもやで（WishList 12：投稿フォームの
-	// チェックが外れた「どんぐりで書き込むで」ボックスや）。影響を
-	// 受けるのはこの投稿だけやで。プロバイダのキャッシュ済み
-	// セッションはそのまま残して、次にオプトアウトせん投稿がまた
-	// それを提示するんやで。したらば投稿はこのオプションを
-	// 無視するんや。どんぐりは元々そっちには適用されとらんからやで。
+	// NoDonguri はこの 1 投稿を ― bbs.cgi が確認ページを返した場合は、
+	// その再送信も ― どんぐり警備員●の acorn なしで送信する。
+	// プロバイダが設定されていても同様である（WishList 12：投稿フォームの
+	// チェックが外れた「どんぐりで書き込むで」ボックス）。影響を
+	// 受けるのはこの投稿だけである。プロバイダのキャッシュ済み
+	// セッションはそのまま残し、次にオプトアウトしない投稿が再び
+	// それを提示する。したらば投稿はこのオプションを
+	// 無視する。どんぐりはもともとそちらには適用されないためである。
 	NoDonguri bool
 }
 
@@ -164,10 +164,10 @@ func (s *Service) Post(ctx context.Context, threadURL, name, mail, message strin
 }
 
 func (s *Service) PostWithOptions(ctx context.Context, threadURL, name, mail, message string, opts PostOptions) (*Result, error) {
-	// したらば URL は最初にディスパッチするんや。その形は別物やからな
-	// （dat.ParseShitarabaURL がホストを固定するんや）。数字の
-	// 板 ID がそうせんかったら 5ch 形式チェックを通ってまうかもしれんし、
-	// ずれたパスから導出された間違った bbs.cgi へ投稿されてまうからやで。
+	// したらば URL は最初にディスパッチする。URL の形式が別物であるためである
+	// （dat.ParseShitarabaURL がホストを固定する）。そうしないと数字の
+	// 板 ID が 5ch 形式チェックを通ってしまう可能性があり、
+	// ずれたパスから導出された誤った bbs.cgi へ投稿されてしまう。
 	if loc, ok := dat.ParseShitarabaURL(threadURL); ok {
 		return s.postJBBS(ctx, threadURL, loc, name, mail, message)
 	}
@@ -182,9 +182,9 @@ func (s *Service) PostWithOptions(ctx context.Context, threadURL, name, mail, me
 	if !ok {
 		return nil, fmt.Errorf("cannot derive bbs.cgi URL from %q", threadURL)
 	}
-	// フィールド順序は長年続く bbs.cgi フォームに従うんやで
-	// （submit、key、FROM、mail、MESSAGE、bbs、time や）。フィールド順序は
-	// bbs.cgi のプロキシチェックに影響すると報告されとるんや。
+	// フィールド順序は長年続く bbs.cgi フォームに従う
+	// （submit、key、FROM、mail、MESSAGE、bbs、time）。フィールド順序は
+	// bbs.cgi のプロキシチェックに影響すると報告されている。
 	fields := []formField{
 		{Name: "submit", Value: "書き込む"},
 		{Name: "key", Value: loc.Key},
@@ -223,8 +223,8 @@ func (s *Service) confirm(ctx context.Context, token string, expectNewThread *bo
 		return s.submitJBBS(ctx, pending.threadURL, pending.action, pending.action, pending.fields)
 	}
 	// 新規スレ立ての確認 (WishList 16): 再送信も新規スレとして
-	// 分類して、成功時は新しいスレの URL を抜くんや。抜けへん
-	// かったら subject.txt で探すんや。
+	// 分類し、成功時は新しいスレの URL を抽出する。抽出できなければ
+	// subject.txt から探す。
 	var nt *newThreadInfo
 	if pending.newThread {
 		if loc, ok := dat.ParseBoardURL(pending.threadURL); ok {
@@ -328,19 +328,19 @@ func (s *Service) doSubmit(ctx context.Context, threadURL, target, referer strin
 	return result, nil
 }
 
-// scrubRejectedTicket は bbs.cgi の古いチケット拒否を扱うんやで。
-// 保存した MonaTicket がサーバー側で期限切れになっとったら、
-// bbs.cgi は投稿を拒否するんや。レスポンスは
-// "X-Chx-Error: E4000" ヘッダを運んで、BAN cookie をセットするんや
-// （BAN=BOONBOONBOON や）。その cookie が提示されとる間は、
-// その後の投稿は全部 [BANBANBAN] として拒否されるんやで。ブラウザは
-// cookie をクリアしてこれを肩をすくめてやり過ごすんや。専用ブラウザのユーザーがまさにこの答えに対して記録した対処法も
-// （Jane Style スレ、2025-07 や）同じや。cookie を消すんやで。
-// このモジュールの jar は設計上永続的やから、
-// 放っとったら BAN cookie と古いチケットが無期限に全投稿へ乗り続けてまうんや。どっちかのシグナルがあったら、
-// 両方の cookie を jar から落とすんやで。投稿自身は
-// リトライせんのや。拒否は配信されたとおり立つんや。読者の次の投稿はクリーンなセッションで出ていくんやで（bbs.cgi は
-// 次のやり取りで新しい MonaTicket を発行するんや）。
+// scrubRejectedTicket は bbs.cgi の古いチケット拒否を扱う。
+// 保存した MonaTicket がサーバー側で期限切れになっていると、
+// bbs.cgi は投稿を拒否する。レスポンスは
+// "X-Chx-Error: E4000" ヘッダを運び、BAN cookie をセットする
+// （BAN=BOONBOONBOON）。その cookie が提示されている間は、
+// その後の投稿はすべて [BANBANBAN] として拒否される。ブラウザは
+// cookie をクリアしてこれをやり過ごす。専用ブラウザのユーザーがまさにこの応答に対して記録した対処法も
+// （Jane Style スレ、2025-07）同じく cookie を消すことである。
+// このモジュールの jar は設計上永続的であるため、
+// 放置すると BAN cookie と古いチケットが無期限に全投稿へ乗り続けてしまう。どちらかのシグナルがあれば、
+// 両方の cookie を jar から落とす。投稿自体は
+// リトライしない。拒否は配信されたとおり扱い、読者の次の投稿はクリーンなセッションで送信する（bbs.cgi は
+// 次のやり取りで新しい MonaTicket を発行する）。
 func (s *Service) scrubRejectedTicket(target string, resp *http.Response) bool {
 	if s.Jar == nil || resp == nil {
 		return false
@@ -352,10 +352,10 @@ func (s *Service) scrubRejectedTicket(target string, resp *http.Response) bool {
 	rejected := strings.HasPrefix(resp.Header.Get("X-Chx-Error"), "E4000")
 	banned := false
 	for _, cookie := range resp.Cookies() {
-		// BAN シグナルは値を持つ BAN cookie やで
-		// （観測された答えでは BOONBOONBOON や）。空の
-		// BAN cookie は逆の形や。有効期限切れの
-		// クリアやから、有効なチケットを失わせたらあかんのやで。
+		// BAN シグナルは値を持つ BAN cookie である
+		// （観測された応答では BOONBOONBOON）。空の
+		// BAN cookie は逆の意味であり、有効期限切れによる
+		// クリアであるため、有効なチケットを失わせてはいけない。
 		if strings.EqualFold(cookie.Name, "BAN") && cookie.Value != "" {
 			banned = true
 			break
@@ -374,9 +374,9 @@ func (s *Service) scrubRejectedTicket(target string, resp *http.Response) bool {
 
 func (s *Service) classify(threadURL, target string, resp *http.Response, page string, noUplift, noDonguri bool, nt *newThreadInfo) *Result {
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		// リダイレクトが無効やから、3xx は bbs.cgi が投稿者を先へ送っとるってことやで。
-		// 成功した投稿の後にスレッドへ送るのが知られた形やで。新規スレ立てやと
-		// 送り先がそのまま新しいスレになるから、Location を ThreadURL にするんや。
+		// リダイレクトが無効であるため、3xx は bbs.cgi が投稿者を先へ送っていることを意味する。
+		// 成功した投稿の後にスレッドへ送るのが既知の挙動である。新規スレ立ての場合は
+		// 送り先がそのまま新しいスレになるため、Location を ThreadURL とする。
 		if location := resp.Header.Get("Location"); strings.Contains(location, "read.cgi") {
 			if nt != nil {
 				if base, err := url.Parse(target); err == nil {
@@ -396,20 +396,20 @@ func (s *Service) classify(threadURL, target string, resp *http.Response, page s
 		}
 		return &Result{Kind: KindError, ThreadURL: threadURL, Message: message, Detail: excerptText(page)}
 	}
-	// エラーページは、フォームを載せとってもエラーページのままやで（一部のエラーページは再投稿用にフォームを出すんや）。読者自身のテキストを映しとっても同じや。
-	// ＥＲＲＯＲ タイトルが決定的で、ページ上の他の何よりも前にチェックするんやで。
+	// エラーページは、フォームを載せていてもエラーページのままである（一部のエラーページは再投稿用にフォームを出す）。読者自身のテキストを映していても同じである。
+	// ＥＲＲＯＲ タイトルが決定的であり、ページ上の他の何よりも前にチェックする。
 	if pageHasErrorTitle(page) {
 		message, detail := classifyError(page)
 		return &Result{Kind: KindError, ThreadURL: threadURL, Message: message, Detail: detail}
 	}
-	// 確認フォームは成功フレーズより前にチェックするんやで。
-	// 確認ページは確認対象の投稿を映すから、書きこみました 自体を含むメッセージは、そうせんかったら
-	// 起こらへんかった完了投稿として報告されてまうんやで。
+	// 確認フォームは成功フレーズより前にチェックする。
+	// 確認ページは確認対象の投稿を映すため、書きこみました 自体を含むメッセージが、チェック順によっては
+	// 実際には起きていない完了投稿として報告されてしまう。
 	//
-	// 新規スレ立てで UPLIFT 会員登録なしに送ると、bbs.cgi は
+	// 新規スレ立てで UPLIFT 会員登録なしに送信すると、bbs.cgi は
 	// 結果の代わりに UPLIFT ショップのページを返す (2026-12-17
-	// のスパイクで確認済み) — 成功でも確認でもあらへんから、
-	// ここで会員登録が要る旨のエラーにするんや。
+	// のスパイクで確認済み) — 成功でも確認でもないため、
+	// ここで会員登録が必要である旨のエラーにする。
 	if nt != nil && strings.Contains(page, "UPLIFT Shop") {
 		return &Result{Kind: KindError, ThreadURL: threadURL, Message: "スレ立てには UPLIFT 会員登録が要るみたいや。UPLIFT にチェックを入れて（会員設定済みなら）もう一回やってや"}
 	}
@@ -441,8 +441,8 @@ func pageHasErrorTitle(page string) bool {
 		strings.Contains(strings.ToUpper(match[1]), "ERROR")
 }
 
-// classifyError は bbs.cgi エラーページを WebUI の言葉で名付けて、5ch 自身のテキストを detail として残すんやで。分類は
-// 必然的にキーワードベースや（bbs.cgi の答えは散文 HTML やからな）。知られたパターンにマッチせんもんは、推測せんと汎用エラーとしてそのまま表示するんや。何も自動ではリトライせんのやで。リトライが規制を深めるかもしれんからや。
+// classifyError は bbs.cgi エラーページを WebUI の言葉で名付け、5ch 自身のテキストを detail として残す。分類は
+// 必然的にキーワードベースである（bbs.cgi の応答は散文 HTML であるため）。既知のパターンに一致しないものは、推測せず汎用エラーとしてそのまま表示する。リトライが規制を深める恐れがあるため、自動リトライは行わない。
 func classifyError(page string) (message, detail string) {
 	text := visibleText(page)
 	detail = excerptRunes(text, 300)
@@ -466,11 +466,11 @@ func classifyError(page string) (message, detail string) {
 	}
 }
 
-// isGuardLevelError は、エラーページがどんぐりの警備員レベルを責めとるかどうかを返すんやで。
-// どんぐり/警備員 って素の言葉だけでは足らんのや。それらは定型文としても出てくるからな（一部の板では
-// 投稿者の名前が 警備員[Lv.x] として映されるんや）。せやからレベル不足の
-// シグナルが一緒に無かったらあかんのや。せんかったら、そういう板での無関係なエラー
-// （例えば 連投規制 や）がレベル問題として誤ってラベルされてまうんやで。
+// isGuardLevelError は、エラーページがどんぐりの警備員レベルを問題にしているかどうかを返す。
+// どんぐり/警備員 という素の言葉だけでは不十分である。それらは定型文としても出てくるためである（一部の板では
+// 投稿者の名前が 警備員[Lv.x] として表示される）。したがってレベル不足の
+// シグナルが併記されている必要がある。そうでなければ、そのような板での無関係なエラー
+// （例えば連投規制）がレベル問題として誤分類されてしまう。
 func isGuardLevelError(text string) bool {
 	if !strings.Contains(text, "どんぐり") && !strings.Contains(text, "警備員") {
 		return false

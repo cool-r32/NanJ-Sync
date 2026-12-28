@@ -36,7 +36,7 @@ func newBoardTestServer(t *testing.T) *Server {
 		{Key: "100", Title: "viewer thread", Count: 5},
 		{Key: "200", Title: "brand new thread", Count: 42},
 	}}
-	seedViewerThread(t, srv) // .../board/100/ をお気に入りに登録するで
+	seedViewerThread(t, srv) // .../board/100/ をお気に入りに登録する
 	return srv
 }
 
@@ -56,8 +56,8 @@ func TestHandleBoardPageMarksRegisteredAndOffersAdd(t *testing.T) {
 		t.Fatal("board page should name the board and host")
 	}
 	// seed 済みのお気に入り（キー 100）は登録済みとマークされて viewer へ
-	// リンクするで。知らんスレ（キー 200）には、その正規 URL・タイトル・
-	// レス数を運ぶ追加フォームが付くんや。
+	// リンクする。未登録スレ（キー 200）には、その正規 URL・タイトル・
+	// レス数を運ぶ追加フォームが付く。
 	if !strings.Contains(body, "登録済み") {
 		t.Fatal("registered thread should carry the 登録済み badge")
 	}
@@ -75,9 +75,9 @@ func TestHandleBoardPageMarksRegisteredAndOffersAdd(t *testing.T) {
 	}
 }
 
-// subject のタイトルは信頼できん 5ch 文字列や：板ページは
+// subject のタイトルは信頼できない 5ch 文字列である：板ページは
 // テキストとしても、追加フォームの hidden タイトルフィールドの中でも
-// エスケープして描かなあかんのや（属性ブレイクアウトはあかん）。
+// エスケープして描画する必要がある（属性ブレイクアウトは不可）。
 func TestHandleBoardPageEscapesSubjectTitles(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -176,8 +176,8 @@ func TestHandleAddThreadRegistersProtectedFavorite(t *testing.T) {
 		t.Fatal("thread added from the board page must be protected until a client adopts it")
 	}
 
-	// 2回目の同一 POST は登録済みやでと報告されて、
-	// 何も変わらへんのや。
+	// 2回目の同一 POST は登録済みと報告され、
+	// 何も変わらない。
 	rec2 := httptest.NewRecorder()
 	req2 := httptest.NewRequest(http.MethodPost, "/threads/add", strings.NewReader(form.Encode()))
 	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -218,11 +218,11 @@ func TestHandleAddThreadRejectsNonThreadURL(t *testing.T) {
 	}
 }
 
-// (e) 本番経路で端から端までや：サーバーで追加したスレが、
+// (e) 本番経路でエンドツーエンド：サーバーで追加したスレが、
 // 次の legacy /api/sync 応答に payload と state "a" 付きで
-// 出てくるんや — その同期が普通の変更同期
+// 出てくる — その同期が普通の変更同期
 // （sync_number は非ゼロ、削除同期 ON）で、そのリクエストが
-// 新しいスレに触れとらんくても一緒やで。
+// 新しいスレに触れていなくても同様。
 func TestAddedThreadDeliveredInLegacySyncResponse(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -252,7 +252,7 @@ func TestAddedThreadDeliveredInLegacySyncResponse(t *testing.T) {
 </sync2ch_request>`
 	}
 
-	post(syncBody("0", "2")) // seed や：クライアントが持っとるのはスレ A だけや
+	post(syncBody("0", "2")) // seed：クライアントが持っているのはスレ A だけ
 
 	if err := st.SetDeletionSyncEnabled(ctx, "user", true); err != nil {
 		t.Fatalf("SetDeletionSyncEnabled: %v", err)
@@ -261,8 +261,8 @@ func TestAddedThreadDeliveredInLegacySyncResponse(t *testing.T) {
 		t.Fatalf("AddThread: %v", err)
 	}
 
-	// クライアントからの普通の変更同期や。追加されたスレのことは
-	// 一回も聞いたことあらへんのや。
+	// クライアントからの普通の変更同期。追加されたスレのことは
+	// 一度も要求したことがない。
 	response := post(syncBody("1", "3"))
 	for _, want := range []string{
 		`url="` + boardThreadNew + `"`,
@@ -276,8 +276,8 @@ func TestAddedThreadDeliveredInLegacySyncResponse(t *testing.T) {
 		}
 	}
 
-	// それと、追加されたスレは保存されたままやなあかんのや（その同期で
-	// ゴミ箱送りにされたらあかんのや）。
+	// また、追加されたスレは保存されたままにする必要がある（その同期で
+	// ゴミ箱送りにしてはならない）。
 	if _, found, err := st.GetThread(ctx, "user", boardThreadNew); err != nil || !found {
 		t.Fatalf("added thread after sync: found=%v err=%v", found, err)
 	}
@@ -290,8 +290,8 @@ func TestAddedThreadDeliveredInLegacySyncResponse(t *testing.T) {
 	}
 }
 
-// お気に入りリストは、導出できるスレ行をその板ページへリンクするで。
-// URL に read.cgi の形があらへん行には板リンクは付かへんのや。
+// お気に入りリストは、導出できるスレ行をその板ページへリンクする。
+// URL に read.cgi の形がない行には板リンクは付かない。
 func TestAdminPageShowsBoardLinks(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })

@@ -16,19 +16,19 @@ import (
 )
 
 const (
-	// summarizeTimeoutUnread は未読要約ジョブ1回あたりの全体タイムアウトや。
+	// summarizeTimeoutUnread は未読要約ジョブ1回あたりの全体タイムアウト。
 	summarizeTimeoutUnread = 120 * time.Second
-	// summarizeTimeoutAll は全体要約ジョブ1回あたりの全体タイムアウトや。
+	// summarizeTimeoutAll は全体要約ジョブ1回あたりの全体タイムアウト。
 	summarizeTimeoutAll = 600 * time.Second
-	// summarizeMaxPosts は要約対象に含める未読レスの上限件数や
+	// summarizeMaxPosts は要約対象に含める未読レスの上限件数
 	// （超過時は新しい方を優先して古い方を落とす）。
 	summarizeMaxPosts = 200
-	// summarizeMaxPerUser / summarizeMaxGlobal は同時実行ジョブ上限や。
+	// summarizeMaxPerUser / summarizeMaxGlobal は同時実行ジョブ上限。
 	summarizeMaxPerUser = 1
 	summarizeMaxGlobal  = 2
-	// summarizeJobTTL は完了済みジョブのメモリ保持期間や。
+	// summarizeJobTTL は完了済みジョブのメモリ保持期間。
 	summarizeJobTTL = 30 * time.Minute
-	// summarizeMaxStoredJobs はメモリ上に保持するジョブ総数の上限や。
+	// summarizeMaxStoredJobs はメモリ上に保持するジョブ総数の上限。
 	summarizeMaxStoredJobs = 100
 )
 
@@ -69,8 +69,8 @@ type summarizeStatusResponse struct {
 	Truncated   bool   `json:"truncated"`
 }
 
-// SetLLMService は AI 要約用の LLM クライアントを配線するで。
-// nil のときは要約機能自体が無効（ボタンも出えへん）。
+// SetLLMService は AI 要約用の LLM クライアントを配線する。
+// nil のときは要約機能自体が無効（ボタンも表示されない）。
 func (s *Server) SetLLMService(client *llm.Client) {
 	if client == nil {
 		s.llm = nil

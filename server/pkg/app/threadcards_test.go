@@ -11,8 +11,8 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// スレ一覧と未読表示は同じカードで描くで。片方だけ表のままやったり、
-// 片方だけ編集・削除が無かったりしたら、ここで落ちるんや。
+// スレ一覧と未読表示は同じカードで描画する。片方だけ表のままだったり、
+// 片方だけ編集・削除が無かったりすると、ここで失敗する。
 func seedCardThreads(t *testing.T, srv *Server) string {
 	t.Helper()
 	egg := "https://egg.5ch.io/test/read.cgi/"
@@ -50,14 +50,14 @@ func TestThreadCardSharedBetweenListAndUnread(t *testing.T) {
 	srv.dat = stubDatFetcher{result: sampleDatResult()}
 
 	list := getAdminBody(t, srv)
-	// 表はもうあらへん：ソートバー + カードや。
+	// 表はもうない：ソートバー + カード。
 	for _, gone := range []string{`id="threads-table"`, `th class="sortable"`, `<table id=`} {
 		if strings.Contains(list, gone) {
 			t.Errorf("admin page still carries table markup %q", gone)
 		}
 	}
 
-	// 両ページに共通で要るカードの部品や。
+	// 両ページに共通で必要なカードの部品。
 	want := []string{
 		`class="sort-bar"`,
 		`data-sort-key="default"`,
@@ -101,7 +101,7 @@ func TestThreadCardSharedBetweenListAndUnread(t *testing.T) {
 	if !strings.Contains(unread, "スレA") {
 		t.Errorf("unread mode should list スレA")
 	}
-	// 未読一覧にも編集トグルと CSRF 入りのフォームがあるで。
+	// 未読一覧にも編集トグルと CSRF 入りのフォームがある。
 	if !strings.Contains(unread, `onclick="toggleEdit(this)"`) {
 		t.Errorf("unread mode should have the edit toggle")
 	}
@@ -111,8 +111,8 @@ func TestThreadCardSharedBetweenListAndUnread(t *testing.T) {
 	if !strings.Contains(unread, `<option value=""`) {
 		t.Errorf("unread mode folder select should list 未分類")
 	}
-	// 未読表示にもページ単位の機能が付くで：DAT落ちチェックも
-	// 新着チェックボタンも、スレ一覧と完全に同じや。
+	// 未読表示にもページ単位の機能が付く：DAT落ちチェックも
+	// 新着チェックボタンも、スレ一覧と完全に同じ。
 	for _, want := range []string{`name="show_archived"`, `新着チェックやで`} {
 		if !strings.Contains(unread, want) {
 			t.Errorf("unread mode should carry page-level feature %q", want)
@@ -120,7 +120,7 @@ func TestThreadCardSharedBetweenListAndUnread(t *testing.T) {
 	}
 }
 
-// カードはソートに要る値を全部 data-* に載せるで。
+// カードはソートに必要な値をすべて data-* に載せる。
 func TestThreadCardCarriesSortData(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -145,7 +145,7 @@ func TestThreadCardCarriesSortData(t *testing.T) {
 	}
 }
 
-// 未読表示もフォルダ分けで出すで：名前付きフォルダが先、未分類が後や。
+// 未読表示もフォルダ分けで出す：名前付きフォルダが先、未分類が後。
 func TestUnreadPageGroupsByFolder(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -189,7 +189,7 @@ func TestUnreadPageGroupsByFolder(t *testing.T) {
 	}
 }
 
-// 未読のある DAT落ちスレは、未読表示でもバッジが出るで。
+// 未読のある DAT落ちスレは、未読表示でもバッジが出る。
 func TestUnreadPageCardShowsArchivedBadge(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })

@@ -1,10 +1,10 @@
-// Package llm は OpenAI 互換 chat completions API へ接続する専用クライアントや。
+// Package llm は OpenAI 互換 chat completions API へ接続する専用クライアント。
 //
 // 既存の safehttp はプライベート IP を全遮断するため、自宅 LAN 上のローカル
-// LLM へは到達できへん。ここでは安全条件を「管理者が環境変数 LLM_BASE_URL
+// LLM へは到達できない。ここでは安全条件を「管理者が環境変数 LLM_BASE_URL
 // で指定したホスト（実効ポート含む）のみ許可・他ホストへのリダイレクト禁止・
-// プロキシ環境変数無効」に絞って専用トランスポートを組み立てるで。
-// safehttp の AllowPrivate は一切使わへん。
+// プロキシ環境変数無効」に絞って専用トランスポートを組み立てる。
+// safehttp の AllowPrivate は一切使わない。
 package llm
 
 import (
@@ -25,23 +25,23 @@ import (
 )
 
 const (
-	// DefaultTimeout は未読要約での LLM 呼び出し1回の既定タイムアウト上限や。
+	// DefaultTimeout は未読要約での LLM 呼び出し1回の既定タイムアウト上限。
 	DefaultTimeout = 120 * time.Second
-	// DefaultAllTimeout は全体要約での LLM 呼び出し1回の既定タイムアウト上限や。
+	// DefaultAllTimeout は全体要約での LLM 呼び出し1回の既定タイムアウト上限。
 	DefaultAllTimeout = 600 * time.Second
-	// MaxResponseBytes は LLM 応答ボディの読み取り上限や。
+	// MaxResponseBytes は LLM 応答ボディの読み取り上限。
 	MaxResponseBytes = 2 << 20
-	// MaxPostBodyRunes は1レスあたりの本文上限や（長文コピペ等で
-	// コンテキストを食い潰さへんための切り詰め上限）。
+	// MaxPostBodyRunes は1レスあたりの本文上限（長文コピペ等で
+	// コンテキストを食い潰さないための切り詰め上限）。
 	MaxPostBodyRunes = 2000
-	// maxRedirects は同一ホスト内でのリダイレクト許容回数や。
+	// maxRedirects は同一ホスト内でのリダイレクト許容回数。
 	maxRedirects = 3
 )
 
-// ErrBlockedDestination は許可ホスト外や不正スキームへの接続・リダイレクトを拒否したときのエラーや。
+// ErrBlockedDestination は許可ホスト外や不正スキームへの接続・リダイレクトを拒否したときのエラー。
 var ErrBlockedDestination = errors.New("llm: blocked destination")
 
-// Config は LLM クライアントの接続設定や。
+// Config は LLM クライアントの接続設定。
 type Config struct {
 	BaseURL string
 	APIKey  string
@@ -49,24 +49,24 @@ type Config struct {
 	Timeout time.Duration
 }
 
-// PostInput は要約対象レス1件分のプレーンテキスト表現や。
+// PostInput は要約対象レス1件分のプレーンテキスト表現。
 type PostInput struct {
 	Number int
 	Name   string
 	Body   string
 }
 
-// SummarizeMode は要約対象の範囲を表すモードや。
+// SummarizeMode は要約対象の範囲を表すモード。
 type SummarizeMode string
 
 const (
-	// SummarizeModeUnread は未読分だけを要約するモードや（既定）。
+	// SummarizeModeUnread は未読分だけを要約するモード（既定）。
 	SummarizeModeUnread SummarizeMode = "unread"
-	// SummarizeModeAll はスレ全体（先頭から末尾まで）を要約するモードや。
+	// SummarizeModeAll はスレ全体（先頭から末尾まで）を要約するモード。
 	SummarizeModeAll SummarizeMode = "all"
 )
 
-// NormalizeSummarizeMode は未指定（空文字）を未読モードに正規化するで。
+// NormalizeSummarizeMode は未指定（空文字）を未読モードに正規化する。
 func NormalizeSummarizeMode(mode SummarizeMode) SummarizeMode {
 	if mode == SummarizeModeAll {
 		return SummarizeModeAll
@@ -74,7 +74,7 @@ func NormalizeSummarizeMode(mode SummarizeMode) SummarizeMode {
 	return SummarizeModeUnread
 }
 
-// DefaultTimeoutForMode は要約モードに応じた既定タイムアウトを返すで。
+// DefaultTimeoutForMode は要約モードに応じた既定タイムアウトを返す。
 func DefaultTimeoutForMode(mode SummarizeMode) time.Duration {
 	if NormalizeSummarizeMode(mode) == SummarizeModeAll {
 		return DefaultAllTimeout
@@ -82,14 +82,14 @@ func DefaultTimeoutForMode(mode SummarizeMode) time.Duration {
 	return DefaultTimeout
 }
 
-// SummarizeInput は要約リクエストの入力や。
+// SummarizeInput は要約リクエストの入力。
 type SummarizeInput struct {
 	ThreadTitle string
 	Mode        SummarizeMode
 	Posts       []PostInput
 }
 
-// Client は管理者が設定した単一ホストの OpenAI 互換 API にだけ接続するクライアントや。
+// Client は管理者が設定した単一ホストの OpenAI 互換 API にだけ接続するクライアント。
 type Client struct {
 	endpoint *url.URL
 	apiKey   string
@@ -98,7 +98,7 @@ type Client struct {
 	http     *http.Client
 }
 
-// NewClient は Config から専用クライアントを組み立てるで。
+// NewClient は Config から専用クライアントを組み立てる。
 // BaseURL が空のときは (nil, nil) を返す（機能無効扱い）。
 func NewClient(cfg Config) (*Client, error) {
 	rawBase := strings.TrimSpace(cfg.BaseURL)
@@ -127,12 +127,12 @@ func NewClient(cfg Config) (*Client, error) {
 			Timeout: 10 * time.Second,
 		}).DialContext,
 		TLSHandshakeTimeout: 10 * time.Second,
-		// ローカル LLM の prefill は時間がかかることがあるから、応答ヘッダ待ちは
-		// 個別に切らず全体タイムアウト (context) で制御するで。
+		// ローカル LLM の prefill は時間がかかることがあるため、応答ヘッダ待ちは
+		// 個別に切らず全体タイムアウト (context) で制御する。
 		ResponseHeaderTimeout: 0,
 		IdleConnTimeout:       30 * time.Second,
 		MaxIdleConns:          4,
-		// プロキシ環境変数は無効化して接続先制限の迂回を防ぐで。
+		// プロキシ環境変数は無効化して接続先制限の迂回を防ぐ。
 		Proxy: nil,
 	}
 
@@ -226,7 +226,7 @@ const (
 	systemPromptAll    = "あなたは掲示板のスレッド全体を要約するアシスタントです。与えられたタイトルとレス群の内容だけを根拠に、日本語で要点を簡潔な箇条書きにまとめてください。主な話題・展開・結論や合意事項があれば整理して示し、推測や創作は避けてください。前置きや挨拶は省き、箇条書きのみを出力してください。"
 )
 
-// SystemPrompt はモードに応じたシステムプロンプトを返すで。
+// SystemPrompt はモードに応じたシステムプロンプトを返す。
 func SystemPrompt(mode SummarizeMode) string {
 	if NormalizeSummarizeMode(mode) == SummarizeModeAll {
 		return systemPromptAll
@@ -234,7 +234,7 @@ func SystemPrompt(mode SummarizeMode) string {
 	return systemPromptUnread
 }
 
-// BuildUserPrompt はタイトルとレス列から LLM へ渡すユーザープロンプトを作るで。
+// BuildUserPrompt はタイトルとレス列から LLM へ渡すユーザープロンプトを作る。
 func BuildUserPrompt(input SummarizeInput) string {
 	var b strings.Builder
 	b.WriteString("スレッドタイトル: ")
@@ -273,8 +273,8 @@ func truncateRunes(s string, max int) string {
 	return s
 }
 
-// TimeoutForMode はこのクライアントが mode の要約に適用するタイムアウトを返すで。
-// Config.Timeout が正の値で明示指定されとるときはその値を優先し、0 以下（未指定）ならモード別既定値を使うで。
+// TimeoutForMode はこのクライアントが mode の要約に適用するタイムアウトを返す。
+// Config.Timeout が正の値で明示指定されているときはその値を優先し、0 以下（未指定）ならモード別既定値を使う。
 func (c *Client) TimeoutForMode(mode SummarizeMode) time.Duration {
 	if c != nil && c.timeout > 0 {
 		return c.timeout
@@ -282,8 +282,8 @@ func (c *Client) TimeoutForMode(mode SummarizeMode) time.Duration {
 	return DefaultTimeoutForMode(mode)
 }
 
-// Summarize は対象レスを OpenAI 互換 chat completions へ送って要約本文を返すで。
-// 返り値のエラー文言には API キーや LLM 応答本文を含めへん。
+// Summarize は対象レスを OpenAI 互換 chat completions へ送って要約本文を返す。
+// 返り値のエラー文言には API キーや LLM 応答本文を含めない。
 func (c *Client) Summarize(ctx context.Context, input SummarizeInput) (string, error) {
 	if c == nil {
 		return "", errors.New("要約機能が設定されとらんで")

@@ -14,7 +14,7 @@ import (
 )
 
 // jisVariantReplacer は macOS/iOS 等で入力されやすい Unicode 互換文字を
-// JIS/CP932 で表現できる対応文字へ寄せるんや。
+// JIS/CP932 で表現できる対応文字へ寄せる。
 var jisVariantReplacer = strings.NewReplacer(
 	"\u301c", "\uff5e", // 波ダッシュ 〜 -> 全角チルダ ～
 	"\u2014", "\u2015", // EM DASH — -> HORIZONTAL BAR ―
@@ -61,14 +61,14 @@ func encodeFormWith(fields []formField, encode func(string) ([]byte, error)) ([]
 	return buf.Bytes(), nil
 }
 
-// EncodeSJIS は UTF-8 テキストを Shift_JIS（MS932）バイト列へ変換するんやで。
-// Shift_JIS で表現できん文字は HTML 数値文字参照 (&#<codepoint>;) へ変換するで。
+// EncodeSJIS は UTF-8 テキストを Shift_JIS（MS932）バイト列へ変換する。
+// Shift_JIS で表現できない文字は HTML 数値文字参照 (&#<codepoint>;) へ変換する。
 func EncodeSJIS(value string) ([]byte, error) {
 	return encodeWithFallback(japanese.ShiftJIS, value)
 }
 
-// EncodeEUCJP は UTF-8 テキストを EUC-JP バイト列へ変換するんやで。
-// EUC-JP で表現できん文字は HTML 数値文字参照 (&#<codepoint>;) へ変換するで。
+// EncodeEUCJP は UTF-8 テキストを EUC-JP バイト列へ変換する。
+// EUC-JP で表現できない文字は HTML 数値文字参照 (&#<codepoint>;) へ変換する。
 func EncodeEUCJP(value string) ([]byte, error) {
 	return encodeWithFallback(japanese.EUCJP, value)
 }
@@ -104,7 +104,7 @@ var (
 	whitespacePattern = regexp.MustCompile(`\s+`)
 )
 
-// visibleText は HTML ページをその可視テキストへ落とすんやで。
+// visibleText は HTML ページをその可視テキストへ変換する。
 func visibleText(page string) string {
 	text := tagPattern.ReplaceAllString(page, " ")
 	text = html.UnescapeString(text)

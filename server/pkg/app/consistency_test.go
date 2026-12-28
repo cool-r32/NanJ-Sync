@@ -11,13 +11,13 @@ import (
 	"github.com/romtenma/monasync/pkg/config"
 )
 
-// 統一性レビュー（2026-12-20、F1〜F16）の回帰テストや。
+// 統一性レビュー（2026-12-20、F1〜F16）の回帰テスト。
 // 既存テスト（topbar_test.go 等）と同じ流儀で、themeStyleHTML
 // 断片の文字列と、ハンドラの描画 HTML で確かめる。
 
 // F2: 灰テーマの「戻すで」（B”'）の地は灰パレットのグレー
 // （--panel-light）にする。light のティール tint と dark の
-// ティール tint は変えへん。
+// ティール tint は変えない。
 func TestConsistencyHaiRestoreIsPanelLight(t *testing.T) {
 	if !hasTopbarRule(`html[data-theme="hai"] button.restore`, "background: var(--panel-light);") {
 		t.Errorf("hai button.restore should be overridden to var(--panel-light) (consistency F2)")

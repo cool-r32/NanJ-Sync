@@ -6,21 +6,21 @@ import (
 )
 
 // render_headless_review_test.go は頭無し URL リンク化
-// （WishList 09）に対する二周目レビューのプローブを保持しとるで。
-// 最初の実装のパターンは頭無し形式にどこでもマッチしたんや、
-// 別のスキームの中も含めてな："ftp://host/file" は "f" と、
+// （WishList 09）に対する二周目レビューのプローブを保持している。
+// 最初の実装のパターンは、別のスキームの中も含めて
+// 頭無し形式にどこでもマッチしていた："ftp://host/file" は "f" と、
 // http://host/file を指す "tp://host/file" というラベルの
-// リンクとして出てきたんや — 投稿者が書いたことの無いリンクで、
-// 意図したことの無いスキームへのやつや。頭無し形式は今は
-// トークンを開始せなあかんのや。
+// リンクとして出てきた — 投稿者が書いたことのないリンクで、
+// 意図したことのないスキームへのものである。頭無し形式は今は
+// トークンを開始しなければならない。
 
 func TestReviewHeadlessURLInsideAnotherSchemeStaysText(t *testing.T) {
 	for _, body := range []string{
 		"ftp://example.com/file を見て",
 		"smtp://mail.example.com まで",
 		"see ftp://example.com/file end",
-		// 英字や数字にくっついとっても、頭無し形式はそれ自身の
-		// トークンやあらへん。
+		// 英字や数字にくっついていても、頭無し形式はそれ自身の
+		// トークンではない。
 		"xttp://example.com",
 		"1ttp://example.com",
 	} {
@@ -35,17 +35,17 @@ func TestReviewHeadlessURLTokenBoundaries(t *testing.T) {
 		body string
 		want string
 	}{
-		// 日本語文字にくっついとるのは一般的な本物の形で、
-		// それでもリンク化されるんや。
+		// 日本語文字にくっついているのは一般的な本物の形であり、
+		// それでもリンク化される。
 		{"あttp://example.com",
 			`あ<a href="http://example.com" rel="noopener noreferrer" target="_blank">ttp://example.com</a>`},
 		// 文末の 。 が直前にある場合は、境界ルーンとしてリンクの
-		// 外に残るで。
+		// 外に残る。
 		{"見て。ttp://example.com/page",
 			`見て。<a href="http://example.com/page" rel="noopener noreferrer" target="_blank">ttp://example.com/page</a>`},
-		// >>N ジャンプリンクの直後にある頭無し URL や：アンカーの
-		// 閉じる ">" が境界ルーンで、再出力されるから、ジャンプ
-		// リンクは無事に生き残るんや。
+		// >>N ジャンプリンクの直後にある頭無し URL：アンカーの
+		// 閉じる ">" が境界ルーンで、再出力されるため、ジャンプ
+		// リンクは無事に生き残る。
 		{"&gt;&gt;12ttp://example.com/a",
 			`<a href="#res12">&gt;&gt;12</a><a href="http://example.com/a" rel="noopener noreferrer" target="_blank">ttp://example.com/a</a>`},
 	}

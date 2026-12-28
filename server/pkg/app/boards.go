@@ -11,25 +11,25 @@ import (
 	"github.com/romtenma/monasync/pkg/store"
 )
 
-// boardIndexEntry は板一覧の1板分や: 板の正体は既存の板
-// 機能がスレ URL から導くもの (read.cgi の板セグメントと
+// boardIndexEntry は板一覧の1板分: 板の識別子は既存の板
+// 機能がスレ URL から導出するもの (read.cgi の板セグメントと
 // ホスト) で、その板の代表お気に入り (板ページへはその板の
-// どれかのスレ経由で /board?from= として行く) と、その板の
-// 保存済みスレ全体のお気に入り数/未読数を持つで
+// いずれかのスレ経由で /board?from= として遷移する) と、その板の
+// 保存済みスレ全体のお気に入り数/未読数を持つ。
 type boardIndexEntry struct {
 	Board   string
 	Host    string
-	From    string // この板の代表スレ URL や
+	From    string // この板の代表スレ URL
 	Threads int
 	Unread  int64
 }
 
-// aggregateBoards はお気に入りリストを板ごとに畳むやつや。
-// URL が read.cgi の形をしとらんスレは板を導けんから飛ばす。
-// お気に入りリストがそういう行に板リンクを出さへんのと
-// まったく同じや。板の代表スレは渡された順の最初のもん
-// (ハンドラは表示順を渡すから選択は決定的や) で、結果は
-// 板名、それからホストでソートするで
+// aggregateBoards はお気に入りリストを板ごとに集約する。
+// URL が read.cgi の形式でないスレは板を導出できないため飛ばす。
+// お気に入りリストがそのような行に板リンクを出さないのと
+// まったく同じ挙動である。板の代表スレは渡された順の最初のもの
+// (ハンドラは表示順を渡すため選択は決定的) で、結果は
+// 板名、次にホストでソートする。
 func aggregateBoards(threads []store.ThreadRecord) []boardIndexEntry {
 	index := make(map[string]int)
 	boards := make([]boardIndexEntry, 0)
@@ -84,9 +84,9 @@ func buildBoardsPageTemplate() string {
 }
 
 // handleBoardsPage はお気に入りに出てくる板の一覧を出す
-// やつや (GET /boards)。各板は既存の /board ページへ
-// リンクしとる。他のリスト系ページと同じで store の
-// ライブビューやし no-store で出すで
+// (GET /boards)。各板は既存の /board ページへ
+// リンクする。他のリスト系ページと同じく store の
+// ライブビューであり no-store で返す。
 func (s *Server) handleBoardsPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)

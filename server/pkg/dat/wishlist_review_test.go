@@ -1,8 +1,8 @@
 package dat
 
-// 二周目レビューの追加分や（WishList バッチ）：実装のテーブルに
+// 二周目レビューの追加分（WishList バッチ）：実装のテーブルに
 // 無かったヘッダ分解のエッジ形式と、メニュー URL 変更の失敗
-// セマンティクスやで（WishList 04）。
+// セマンティクス（WishList 04）。
 
 import (
 	"context"
@@ -18,33 +18,33 @@ func TestSplitHeaderEdgeForms(t *testing.T) {
 		watchoi string
 	}{
 		{
-			// 半角マーカーに全角 W サフィックスや。
+			// 半角マーカーに全角 W サフィックス。
 			date:    "2026/12/03(木) 20:15:30.12 ﾜｯﾁｮｲＷ ab12-cd34",
 			watchoi: "ab12-cd34",
 		},
 		{
-			// W サフィックスが全く無いんや。
+			// W サフィックスが全く無い。
 			date:    "2026/12/03(木) 20:15:30.12 ﾜｯﾁｮｲ ab12-cd34",
 			watchoi: "ab12-cd34",
 		},
 		{
-			// 3セグメントのワッチョイコードは丸ごと取られるで。
+			// 3セグメントのワッチョイコードは丸ごと取られる。
 			date:    "2026/12/03(木) 20:15:30.12 ﾜｯﾁｮｲW ab12-cd34-ef56",
 			watchoi: "ab12-cd34-ef56",
 		},
 		{
-			// ID の前にワッチョイや：両方とも抽出されるで。
+			// ID の前にワッチョイ：両方とも抽出される。
 			date:    "2026/12/03(木) 20:15:30.12 ﾜｯﾁｮｲW ab12-cd34 ID:AbCdEf12",
 			id:      "AbCdEf12",
 			watchoi: "ab12-cd34",
 		},
 		{
-			// ワッチョイコードの後のトークンはその外に残るで。
+			// ワッチョイコードの後のトークンはその外に残る。
 			date:    "2026/12/03(木) 20:15:30.12 ﾜｯﾁｮｲW ab12-cd34 BE:12345",
 			watchoi: "ab12-cd34",
 		},
 		{
-			// フィールドの中に識別子だけや。
+			// フィールドの中に識別子だけ。
 			date: "ID:AbCdEf12",
 			id:   "AbCdEf12",
 		},
@@ -56,18 +56,18 @@ func TestSplitHeaderEdgeForms(t *testing.T) {
 				tc.date, parts.ID, parts.Watchoi, tc.id, tc.watchoi)
 		}
 	}
-	// 末尾の BE トークンは Main に生き残るんや；ワッチョイコードは
-	// そこに漏れへんで。
+	// 末尾の BE トークンは Main に生き残る；ワッチョイコードは
+	// そこに漏れない。
 	parts := SplitHeader("2026/12/03(木) 20:15:30.12 ﾜｯﾁｮｲW ab12-cd34 BE:12345")
 	if parts.Main != "2026/12/03(木) 20:15:30.12 BE:12345" {
 		t.Errorf("Main = %q, want the date and BE token only", parts.Main)
 	}
 }
 
-// WishList 04 の失敗セマンティクスや：メニュー URL が届かへん
-// やつに変更された後も、解決は古いキャッシュ済みメニュー
-// （変更前のコピー）から動き続けるんや — 壊れた設定は古い
-// 挙動に劣化するで、解決無しには絶対にならへん。
+// WishList 04 の失敗セマンティクス：メニュー URL が届かない
+// ものに変更された後も、解決は古いキャッシュ済みメニュー
+// （変更前のコピー）から動き続ける — 壊れた設定は古い
+// 挙動に劣化し、解決無しには絶対にならない。
 func TestMenuURLChangeToDeadFallsBackToStale(t *testing.T) {
 	cache := openTestCache(t)
 	serve := func(w http.ResponseWriter, r *http.Request) {
@@ -90,22 +90,22 @@ func TestMenuURLChangeToDeadFallsBackToStale(t *testing.T) {
 	svc.Fetcher.Client = &http.Client{}
 	svc.Fetcher.MenuURL = menuSrv.URL
 
-	// board を1回解決するで：これはメニューをキャッシュするんや
-	// （ほんで board の移転は覚えるけど、board2 のは覚えへん）。
+	// board を1回解決する：これはメニューをキャッシュする
+	// （そして board の移転は覚えるが、board2 のものは覚えない）。
 	if _, err := svc.Fetch(context.Background(), oldSrv.URL+"/test/read.cgi/board/1234567890/"); err != nil {
 		t.Fatalf("first Fetch: %v", err)
 	}
 
-	// デフォルトメニューは今や死んだやつを指して、キャッシュコピーは
-	// TTL を過ぎとるんや：更新は失敗して、古いメニューはそれでも
-	// board2 を解決せなあかん。そいつには覚えた移転があらへんのや。
+	// デフォルトメニューは今や死んだものを指し、キャッシュコピーは
+	// TTL を過ぎている：更新は失敗し、古いメニューはそれでも
+	// board2 を解決しなければならない。それには覚えた移転がない。
 	deadSrv, _ := moveTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "nope", http.StatusInternalServerError)
 	})
 	svc.Fetcher.MenuURL = deadSrv.URL
-	// WishList 10 の機械的な適応や：単一の menuFetchedAt
+	// WishList 10 の機械的な適応：単一の menuFetchedAt
 	// フィールドは、メニューの URL に対する URL ごとキャッシュ
-	// エントリになったんや。
+	// エントリになった。
 	svc.Fetcher.moveMu.Lock()
 	svc.Fetcher.menus[menuSrv.URL].fetchedAt = time.Now().Add(-2 * DefaultMenuTTL)
 	svc.Fetcher.moveMu.Unlock()

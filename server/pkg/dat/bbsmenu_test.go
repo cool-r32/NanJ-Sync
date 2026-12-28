@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// moveTestServer はリクエストを数える httptest サーバや。
+// moveTestServer はリクエストを数える httptest サーバ。
 func moveTestServer(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *atomic.Int64) {
 	t.Helper()
 	var hits atomic.Int64
@@ -30,8 +30,8 @@ func moveTestServer(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *
 const moveTestDAT = "名無し<>sage<>2026/12/04(金) 20:15:30 ID:aaaa<>引っ越した先の本文<>移転スレ\n"
 
 // menuServer は板 → ベース URL ペアから組み立てた bbsmenu.html を
-// 配信するやつや。本物のファイルの形でな（カテゴリヘッダ、
-// 引用符無し HREF、SJIS や）。
+// 配信する。本物のファイルの形（カテゴリヘッダ、
+// 引用符無し HREF、SJIS）。
 func menuServer(t *testing.T, pairs ...[2]string) (*httptest.Server, *atomic.Int64) {
 	t.Helper()
 	var body strings.Builder
@@ -47,10 +47,10 @@ func menuServer(t *testing.T, pairs ...[2]string) (*httptest.Server, *atomic.Int
 }
 
 func TestParseBBSMenuRealisticShape(t *testing.T) {
-	// 本物のメニューの形や：カテゴリヘッダ、だいたい引用符無しの
-	// 板リンク、最後に BBSPINK セクション — ほんでファイルが運ぶ
+	// 本物のメニューの形：カテゴリヘッダ、だいたい引用符無しの
+	// 板リンク、最後に BBSPINK セクション — そしてファイルが運ぶ
 	// 非板リンク（サイトルート、メニュー自身、read.cgi リンク）も
-	// 付いとる、それらは板になったらあかんのや。
+	// 付いており、それらは板になってはならない。
 	raw := toSJIS(t, `<HTML><HEAD><TITLE>BBS MENU</TITLE></HEAD><BODY>
 <font size=2>
 <BR><B>コンピュータ</B><BR>
@@ -117,9 +117,9 @@ func TestFetchResolvesMoveViaMenu(t *testing.T) {
 		t.Fatalf("menu hits = %d, want 1", got)
 	}
 
-	// 2回目の取得や：覚えた移転がそれを真っ直ぐ新しいホストへ
-	// 連れて行くんや — 旧ホストへのリクエスト無し、メニューの
-	// 再取得も無しやで。
+	// 2回目の取得：覚えた移転がそれを真っ直ぐ新しいホストへ
+	// 連れて行く — 旧ホストへのリクエスト無し、メニューの
+	// 再取得も無し。
 	result, err = svc.Fetch(context.Background(), threadURL)
 	if err != nil {
 		t.Fatalf("second Fetch: %v", err)
@@ -184,7 +184,7 @@ func TestFetchMoveFallsBackToBoardRedirect(t *testing.T) {
 		}
 		http.NotFound(w, r)
 	})
-	// メニューはきちんとパースできるけど、この板は載せとらんのや。
+	// メニューはきちんとパースできるが、この板は載せていない。
 	menuSrv, _ := menuServer(t, [2]string{"otherboard", "https://example.com"})
 
 	svc := NewService(cache)
@@ -211,8 +211,8 @@ func TestFetchMoveFallsBackToBoardNotice(t *testing.T) {
 	})
 	oldSrv, _ := moveTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/board/" {
-			// 旧ホスト上の移転告知や。別のホストにある別の板への
-			// おとりリンクが先に付いとるで。
+			// 旧ホスト上の移転告知。別のホストにある別の板への
+			// おとりリンクが先に付いている。
 			_, _ = w.Write(toSJIS(t, `<html><body>この板は移転しました。
 <a href="https://decoy.example/otherboard/">別の板</a>
 <a href="`+newSrv.URL+`/board/">新しい板はこちら</a></body></html>`))
@@ -271,13 +271,13 @@ func TestFetchMoveMenuUnavailableFallsBackCleanly(t *testing.T) {
 	svc.Fetcher.MenuURL = menuSrv.URL
 	threadURL := oldSrv.URL + "/test/read.cgi/board/1234567890/"
 
-	// メニュー無し、板トップの答えも無しや：従来の ErrNotFound やで。
+	// メニュー無し、板トップの答えも無し：従来の ErrNotFound。
 	_, err := svc.Fetch(context.Background(), threadURL)
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
-	// 直後の2回目の死んだスレ表示がメニューを叩き続けたら
-	// あかんのや：失敗した試行はレート制限されとるで。
+	// 直後の2回目の死んだスレ表示がメニューを叩き続けては
+	// ならない：失敗した試行はレート制限されている。
 	_, err = svc.Fetch(context.Background(), threadURL)
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second err = %v, want ErrNotFound", err)
@@ -340,9 +340,9 @@ func TestFetchMoveStaleMenuUsedWhenRefreshFails(t *testing.T) {
 	svc := NewService(cache)
 	svc.Fetcher.Client = &http.Client{}
 	svc.Fetcher.MenuURL = menuSrv.URL
-	// ナノ秒 TTL で全キャッシュコピーが即座に古くなるんや、
-	// やから2回目の解決は更新を試みなあかん — ほんで失敗したら
-	// 古いメニューにフォールバックするで。
+	// ナノ秒 TTL で全キャッシュコピーが即座に古くなるため、
+	// 2回目の解決は更新を試みる必要がある — そして失敗したら
+	// 古いメニューにフォールバックする。
 	svc.Fetcher.MenuTTL = time.Nanosecond
 
 	if _, err := svc.Fetch(context.Background(), oldSrv.URL+"/test/read.cgi/board/1111111111/"); err != nil {
@@ -387,8 +387,8 @@ func TestFetchReResolvesWhenRememberedMoveDies(t *testing.T) {
 		}
 		http.NotFound(w, r)
 	})
-	// メニューは中間ホストを指し続けるんや（2回目の移転に
-	// 遅れとる）；最終ホームを知っとるのは古い板トップだけや。
+	// メニューは中間ホストを指し続ける（2回目の移転に
+	// 遅れている）；最終ホームを知っているのは古い板トップだけである。
 	menuSrv, _ := moveTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(toSJIS(t, "<HTML><BODY><font size=2><A HREF="+midSrv.URL+"/board/>板</A></font></BODY></HTML>"))
 	})
@@ -402,9 +402,9 @@ func TestFetchReResolvesWhenRememberedMoveDies(t *testing.T) {
 		t.Fatalf("first Fetch: %v", err)
 	}
 
-	// 覚えたホストが死ぬんや；板は先へ移転してもうた。次の
-	// 取得は死んだ記憶を忘れて、メニューの古い答え（ちょうど
-	// 失敗したホスト）を拒否して、板トップを追わなあかんのや。
+	// 覚えたホストが死に、板は先へ移転してしまった。次の
+	// 取得は死んだ記憶を忘れ、メニューの古い答え（ちょうど
+	// 失敗したホスト）を拒否し、板トップを追わなければならない。
 	midDown.Store(true)
 	boardTopMoved.Store(true)
 	result, err := svc.Fetch(context.Background(), threadURL)
@@ -449,17 +449,17 @@ func TestFetchSubjectResolvesMove(t *testing.T) {
 	}
 }
 
-// --- 二周目レビューで追加された回帰テストや ----------
+// --- 二周目レビューで追加された回帰テスト ----------
 //
 // 最初の実装は、解決された新しいホームでキャッシュエントリを
-// 再生して、メニューの板を名前だけでマッチさせとったんや。両方とも
-// 間違いやと測定されたで（二周目レビューで発覚）；下のテストは修正された挙動を
-// 固定するもんや。
+// 再生し、メニューの板を名前だけでマッチさせていた。両方とも
+// 間違いであると測定された（二周目レビューで発覚）；下のテストは修正された挙動を
+// 固定する。
 
-// condDAT は If-Modified-Since を先に尊重して（ファイルが
-// バリデータより新しくなかったら 304）、Range を次に尊重する
-// （206 差分）DAT エンドポイントや — 本物の 5ch サーバが適用する
-// 順番やで。
+// condDAT は If-Modified-Since を先に尊重し（ファイルが
+// バリデータより新しくなければ 304）、Range を次に尊重する
+// （206 差分）DAT エンドポイント — 本物の 5ch サーバが適用する
+// 順番である。
 type condDAT struct {
 	body atomic.Value // []byte
 	lm   atomic.Value // time.Time
@@ -495,11 +495,11 @@ const reviewPost1 = "名無し<>sage<>2026/12/04(金) 20:15:30 ID:aaaa<>1つ目<
 const reviewPost2 = "名無し<>sage<>2026/12/04(金) 20:16:30 ID:bbbb<>2つ目<>スレタイ\n"
 
 // 解決されたホームでの最初の取得は、旧ホームの
-// If-Modified-Since を再生したらあかんのや：ここでは新しい
-// ホームのファイルはキャッシュ済みバリデータより古いけど
-// （移転中の時計ずれ / スプリットブレインや）、レスは多く
-// 運んどるんや、やから IMS を尊重するサーバは偽の 304 を
-// 答えて、古い1レスのキャッシュが現在のものとして出てまうで。
+// If-Modified-Since を再生してはならない：ここでは新しい
+// ホームのファイルはキャッシュ済みバリデータより古いものの
+// （移転中の時計ずれ / スプリットブレイン）、レスは多く
+// 運んでいるため、IMS を尊重するサーバは偽の 304 を
+// 返し、古い1レスのキャッシュが現在のものとして出てしまう。
 func TestFetchResolvedFetchIgnoresOldHomeValidators(t *testing.T) {
 	cache := openTestCache(t)
 	newDAT := &condDAT{}
@@ -536,9 +536,9 @@ func TestFetchResolvedFetchIgnoresOldHomeValidators(t *testing.T) {
 }
 
 // 旧ホームでアーカイブされたスレ（キャッシュのソース=oyster）は、
-// 新しい方では現行かもしれんのや。解決のリトライは oyster の
-// 近道を持ち越したらあかん：新しいホームのアーカイブ（404）から
-// 始めたら、現行 DAT を丸ごと見逃してまうで。
+// 新しい方では現行かもしれない。解決のリトライは oyster の
+// 近道を持ち越してはならない：新しいホームのアーカイブ（404）から
+// 始めると、現行 DAT を丸ごと見逃してしまう。
 func TestFetchResolvedFetchIgnoresOysterShortcut(t *testing.T) {
 	cache := openTestCache(t)
 	newSrv, _ := moveTestServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -572,10 +572,10 @@ func TestFetchResolvedFetchIgnoresOysterShortcut(t *testing.T) {
 }
 
 // hostRouter は偽の公開ホスト名をローカルのテストバックエンドに
-// ダイヤルするやつや。最長のホスト名サフィックスで選ぶんや、
+// ダイヤルする。最長のホスト名サフィックスで選び、
 // テストが 127.0.0.1 ポートの代わりに本物のドメインの形
-// （5ch.io / 5ch.net / bbspink.com）を使えるようにな — ドメインの
-// 同一性こそが、ネットワークを跨ぐ板名衝突の全問題やからや。
+// （5ch.io / 5ch.net / bbspink.com）を使えるようにする — ドメインの
+// 同一性こそが、ネットワークを跨ぐ板名衝突の全問題であるためである。
 type hostRouter struct {
 	routes map[string]string // hostname suffix → backend base URL
 }
@@ -607,11 +607,11 @@ func (h hostRouter) client() *http.Client {
 	}}
 }
 
-// collisionWorld は偽ホストのバックエンドを組み立てるやつや：
-// 現行の 5ch.io サーバ、死んだ 5ch.net サーバ（全部 404）、ほんで
+// collisionWorld は偽ホストのバックエンドを組み立てる：
+// 現行の 5ch.io サーバ、死んだ 5ch.net サーバ（全部 404）、そして
 // Host ヘッダでキー付けされた bbspink サーバ（mercury.* は死んで、
-// phoebe.* が配信中）や。メニューは板 "foo" を両ネットワークに
-// 載せとる（5ch.io が先）し、板 "soft" は 5ch.io にだけ載せとるで。
+// phoebe.* が配信中）。メニューは板 "foo" を両ネットワークに
+// 載せており（5ch.io が先）、板 "soft" は 5ch.io にだけ載せている。
 type collisionWorld struct {
 	client  *http.Client
 	menuURL string
@@ -661,9 +661,9 @@ func (w collisionWorld) service(t *testing.T) *Service {
 }
 
 // 板名が 5ch.io にも存在する保存済み BBSPINK スレは、メニューが
-// 5ch.io エントリを先に載せとっても、自身のネットワーク内で
-// 解決されなあかんのや：別のネットワークの板にある同じキーは
-// 別のスレやからな。
+// 5ch.io エントリを先に載せていても、自身のネットワーク内で
+// 解決されなければならない：別のネットワークの板にある同じキーは
+// 別のスレだからである。
 func TestFetchResolvesMoveWithinOwnNetwork(t *testing.T) {
 	world := newCollisionWorld(t)
 	svc := world.service(t)
@@ -677,10 +677,10 @@ func TestFetchResolvesMoveWithinOwnNetwork(t *testing.T) {
 	}
 }
 
-// 鏡像や：メニューは pink エントリを先に載せて、保存済み URL は
-// （死んだ）5ch.net のやつや — 解決はそれでも 5ch.io ホームに
-// 着地せなあかんのや。それは net→io ドメイン移行が同じ
-// ネットワークファミリーと読めることの証明にもなるで。
+// 鏡像：メニューは pink エントリを先に載せ、保存済み URL は
+// （死んだ）5ch.net のもの — 解決はそれでも 5ch.io ホームに
+// 着地しなければならない。それは net→io ドメイン移行が同じ
+// ネットワークファミリーと読めることの証明にもなる。
 func TestFetchResolvesMoveWithinOwnNetworkReversed(t *testing.T) {
 	ioSrv, _ := moveTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/baz/dat/1234567890.dat" {
@@ -724,9 +724,9 @@ func TestFetchResolvesMoveWithinOwnNetworkReversed(t *testing.T) {
 	}
 }
 
-// メニューが板を別のネットワークにだけ載せとるときは、その
-// エントリはそれでも使われるんや — ファミリー優先は優先であって、
-// 厳格なフィルタやあらへん。
+// メニューが板を別のネットワークにだけ載せているときは、その
+// エントリはそれでも使われる — ファミリー優先は優先であって、
+// 厳格なフィルタではない。
 func TestFetchMoveFallsBackToOnlyMenuEntry(t *testing.T) {
 	world := newCollisionWorld(t)
 	svc := world.service(t)
@@ -740,9 +740,9 @@ func TestFetchMoveFallsBackToOnlyMenuEntry(t *testing.T) {
 	}
 }
 
-// 新着チェック形式の負荷や：現行の板と移転した板を跨ぐ多数の
-// 並行取得やで。移転した板はちょうど1回だけ解決されて（メニュー
-// 取得1回）、全取得が成功するんや。
+// 新着チェック形式の負荷：現行の板と移転した板を跨ぐ多数の
+// 並行取得。移転した板はちょうど1回だけ解決され（メニュー
+// 取得1回）、全取得が成功する。
 func TestFetchConcurrentMovedBoardResolvesOnce(t *testing.T) {
 	cache := openTestCache(t)
 	newSrv, _ := moveTestServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -795,9 +795,9 @@ func TestFetchConcurrentMovedBoardResolvesOnce(t *testing.T) {
 	}
 }
 
-// WishList 04 や：メニューの場所は動的ソース（bbsmenu_url
-// 設定）から来ることがあるんや。ValidMenuURL は全ての利用側が
-// 設定値を信頼する前に適用する関門やで。
+// WishList 04：メニューの場所は動的ソース（bbsmenu_url
+// 設定）から来ることがある。ValidMenuURL は全ての利用側が
+// 設定値を信頼する前に適用する関門である。
 func TestValidMenuURL(t *testing.T) {
 	for _, raw := range []string{
 		"https://menu.5ch.io/bbsmenu.html",
@@ -811,12 +811,12 @@ func TestValidMenuURL(t *testing.T) {
 	for _, raw := range []string{
 		"",
 		"   ",
-		"menu.5ch.io/bbsmenu.html", // スキーム無しや
-		"/bbsmenu.html",            // 相対や
-		"ftp://example.com/menu",   // スキームが違うんや
-		"javascript:alert(1)",      // http ですらあらへん
-		"https://",                 // ホスト無しや
-		"://missing-scheme",        // 絶対 URL としてパースできん
+		"menu.5ch.io/bbsmenu.html", // スキーム無し
+		"/bbsmenu.html",            // 相対
+		"ftp://example.com/menu",   // スキームが違う
+		"javascript:alert(1)",      // http ですらない
+		"https://",                 // ホスト無し
+		"://missing-scheme",        // 絶対 URL としてパースできない
 	} {
 		if ValidMenuURL(raw) {
 			t.Errorf("ValidMenuURL(%q) = true, want false", raw)
@@ -824,9 +824,9 @@ func TestValidMenuURL(t *testing.T) {
 	}
 }
 
-// WishList 06 や：板移転の解決はデフォルトメニュー (MenuURL)
-// 固定や。その値が変わったら、次の解決は古いやつのキャッシュ
-// コピーを出さんと新しいメニューを取得するで。
+// WishList 06：板移転の解決はデフォルトメニュー (MenuURL)
+// 固定である。その値が変わったら、次の解決は古いもののキャッシュ
+// コピーを出さず新しいメニューを取得する。
 func TestFetchRelocationMenuChangeRefetches(t *testing.T) {
 	cache := openTestCache(t)
 	var aDown atomic.Bool
@@ -866,10 +866,10 @@ func TestFetchRelocationMenuChangeRefetches(t *testing.T) {
 		t.Fatalf("menu A hits = %d, want 1", got)
 	}
 
-	// デフォルトメニューが B に変わって、メニュー A の中の板の
-	// ホームが死ぬんや：覚えた移転が失敗して、再解決はメニュー B を
-	// 取得せなあかん（A のキャッシュコピーを出したらあかん）し、
-	// B に着地せなあかんのや。
+	// デフォルトメニューが B に変わり、メニュー A の中の板の
+	// ホームが死ぬ：覚えた移転が失敗し、再解決はメニュー B を
+	// 取得しなければならず（A のキャッシュコピーを出してはならない）、
+	// B に着地しなければならない。
 	aDown.Store(true)
 	svc.Fetcher.MenuURL = menuB.URL
 	result, err = svc.Fetch(context.Background(), threadURL)
@@ -884,9 +884,9 @@ func TestFetchRelocationMenuChangeRefetches(t *testing.T) {
 	}
 }
 
-// WishList 06 や：ユーザーのメニュー設定が使えん値ばっかり
-// やったら無視されて、デフォルトメニュー (MenuURL) が適用
-// されるんや — 壊れた設定が板ブラウザを壊すことはあらへんで。
+// WishList 06：ユーザーのメニュー設定が使えない値ばかり
+// なら無視され、デフォルトメニュー (MenuURL) が適用
+// される — 壊れた設定が板ブラウザを壊すことはない。
 func TestFetchMenusInvalidConfiguredFallsBack(t *testing.T) {
 	cache := openTestCache(t)
 	newSrv, _ := moveTestServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -916,11 +916,11 @@ func TestFetchMenusInvalidConfiguredFallsBack(t *testing.T) {
 	}
 }
 
-// WishList 05 や：メニューブラウザの裏にあるカテゴリパースやで。
-// フィクスチャは本物のファイルの形に従っとる：<B> カテゴリ
+// WishList 05：メニューブラウザの裏にあるカテゴリパース。
+// フィクスチャは本物のファイルの形に従っている：<B> カテゴリ
 // ヘッダ、引用符無し HREF、混ざった非板リンク、セクションに板を
-// 持たん太字の非カテゴリラベル、ほんで第2カテゴリで繰り返される
-// 板（おすすめ パターン）や。
+// 持たない太字の非カテゴリラベル、そして第2カテゴリで繰り返される
+// 板（おすすめ パターン）。
 func TestParseBBSMenuCategories(t *testing.T) {
 	raw := toSJIS(t, `<HTML><HEAD><TITLE>BBS MENU</TITLE></HEAD><BODY>
 <font size=2>
@@ -949,7 +949,7 @@ func TestParseBBSMenuCategories(t *testing.T) {
 	if first.Name != "地震速報" || first.Location.Host != "egg.5ch.io" || first.Location.Board != "namazuplus" {
 		t.Fatalf("first board = %+v, want 地震速報 at egg.5ch.io/namazuplus", first)
 	}
-	// 繰り返された板は第2カテゴリにも載ったままやで。
+	// 繰り返された板は第2カテゴリにも載ったまま。
 	if categories[1].Name != "おすすめ" || len(categories[1].Boards) != 2 ||
 		categories[1].Boards[0].Location.Board != "namazuplus" {
 		t.Fatalf("category 1 = %+v, want おすすめ re-listing namazuplus", categories[1])
@@ -959,10 +959,10 @@ func TestParseBBSMenuCategories(t *testing.T) {
 	}
 }
 
-// WishList 05 や：FetchMenus は閲覧形式を、解決が使うのと同じ
-// メニューキャッシュから出すんや — 両方で取得1回やで。
-// （WishList 06: 設定が空やったらデフォルトメニュー1件が
-// ちょうど1セクションを出すんや。）
+// WishList 05：FetchMenus は閲覧形式を、解決が使うのと同じ
+// メニューキャッシュから出す — 両方で取得1回。
+// （WishList 06: 設定が空ならデフォルトメニュー1件が
+// ちょうど1セクションを出す。）
 func TestFetchMenuSharesMenuCache(t *testing.T) {
 	cache := openTestCache(t)
 	menuSrv, menuHits := menuServer(t,
@@ -993,8 +993,8 @@ func TestFetchMenuSharesMenuCache(t *testing.T) {
 	}
 }
 
-// WishList 05 や：板トップ URL は ParseBoardURL を往復するんや、
-// ほんで非板 URL は拒否されるで。
+// WishList 05：板トップ URL は ParseBoardURL を往復し、
+// 非板 URL は拒否される。
 func TestParseBoardURL(t *testing.T) {
 	loc, ok := ParseBoardURL("https://egg.5ch.io/software/")
 	if !ok || loc.Host != "egg.5ch.io" || loc.Board != "software" || loc.Scheme != "https" {

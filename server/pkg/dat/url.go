@@ -34,8 +34,8 @@ func hasUnsafePathSegment(segments []string) bool {
 	return false
 }
 
-// Location は 5ch スレを特定するやつや：そのスレがおる板と、
-// スレキー（read.cgi URL の中にある数値 id）やで。
+// Location は 5ch スレを特定する：そのスレがある板と、
+// スレキー（read.cgi URL の中にある数値 id）。
 type Location struct {
 	Scheme string
 	Host   string
@@ -45,9 +45,9 @@ type Location struct {
 
 // ParseThreadURL は read.cgi スレ URL、たとえば
 // "https://egg.5ch.io/test/read.cgi/software/1740123456/"
-// みたいなやつから板とスレキーを取り出すやつや。
-// read.cgi の形をしとらん URL では ok は false やで；そういうやつからは
-// DAT URL を導き出せへん。
+// のようなものから板とスレキーを取り出す。
+// read.cgi の形をしていない URL では ok は false；そのようなものからは
+// DAT URL を導き出せない。
 func ParseThreadURL(threadURL string) (Location, bool) {
 	parsed, err := neturl.Parse(strings.TrimSpace(threadURL))
 	if err != nil || !isValidHTTPURL(parsed) {
@@ -66,10 +66,10 @@ func ParseThreadURL(threadURL string) (Location, bool) {
 }
 
 // readcgiSegments は URL パスを分割して "read.cgi" セグメントを
-// 探すやつや。その後に板とキーが少なくともある read.cgi セグメントが
-// パスに無かったら ok は false やで。パスを検索する（固定位置を
-// 決め打ちせん）おかげで、パースはプレフィックス（"/test" とか）に
-// 依存せんのや。
+// 探す。その後に板とキーが少なくともある read.cgi セグメントが
+// パスに無ければ ok は false。パスを検索する（固定位置を
+// 決め打ちしない）おかげで、パースはプレフィックス（"/test" など）に
+// 依存しない。
 func readcgiSegments(path string) (segments []string, idx int, ok bool) {
 	trimmed := strings.Trim(path, "/")
 	if trimmed == "" {
@@ -89,10 +89,10 @@ func readcgiSegments(path string) (segments []string, idx int, ok bool) {
 }
 
 // ThreadURL は sourceThreadURL と同じ板にある、指定キーのスレの
-// 正規 read.cgi URL を組み立てるやつや。ソースのスキーム、ホスト、
-// パスプレフィックス（"/test" とか）は保持するで：ChMate みたいな
-// クライアント自身が使う URL 形式や、末尾のスラッシュ込みや。
-// sourceThreadURL が read.cgi の形をしとらんかったら ok は false やで。
+// 正規 read.cgi URL を組み立てる。ソースのスキーム、ホスト、
+// パスプレフィックス（"/test" など）は保持する：ChMate のような
+// クライアント自身が使う URL 形式（末尾のスラッシュ込み）である。
+// sourceThreadURL が read.cgi の形をしていなければ ok は false。
 func ThreadURL(sourceThreadURL, key string) (string, bool) {
 	key = strings.TrimSpace(key)
 	if !isValidSegment(key) {
@@ -106,18 +106,18 @@ func ThreadURL(sourceThreadURL, key string) (string, bool) {
 	if !ok || !isValidSegment(segments[idx+1]) || hasUnsafePathSegment(segments[:idx]) {
 		return "", false
 	}
-	// 板までを全部保持して、その後に新しいキーを付けるで — ソース URL が
-	// 自分のキーの後に付けてたもん（"/l50" 表示サフィックスとかレス範囲）は
-	// 正規形式の一部やあらへん。
+	// 板までをすべて保持し、その後に新しいキーを付ける — ソース URL が
+	// 自分のキーの後に付けていたもの（"/l50" 表示サフィックスやレス範囲）は
+	// 正規形式の一部ではない。
 	segments = append(append([]string{}, segments[:idx+2]...), key)
 	return fmt.Sprintf("%s://%s/%s/", parsed.Scheme, parsed.Host, strings.Join(segments, "/")), true
 }
 
-// BBSCGIURL はスレ URL に対する板の書き込みエンドポイントや：
-// read.cgi パスプレフィックスのスクリプト名を差し替えたやつやで、たとえば
+// BBSCGIURL はスレ URL に対する板の書き込みエンドポイント：
+// read.cgi パスプレフィックスのスクリプト名を差し替えたもの、たとえば
 // "https://egg.5ch.io/test/read.cgi/software/1740123456/" →
-// "https://egg.5ch.io/test/bbs.cgi" みたいにな。
-// read.cgi の形をしとらん URL では ok は false やで。
+// "https://egg.5ch.io/test/bbs.cgi" のように変換する。
+// read.cgi の形をしていない URL では ok は false。
 func BBSCGIURL(threadURL string) (string, bool) {
 	parsed, err := neturl.Parse(strings.TrimSpace(threadURL))
 	if err != nil || !isValidHTTPURL(parsed) {
@@ -132,38 +132,38 @@ func BBSCGIURL(threadURL string) (string, bool) {
 }
 
 // ThreadURL はこの location の板にある、指定キーのスレの正規
-// read.cgi URL を組み立てるやつや。両方の 5ch ネットワークが使う
-// 標準形式やで：
+// read.cgi URL を組み立てる。両方の 5ch ネットワークが使う
+// 標準形式：
 // "{scheme}://{host}/test/read.cgi/{board}/{key}/"。
-// これは、その板のスレ URL やのうて裸の板 location を持っとる
-// 呼び出し側のためにあるんや — メニューブラウザ（WishList 05）やな、
-// その板は BBS メニューの板トップ URL から来てて、自分自身の
-// read.cgi プレフィックスを持っとらんのや；"/test" はこれらの
-// ネットワークの全板が read.cgi を配信するプレフィックスやで。
+// これは、その板のスレ URL ではなく裸の板 location を持っている
+// 呼び出し側のためにある — メニューブラウザ（WishList 05）であり、
+// その板は BBS メニューの板トップ URL から来ていて、自分自身の
+// read.cgi プレフィックスを持っていない；"/test" はこれらの
+// ネットワークの全板が read.cgi を配信するプレフィックスである。
 func (l Location) ThreadURL(key string) string {
 	return fmt.Sprintf("%s://%s/test/read.cgi/%s/%s/", l.Scheme, l.Host, l.Board, key)
 }
 
-// DatURL はそのスレの現行 DAT ファイルや：
+// DatURL はそのスレの現行 DAT ファイル：
 // "https://{host}/{board}/dat/{key}.dat".
 func (l Location) DatURL() string {
 	return fmt.Sprintf("%s://%s/%s/dat/%s.dat", l.Scheme, l.Host, l.Board, l.Key)
 }
 
-// BoardURL は板のトップページや："https://{host}/{board}/"。
-// BBS メニューで板の場所が分からんとき、板移転の解決がこれを
-// 参照するんや（bbsmenu.go を見てや）。
+// BoardURL は板のトップページ："https://{host}/{board}/"。
+// BBS メニューで板の場所が分からないとき、板移転の解決がこれを
+// 参照する（bbsmenu.go を参照）。
 func (l Location) BoardURL() string {
 	return fmt.Sprintf("%s://%s/%s/", l.Scheme, l.Host, l.Board)
 }
 
-// SubjectURL は板のスレ一覧や：
+// SubjectURL は板のスレ一覧：
 // "https://{host}/{board}/subject.txt".
 func (l Location) SubjectURL() string {
 	return fmt.Sprintf("%s://%s/%s/subject.txt", l.Scheme, l.Host, l.Board)
 }
 
-// OysterURL はアーカイブ（DAT落ち）側の場所や：
+// OysterURL はアーカイブ（DAT落ち）側の場所：
 // "https://{host}/{board}/oyster/{キーの先頭4文字}/{key}.dat".
 func (l Location) OysterURL() string {
 	prefix := l.Key

@@ -14,14 +14,14 @@ import (
 	"time"
 )
 
-// uplift_test.go は UPLIFT メンバーシップセッションを、モックのログインエンドポイントとモックの bbs.cgi に対して試すんやで。テストは決して実際の UPLIFT や 5ch には届かへんのや。ログイン URL はモックのやつで、板ホストもモックのやつやで。
+// uplift_test.go は UPLIFT メンバーシップセッションを、モックのログインエンドポイントとモックの bbs.cgi に対してテストする。テストは実際の UPLIFT や 5ch には決して届かない。ログイン URL も板ホストもモックである。
 
 const (
 	mockUpliftEmail    = "mock-user@example.com"
 	mockUpliftPassword = "mock-password-123"
 )
 
-// fakeClock はプロバイダのペーシングの継ぎ目向けに手動で進める時計やで（セッション TTL、ログインバックオフや）。
+// fakeClock はプロバイダのペーシングの継ぎ目向けに手動で進める時計である（セッション TTL、ログインバックオフ）。
 type fakeClock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -39,7 +39,7 @@ func (c *fakeClock) advance(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-// loginRequest はモックが受け取ったログイン POST 1つやで。
+// loginRequest はモックが受け取ったログイン POST 1 つである。
 type loginRequest struct {
 	form        url.Values
 	rawBody     string
@@ -51,7 +51,7 @@ type loginRequest struct {
 	cookie      string
 }
 
-// mockUpliftLogin は UPLIFT ログインエンドポイントの代わりを務めるんやで。実際のやり取りをモデルにしとるんや。フォームフィールドは usr/pwd や（末尾の空の log フィールドも含むで）。成功は sid cookie をセットするんや（サービスが自身のページ向けにセットする uid cookie と一緒にや）。間違った認証情報はログインフォームをまた返すんや。sid cookie の無い 200 やから、cookie が成功シグナルなんやで。fail は全試行を 403 にするんや。redirectMode は成功を、クライアントが追わなあかんリダイレクトで返すんや。retry405 は最初の試行を 405 にして、リトライが運ばなあかんプローブ cookie をセットするんやで。
+// mockUpliftLogin は UPLIFT ログインエンドポイントの代わりを務める。実際のやり取りをモデル化している。フォームフィールドは usr/pwd（末尾の空の log フィールドも含む）である。成功時は sid cookie をセットする（サービスが自身のページ向けにセットする uid cookie も同様）。間違った認証情報はログインフォームを再度返す（sid cookie のない 200 であり、cookie が成功シグナルである）。fail は全試行を 403 にする。redirectMode は成功を、クライアントが追う必要のあるリダイレクトで返す。retry405 は最初の試行を 405 にし、リトライが運ぶ必要のあるプローブ cookie をセットする。
 type mockUpliftLogin struct {
 	mu           sync.Mutex
 	attempts     int
@@ -90,7 +90,7 @@ func (m *mockUpliftLogin) handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if form.Get("usr") != mockUpliftEmail || form.Get("pwd") != mockUpliftPassword {
-		// 実際のサービスはログインフォームをまた返すんやで。
+		// 実際のサービスはログインフォームを再度返す。
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<html><body><form method="POST" action="/log">ログイン</form></body></html>`))
 		return
@@ -106,7 +106,7 @@ func (m *mockUpliftLogin) handler(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ok"))
 }
 
-// start はモックを、リダイレクトモードが着地するダッシュボードページと一緒に提供するんやで。
+// start はモックを、リダイレクトモードが着地するダッシュボードページと一緒に提供する。
 func (m *mockUpliftLogin) start(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -131,7 +131,7 @@ func (m *mockUpliftLogin) captured() []loginRequest {
 	return append([]loginRequest{}, m.requests...)
 }
 
-// mockUpliftBBS は UPLIFT テスト向けの bbs.cgi モックやで。全リクエストの Cookie ヘッダを記録するんや。メッセージ "need-uplift" には「UPLIFTへのログインが必要です」拒否で答えて、それ以外は全部成功するんやで。
+// mockUpliftBBS は UPLIFT テスト向けの bbs.cgi モックである。全リクエストの Cookie ヘッダを記録する。メッセージ "need-uplift" には「UPLIFTへのログインが必要です」拒否で応答し、それ以外はすべて成功する。
 type mockUpliftBBS struct {
 	mu       sync.Mutex
 	requests []capturedRequest
@@ -285,7 +285,7 @@ func TestUpliftLoginFailureDegradesAndBacksOff(t *testing.T) {
 	service.SetUplift(uplift)
 	threadURL := bbsServer.URL + "/test/read.cgi/board/" + mockThreadKey + "/"
 
-	//立て続けの2投稿やで。両方ともセッションなしで成功せなあかんのや（失敗が投稿をブロックすることは決してあらへんのや）。失敗したログインは2つ目向けにリトライしたらあかんのやで。
+	// 立て続けの 2 投稿。両方ともセッションなしで成功する必要がある（失敗が投稿をブロックすることは決してない）。失敗したログインは 2 つ目向けにリトライしてはいけない。
 	for i := 0; i < 2; i++ {
 		result, err := service.Post(context.Background(), threadURL, "", "", "テスト")
 		if err != nil {
@@ -304,7 +304,7 @@ func TestUpliftLoginFailureDegradesAndBacksOff(t *testing.T) {
 		}
 	}
 
-	// バックオフウィンドウの後、後の投稿がまた試すんやで。まだ失敗しとるけど、投稿はまだブロックせんのや。
+	// バックオフウィンドウの後、後の投稿が再び試みる。まだ失敗しているが、投稿は依然としてブロックしない。
 	clock.advance(upliftLoginBackoff + time.Minute)
 	result, err := service.Post(context.Background(), threadURL, "", "", "テスト")
 	if err != nil {
@@ -341,7 +341,7 @@ func TestUpliftLoginRequiredInvalidatesSID(t *testing.T) {
 	service.SetUplift(uplift)
 	threadURL := bbsServer.URL + "/test/read.cgi/board/" + mockThreadKey + "/"
 
-	// 拒否された投稿やで。そのエラーとして分類されて、まさに1回だけ送られるんや（自動リトライはあらへんのや）。当時現行やった SID を運ぶんやで。
+	// 拒否された投稿。エラーとして分類され、1 回だけ送信される（自動リトライはない）。当時現行だった SID を運ぶ。
 	result, err := service.Post(context.Background(), threadURL, "", "", "need-uplift")
 	if err != nil {
 		t.Fatalf("Post: %v", err)
@@ -357,7 +357,7 @@ func TestUpliftLoginRequiredInvalidatesSID(t *testing.T) {
 		t.Errorf("refused request cookie = %q, want sid=mock-sid-1 attached", requests[0].cookie)
 	}
 
-	// 直後、再ログインはペーシングされるんやで。次の投稿はログインエンドポイントを叩くんやなく、セッションなしで出ていくんや。
+	// 直後、再ログインはペーシングされる。次の投稿はログインエンドポイントを叩くのではなく、セッションなしで送信される。
 	if _, err := service.Post(context.Background(), threadURL, "", "", "テスト"); err != nil {
 		t.Fatalf("Post after refusal: %v", err)
 	}
@@ -365,7 +365,7 @@ func TestUpliftLoginRequiredInvalidatesSID(t *testing.T) {
 		t.Errorf("login attempts = %d, want still 1 inside the pacing window", got)
 	}
 
-	// ペーシングウィンドウが過ぎたら、次の投稿はまたログインして、新しい SID を運ぶんやで。
+	// ペーシングウィンドウが過ぎたら、次の投稿は再びログインし、新しい SID を運ぶ。
 	clock.advance(upliftLoginBackoff + time.Minute)
 	result, err = service.Post(context.Background(), threadURL, "", "", "テスト")
 	if err != nil {
@@ -416,7 +416,7 @@ func TestUpliftDirectSIDSkipsLogin(t *testing.T) {
 	}
 }
 
-// ログインの成功はリダイレクトとして届くこともあるんやで。sid cookie はリダイレクトレスポンスにセットされて、チェーンが 200 に落ち着いたらセッションとして数えるんや。
+// ログインの成功はリダイレクトとして届くこともある。sid cookie はリダイレクトレスポンスにセットされ、チェーンが 200 に落ち着いたときにセッションとして数える。
 func TestUpliftLoginRedirectYieldsSID(t *testing.T) {
 	login := &mockUpliftLogin{redirectMode: true}
 	loginServer := login.start(t)
@@ -432,7 +432,7 @@ func TestUpliftLoginRedirectYieldsSID(t *testing.T) {
 	}
 }
 
-// やり取り自身のワイヤー形状やで。usr/pwd/log フォームが順序どおりや（メールアドレスの "@" はパーセントエンコードや）。ログインページが Referer で、参照クライアントの Accept / Accept-Language やで。
+// やり取り自身のワイヤー形状である。usr/pwd/log フォームが順序どおりである（メールアドレスの "@" はパーセントエンコードされる）。ログインページが Referer で、参照クライアントの Accept / Accept-Language を付ける。
 func TestUpliftLoginRequestShape(t *testing.T) {
 	login := &mockUpliftLogin{}
 	loginServer := login.start(t)
@@ -471,7 +471,7 @@ func TestUpliftLoginRequestShape(t *testing.T) {
 	}
 }
 
-// 405 は休止が過ぎたらリトライされるんやで。リトライは失敗した試行がセットした cookie を運ぶんや。
+// 405 は休止が過ぎたらリトライされる。リトライは失敗した試行がセットした cookie を運ぶ。
 func TestUpliftLoginRetries405(t *testing.T) {
 	login := &mockUpliftLogin{retry405: true}
 	loginServer := login.start(t)
@@ -494,7 +494,7 @@ func TestUpliftLoginRetries405(t *testing.T) {
 	}
 }
 
-// デフォルトエンドポイントは確認済みの本番フォームエンドポイントやで（uplift.5ch.io/log や。/login ページのフォームのターゲットや）。その Referer はログインページやで。
+// デフォルトエンドポイントは確認済みの本番フォームエンドポイントである（uplift.5ch.io/log。/login ページのフォームのターゲット）。その Referer はログインページである。
 func TestUpliftDefaultLoginEndpoint(t *testing.T) {
 	if DefaultUpliftLoginURL != "https://uplift.5ch.io/log" {
 		t.Errorf("DefaultUpliftLoginURL = %q, want https://uplift.5ch.io/log", DefaultUpliftLoginURL)
@@ -506,7 +506,7 @@ func TestUpliftDefaultLoginEndpoint(t *testing.T) {
 }
 
 func TestUpliftLoginErrorsHideCredentials(t *testing.T) {
-	// ページにパスワードを映し返すログインエンドポイント（行儀の悪いサーバーや）でも、生むのは静的エラーだけやで。やり取りの部分は表面に出たらあかんのや。
+	// ページにパスワードを映し返すログインエンドポイント（行儀の悪いサーバー）でも、返すのは静的エラーだけである。やり取りの内容は表面に出てはいけない。
 	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		fmt.Fprintf(w, "welcome back, your password is %s", r.Form.Get("pwd"))
@@ -526,7 +526,7 @@ func TestUpliftLoginErrorsHideCredentials(t *testing.T) {
 		t.Errorf("login error leaks credential material: %q", err.Error())
 	}
 
-	// トランスポート失敗（エンドポイントが落ちとるんや）も同じ静的エラーやで。ラップされた url.Error やあらへんのや。
+	// トランスポート失敗（エンドポイントが落ちている場合）も同じ静的エラーである。ラップされた url.Error ではない。
 	down := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	downURL := down.URL
 	down.Close()

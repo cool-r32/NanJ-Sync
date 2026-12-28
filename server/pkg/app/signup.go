@@ -142,7 +142,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 			return
 		}
-		// 発行系 POST は成功・失敗を問わず IP レート制限へカウントするで（決定）。
+		// 発行系 POST は成功・失敗を問わず IP レート制限へカウントする（決定）。
 		s.recordAuthFailure(ip)
 
 		token, ok := s.ensureCSRFTokenOrError(w, r)
@@ -202,7 +202,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		verifyURL := mailer.GuideURL(r.TLS != nil, r.Host, "/signup/verify")
 		msg := mailer.BuildSignupCodeMessage(normEmail, code, verifyURL)
 		if err := s.mail.Send(r.Context(), msg); err != nil {
-			// メールアドレスはログに出さへん（決定）。
+			// メールアドレスはログに出さない（決定）。
 			log.Printf("招待コードメール送信に失敗したで (ユーザー %q): %v", username, err)
 			renderErr(http.StatusBadGateway, errMsgMailSendFailed)
 			return
@@ -432,7 +432,7 @@ func (s *Server) handleSignupPassword(w http.ResponseWriter, r *http.Request) {
 	if s.thumbs != nil {
 		s.thumbs.ReviveUserThumbs(verified.Username)
 	}
-	// ユーザー作成ログにはユーザー名と IP アドレスだけを残し、メールアドレスは書かへん（決定）。
+	// ユーザー作成ログにはユーザー名と IP アドレスだけを残し、メールアドレスは書かない（決定）。
 	log.Printf("サインアップ完了や: ユーザー %q（IP %s）", verified.Username, ip)
 
 	renderHTML(w, http.StatusOK, true, signupPasswordPageTmpl, signupPasswordPageData{

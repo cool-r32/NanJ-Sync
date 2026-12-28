@@ -28,8 +28,8 @@ func seedTwoThreads(t *testing.T, st *Store) ClientState {
 	return state
 }
 
-// ビューアの書き戻しはカウンタを決して下げたらあかんのや: そいつが
-// 取得した DAT は電話が既に報告したもんより古いことがあるんやで。
+// ビューアの書き戻しはカウンタを決して下げてはならない。取得した
+// DAT は電話が既に報告したものより古いことがある。
 func TestUpdateThreadProgressNeverLowersCounters(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 3, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)
@@ -49,14 +49,14 @@ func TestUpdateThreadProgressNeverLowersCounters(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("GetThread: found=%v err=%v", found, err)
 	}
-	// read は 10 やったんや、ビューアは 4 と言うたわ → 10 のままや。now 10 → 30 (最大や)。
-	// count は 40 やったんや、ビューアは 25 と言うたわ → 40 のままやで。
+	// read は 10 であり、ビューアの報告は 4 → 10 のまま。now 10 → 30 (最大値)。
+	// count は 40 であり、ビューアの報告は 25 → 40 のまま。
 	if record.Read != 10 || record.Now != 30 || record.Count != 40 {
 		t.Fatalf("record = read %d now %d count %d, want 10/30/40 (per-field max)", record.Read, record.Now, record.Count)
 	}
 }
 
-// 管理者の Edit パスはそのまま設定する振る舞いを保持するんや。
+// 管理者の Edit パスはそのまま設定する振る舞いを保持する。
 func TestUpdateThreadStillSetsVerbatim(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 3, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)
@@ -123,8 +123,8 @@ func TestDefaultViewSettingDefaultsNormal(t *testing.T) {
 	if err != nil || !tree {
 		t.Fatalf("after set: tree=%v err=%v, want true", tree, err)
 	}
-	// 保存された値はリテラルなモード名やから、他の何かで
-	// 書かれた値も同じように読み戻されるんやで。
+	// 保存された値はリテラルなモード名であるため、他の何かで
+	// 書かれた値も同じように読み戻される。
 	value, found, err := st.GetSetting(ctx, "user", SettingDefaultViewMode)
 	if err != nil || !found || value != "tree" {
 		t.Fatalf("stored setting = %q (found=%v, err=%v), want \"tree\"", value, found, err)
@@ -156,9 +156,9 @@ func subsetRequest(syncNumber int64, urls ...string) syncxml.Request {
 	}
 }
 
-// 削除同期が OFF (デフォルトや) のとき、保存済みスレを省略する
-// スナップショットスタイルのリクエストはそいつを保持するんや —
-// バイト単位でフォーク本来のマージだけの振る舞いやで。
+// 削除同期が OFF (デフォルト) のとき、保存済みスレを省略する
+// スナップショットスタイルのリクエストはそれを保持する —
+// バイト単位でフォーク本来のマージのみの振る舞いである。
 func TestDeletionInterpretationOffKeepsMissingThreads(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 3, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)
@@ -182,7 +182,7 @@ func TestDeletionInterpretationOffKeepsMissingThreads(t *testing.T) {
 	}
 }
 
-// sync_number == 0 はマージラウンドや: 設定が ON でも不在が消したらあかんのや。
+// sync_number == 0 はマージラウンドであり、設定が ON でも不在で削除してはならない。
 func TestDeletionInterpretationSkipsMergeRound(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 3, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)
@@ -202,8 +202,8 @@ func TestDeletionInterpretationSkipsMergeRound(t *testing.T) {
 	}
 }
 
-// 空のリクエスト (ChMate の "no change" や) は設定が ON で非ゼロの
-// sync_number でも消したらあかんのやで。
+// 空のリクエスト (ChMate の "no change") は設定が ON で非ゼロの
+// sync_number でも削除してはならない。
 func TestDeletionInterpretationSkipsEmptyRequest(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 3, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)
@@ -228,8 +228,8 @@ func TestDeletionInterpretationSkipsEmptyRequest(t *testing.T) {
 	}
 }
 
-// 全部のガードが満たされたらや: 欠けたスレはデータ付きでゴミ箱へ移るんや、
-// ほんで復元がそいつを戻すから次の同期がそいつをデバイスへ返すんやで。
+// 全ガードが満たされた場合、欠けたスレはデータ付きでゴミ箱へ移り、
+// 復元で戻すと次の同期でそのスレがデバイスへ返される。
 func TestDeletionInterpretationTrashesAndRestoreReturns(t *testing.T) {
 	t.Cleanup(withFixedNow(time.Date(2026, 12, 3, 12, 0, 0, 0, time.Local)))
 	st := openTestStore(t)
@@ -283,7 +283,7 @@ func TestDeletionInterpretationTrashesAndRestoreReturns(t *testing.T) {
 		t.Fatalf("trash after restore = %d, want 0", len(trashed))
 	}
 
-	// デバイスからの変更なし同期は今度はスレ B をまた返さなあかんのや。
+	// デバイスからの変更なし同期は今度こそスレ B を再び返さなければならない。
 	records, _, err = st.ReplaceSnapshot(ctx, "user", syncxml.Request{
 		SyncNumber:  state2.SyncNumber,
 		Entities:    syncxml.RequestItems{},

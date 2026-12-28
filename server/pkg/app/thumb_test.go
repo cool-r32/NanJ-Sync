@@ -51,7 +51,7 @@ func TestHandleThumb(t *testing.T) {
 	srv, stub := newThumbTestServer(t)
 	target := "/thumb?url=" + url.QueryEscape("https://example.com/a.png?x=1")
 
-	// 認証なしは 401 や (無認証プロキシにせえへんのや)。
+	// 認証なしは 401 (無認証プロキシにはしない)。
 	rec := httptest.NewRecorder()
 	srv.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
 	if rec.Code != http.StatusUnauthorized {
@@ -79,14 +79,14 @@ func TestHandleThumb(t *testing.T) {
 	}
 }
 
-// 他サイトの <img> から被害者の資格で取得を発火させへんのや
-// (決定事項15)。同一オリジンの <img> とアドレス直接入力は通るで。
+// 他サイトの <img> から被害者の資格で取得を発火させない
+// (決定事項15)。同一オリジンの <img> とアドレス直接入力は通る。
 func TestHandleThumbCrossSiteBlocked(t *testing.T) {
 	srv, stub := newThumbTestServer(t)
 	target := "/thumb?url=" + url.QueryEscape("https://example.com/a.png")
 
-	// cross-site の <img> は認証が通っとっても 403 で、取得自体が
-	// 走らへんのや (キャッシュ枠を埋められへんようにやで)。
+	// cross-site の <img> は認証が通っていても 403 で、取得自体が
+	// 走らない (キャッシュ枠を埋められないようにするため)。
 	req := httptest.NewRequest(http.MethodGet, target, nil)
 	attachDefaultSession(t, srv, req)
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
@@ -100,7 +100,7 @@ func TestHandleThumbCrossSiteBlocked(t *testing.T) {
 	}
 
 	// Fetch Metadata が無い古いブラウザでも、他ホストの Referer
-	// なら弾くんや。
+	// なら弾く。
 	req = httptest.NewRequest(http.MethodGet, target, nil)
 	attachDefaultSession(t, srv, req)
 	req.Header.Set("Referer", "https://evil.example/page")
@@ -114,7 +114,7 @@ func TestHandleThumbCrossSiteBlocked(t *testing.T) {
 	}
 
 	// 同一オリジンの <img> (same-origin) とアドレス直接入力
-	// (none) は従来通り通るんや。
+	// (none) は従来通り通る。
 	for _, site := range []string{"same-origin", "none"} {
 		req = httptest.NewRequest(http.MethodGet, target, nil)
 		attachDefaultSession(t, srv, req)
@@ -150,7 +150,7 @@ func TestHandleThumbRejectsBadInput(t *testing.T) {
 		t.Errorf("Fetch called for bad input: %q", stub.gotURL)
 	}
 
-	// POST は受け付けへんのや。
+	// POST は受け付けない。
 	req := httptest.NewRequest(http.MethodPost, "/thumb?url="+url.QueryEscape("https://example.com/a.png"), nil)
 	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
@@ -186,7 +186,7 @@ func TestHandleThumbUpstreamErrors(t *testing.T) {
 		t.Fatal("error detail leaked to response")
 	}
 
-	// 画像は取れたけどキャッシュ保存だけ失敗した場合は画像を返すんや。
+	// 画像は取得できたがキャッシュ保存だけ失敗した場合は画像を返す。
 	stub.img = thumb.Image{Body: []byte{0x89, 'P', 'N', 'G'}, ContentType: "image/png"}
 	stub.err = errors.New("cache boom")
 	req = httptest.NewRequest(http.MethodGet, target, nil)
@@ -211,9 +211,9 @@ func TestHandleThumbDisabled(t *testing.T) {
 	}
 }
 
-// viewer が設定に従ってサムネイルを出すかどうかや (WishList 13)。
-// 既定は表示 ON・モザイク ON、設定 OFF では出えへんし、
-// 中継モジュールが無いサーバーでも出えへんのや。
+// viewer が設定に従ってサムネイルを出すかどうかの確認 (WishList 13)。
+// 既定は表示 ON・モザイク ON、設定 OFF では出ず、
+// 中継モジュールが無いサーバーでも出ない。
 func TestThreadViewThumbs(t *testing.T) {
 	result := sampleDatResult()
 	result.Thread.Posts[0].Body = "画像 https://example.com/a.jpg やで"
@@ -242,7 +242,7 @@ func TestThreadViewThumbs(t *testing.T) {
 		t.Fatalf("default should render blurred thumb: %s", body)
 	}
 
-	// モザイク OFF やとぼかし無しや。
+	// モザイク OFF だとぼかし無し。
 	if err := st.SetThumbMosaic(context.Background(), "user", false); err != nil {
 		t.Fatalf("SetThumbMosaic: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestThreadViewThumbs(t *testing.T) {
 		t.Fatalf("mosaic off should render clear thumb")
 	}
 
-	// サムネイル OFF やと要素自体が出えへんのや。
+	// サムネイル OFF だと要素自体が出ない。
 	if err := st.SetThumbEnabled(context.Background(), "user", false); err != nil {
 		t.Fatalf("SetThumbEnabled: %v", err)
 	}
@@ -260,7 +260,7 @@ func TestThreadViewThumbs(t *testing.T) {
 		t.Fatalf("thumbs off should not render thumb")
 	}
 
-	// 中継モジュール無しでも出えへんのや (設定 ON に戻してもや)。
+	// 中継モジュール無しでも出ない (設定 ON に戻しても同様)。
 	if err := st.SetThumbEnabled(context.Background(), "user", true); err != nil {
 		t.Fatalf("SetThumbEnabled true: %v", err)
 	}
@@ -272,12 +272,12 @@ func TestThreadViewThumbs(t *testing.T) {
 }
 
 // 設定画面の保存でサムネイル/モザイクがユーザー別に保存される
-// かどうかや (WishList 13)。チェック無し = OFF やで。
+// かどうかの確認 (WishList 13)。チェック無し = OFF。
 func TestSettingsThumbSavedPerUser(t *testing.T) {
 	srv := multiUserServer(t)
 	ctx := context.Background()
 
-	// alice はサムネイル ON・モザイク OFF で保存するんや。
+	// alice はサムネイル ON・モザイク OFF で保存する。
 	form := url.Values{
 		"default_view":  {"normal"},
 		"font_size":     {"100"},
@@ -296,7 +296,7 @@ func TestSettingsThumbSavedPerUser(t *testing.T) {
 	if mosaic, _ := srv.store.ThumbMosaic(ctx, "alice"); mosaic {
 		t.Fatal("alice thumb mosaic = true, want false (unchecked)")
 	}
-	// bob は既定のままや。
+	// bob は既定のまま。
 	if enabled, _ := srv.store.ThumbEnabled(ctx, "bob"); !enabled {
 		t.Fatal("bob thumb enabled = false, want default true")
 	}
@@ -304,7 +304,7 @@ func TestSettingsThumbSavedPerUser(t *testing.T) {
 		t.Fatal("bob thumb mosaic = false, want default true")
 	}
 
-	// 設定画面にもチェック状態が出るんや。
+	// 設定画面にもチェック状態が出る。
 	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings", "alice", "alice-pass", nil)
 	rec = httptest.NewRecorder()
 	srv.handleSettings(rec, req)
@@ -318,7 +318,7 @@ func TestSettingsThumbSavedPerUser(t *testing.T) {
 }
 
 // ユーザー削除でサムネイルキャッシュ無効化が走り、同名再作成の
-// 成功で復活 (Revive) が呼ばれる配線や (WishList 13)。
+// 成功で復活 (Revive) が呼ばれる配線の確認 (WishList 13)。
 func TestUserDeleteRecreateThumbWiring(t *testing.T) {
 	srv := multiUserServer(t)
 	stub := &stubThumbService{}
@@ -344,7 +344,7 @@ func TestUserDeleteRecreateThumbWiring(t *testing.T) {
 		t.Fatalf("revived = %v, want [] after delete", stub.revived)
 	}
 
-	// 同名再作成: 前任者掃除 (Delete) の後に作成成功で Revive や。
+	// 同名再作成: 前任者掃除 (Delete) の後に作成成功で Revive。
 	post(url.Values{"action": {"create"}, "username": {"alice"}, "password": {"alice2-pass"}})
 	if len(stub.deleted) != 2 || stub.deleted[1] != "alice" {
 		t.Fatalf("deleted = %v, want [alice alice]", stub.deleted)

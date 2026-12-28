@@ -13,7 +13,7 @@ import (
 type trashPageData struct {
 	Username string
 	Message  string
-	// Error は失敗文言（D）や。?error= で受けて .notice-state で
+	// Error は失敗文言（D）。?error= で受けて .notice-state で
 	// 描く（§2.3）。成功文言の Message（E、?message=）とは分ける。
 	Error     string
 	Trashed   []store.DeletedThreadRecord
@@ -56,9 +56,9 @@ func (s *Server) handleTrashPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 他のタブバー画面と同じで no-store や: 戻る/進むで復元されたら
-	// 再リクエストが走るから、ゴミ箱の中身もタブバーの未読合計も
-	// 今の状態が出るで
+	// 他のタブバー画面と同じく no-store: 戻る/進むで復元されたら
+	// 再リクエストが走るため、ゴミ箱の中身もタブバーの未読合計も
+	// 今の状態が出る
 	renderHTML(w, http.StatusOK, true, trashPageTmpl, trashPageData{
 		Username:  username,
 		Message:   r.URL.Query().Get("message"),

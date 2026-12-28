@@ -12,10 +12,10 @@ import (
 	"github.com/romtenma/monasync/pkg/dat"
 )
 
-// WishList 03: 投稿者抽出や。スレのフィクスチャには投稿者が3人おるで：
+// WishList 03: 投稿者抽出。スレのフィクスチャには投稿者が3人いる：
 // A（ID、レス2件）、B（別の ID、レス1件）、C
-// （ワッちょい投稿者、レス2件。A と表示名が一緒やから、名前抽出と
-// ID 抽出が区別できるんや）。
+// （ワッチョイ投稿者、レス2件。A と表示名が同じなので、名前抽出と
+// ID 抽出が区別できる）。
 func filterDatResult() *dat.Result {
 	posts := []dat.Post{
 		{Number: 1, Name: "名無しさん", Mail: "sage", Date: "2026/12/03(木) 20:15:30.01 ID:PosterA1", Body: "Aの1つ目"},
@@ -36,7 +36,7 @@ func newFilterTestServer(t *testing.T) *Server {
 	t.Cleanup(func() { _ = st.Close() })
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 	srv.dat = stubDatFetcher{result: filterDatResult()}
-	seedViewerThread(t, srv) // read=2, count=5 や
+	seedViewerThread(t, srv) // read=2, count=5
 	return srv
 }
 
@@ -57,7 +57,7 @@ func TestThreadViewExtractionByID(t *testing.T) {
 
 	body := getFilteredThreadView(t, srv, "url="+url.QueryEscape(viewerThreadURL)+"&filter=id&fv=PosterA1")
 
-	// A のレスだけが出るで。バナーと戻り道付きや。
+	// A のレスだけが出る。バナーと戻り道付き。
 	for _, want := range []string{"Aの1つ目", "Aの2つ目", "ID: PosterA1", "だけ出してるで（2件）", "抽出やめる"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("extracted view missing %q", want)
@@ -69,8 +69,8 @@ func TestThreadViewExtractionByID(t *testing.T) {
 		}
 	}
 
-	// 抽出は覗き見や：読み位置が動いたらあかんのや
-	// （seed の read は2のまま、Count は5に更新されるで）。
+	// 抽出は覗き見：読み位置を動かしてはならない
+	// （seed の read は2のまま、Count は5に更新される）。
 	record, found, err := srv.store.GetThread(context.Background(), "user", viewerThreadURL)
 	if err != nil || !found {
 		t.Fatalf("GetThread: found=%v err=%v", found, err)
@@ -95,8 +95,8 @@ func TestThreadViewExtractionByWatchoiAndName(t *testing.T) {
 		t.Errorf("watchoi extraction banner missing")
 	}
 
-	// 名前抽出は共有されとる表示名に一致するで：A と C は両方
-	// 名無しさんとして書き込むから、2人のレス4件全部が出るんや。
+	// 名前抽出は共有されている表示名に一致する：A と C は両方
+	// 名無しさんとして書き込むため、2人のレス4件すべてが出る。
 	body = getFilteredThreadView(t, srv, "url="+url.QueryEscape(viewerThreadURL)+"&filter=name&fv="+url.QueryEscape("名無しさん"))
 	for _, want := range []string{"Aの1つ目", "Aの2つ目", "Cの1つ目", "Cの2つ目", "だけ出してるで（4件）"} {
 		if !strings.Contains(body, want) {
@@ -114,7 +114,7 @@ func TestThreadViewHeaderCarriesExtractionLinks(t *testing.T) {
 	body := getFilteredThreadView(t, srv, "url="+url.QueryEscape(viewerThreadURL))
 
 	// ID トークン、ワッチョイトークン、名前は、それぞれの抽出への
-	// リンクやで（href の中ではクエリエスケープされとる）。
+	// リンクになっている（href の中ではクエリエスケープされている）。
 	for _, want := range []string{
 		"filter=id&amp;fv=PosterA1",
 		"filter=watchoi&amp;fv=ab12-cd34",
@@ -124,7 +124,7 @@ func TestThreadViewHeaderCarriesExtractionLinks(t *testing.T) {
 			t.Errorf("thread view header missing extraction link %q", want)
 		}
 	}
-	// 抽出があらへん時はバナーもあらへんのや。
+	// 抽出がない時はバナーも出ない。
 	if strings.Contains(body, "だけ出してるで") {
 		t.Errorf("plain view should not carry the extraction banner")
 	}
@@ -144,10 +144,10 @@ func TestThreadViewUnknownFilterRendersWhole(t *testing.T) {
 	}
 }
 
-// WishList 11 や：名前とトリップは個別抽出や。フィクスチャは
+// WishList 11：名前とトリップは個別抽出。フィクスチャは
 // 途中からコテハンを付けた投稿者（レス1→2）、同じトリップの
 // 別人（レス3）、別トリップの同名（レス4）、レベルが変わった
-// どんぐり表示（レス5→6）やで。
+// どんぐり表示（レス5→6）。
 func tripDatResult() *dat.Result {
 	posts := []dat.Post{
 		{Number: 1, Name: "コテハン", Date: "2026/12/03(木) 20:15:30.01 ID:KoteA111", Body: "コテ前"},
@@ -176,8 +176,8 @@ func newTripTestServer(t *testing.T) *Server {
 func TestThreadViewExtractionByNameIgnoresTrip(t *testing.T) {
 	srv := newTripTestServer(t)
 
-	// 名前抽出は名前のみや：トリップ無し（レス1）、コテハン後
-	// （レス2）、別トリップ（レス4）の全部が拾えるで。
+	// 名前抽出は名前のみ：トリップ無し（レス1）、コテハン後
+	// （レス2）、別トリップ（レス4）のすべてを拾える。
 	body := getFilteredThreadView(t, srv, "url="+url.QueryEscape(viewerThreadURL)+"&filter=name&fv="+url.QueryEscape("コテハン"))
 	for _, want := range []string{"コテ前", "コテ後1", "別トリップ", "名前: コテハン", "だけ出してるで（3件）"} {
 		if !strings.Contains(body, want) {
@@ -192,8 +192,8 @@ func TestThreadViewExtractionByNameIgnoresTrip(t *testing.T) {
 func TestThreadViewExtractionByTripOnly(t *testing.T) {
 	srv := newTripTestServer(t)
 
-	// トリップ抽出はトリップのみや：名前が違っても同じ
-	// トリップ（レス2・3）だけが出るで。
+	// トリップ抽出はトリップのみ：名前が違っても同じ
+	// トリップ（レス2・3）だけが出る。
 	body := getFilteredThreadView(t, srv, "url="+url.QueryEscape(viewerThreadURL)+"&filter=trip&fv="+url.QueryEscape("◆AbCdEfGh12"))
 	for _, want := range []string{"コテ後1", "同トリップ別人", "トリップ: ◆AbCdEfGh12", "だけ出してるで（2件）"} {
 		if !strings.Contains(body, want) {
@@ -206,7 +206,7 @@ func TestThreadViewExtractionByTripOnly(t *testing.T) {
 		}
 	}
 
-	// 抽出は既読位置を進めへんで (seed の read は2のまま)。
+	// 抽出は既読位置を進めない (seed の read は2のまま)。
 	record, found, err := srv.store.GetThread(context.Background(), "user", viewerThreadURL)
 	if err != nil || !found {
 		t.Fatalf("GetThread: found=%v err=%v", found, err)
@@ -219,8 +219,8 @@ func TestThreadViewExtractionByTripOnly(t *testing.T) {
 func TestThreadViewExtractionDonguriDecorationNotStripped(t *testing.T) {
 	srv := newTripTestServer(t)
 
-	// どんぐり装飾は剥がさへん (運用者判断)：レベルが変わった
-	// レスは名前抽出では別扱いや。
+	// どんぐり装飾は剥がさない (運用者判断)：レベルが変わった
+	// レスは名前抽出では別扱いとなる。
 	body := getFilteredThreadView(t, srv, "url="+url.QueryEscape(viewerThreadURL)+"&filter=name&fv="+url.QueryEscape("警備員[Lv.1][新][苗]"))
 	if !strings.Contains(body, "どんぐり1") || strings.Contains(body, "どんぐり2") {
 		t.Errorf("donguri name extraction should match only the same decoration")
@@ -232,8 +232,8 @@ func TestThreadViewHeaderCarriesNameAndTripLinksSeparately(t *testing.T) {
 
 	body := getFilteredThreadView(t, srv, "url="+url.QueryEscape(viewerThreadURL))
 
-	// 名前リンクはトリップを含まへん名前単体、トリップリンクは
-	// トリップ単体や。別々のリンクとして出るで。
+	// 名前リンクはトリップを含まない名前単体、トリップリンクは
+	// トリップ単体。別々のリンクとして出る。
 	for _, want := range []string{
 		"filter=name&amp;fv=" + url.QueryEscape("コテハン"),
 		"filter=trip&amp;fv=" + url.QueryEscape("◆AbCdEfGh12"),
@@ -248,10 +248,10 @@ func TestThreadViewHeaderCarriesNameAndTripLinksSeparately(t *testing.T) {
 	}
 }
 
-// WishList 11 の端っこや：名前が空でトリップだけのレスは
-// トリップリンクだけが出て、名前リンクは出えへんで。トリップ
+// WishList 11 の境界ケース：名前が空でトリップだけのレスは
+// トリップリンクだけが出て、名前リンクは出ない。トリップ
 // 部分に仕込まれたマークアップも RenderName のホワイトリスト
-// で無力化されるで。
+// で無力化される。
 func TestMakeViewerPostTripOnlyAndXSS(t *testing.T) {
 	vp := makeViewerPost(dat.Post{Number: 1, Name: "◆AbCdEfGh12"}, 0, true, viewerThreadURL, "", dat.RenderOptions{})
 	if vp.NameLink != "" {

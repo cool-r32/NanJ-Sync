@@ -25,7 +25,7 @@ func (s stubMenuBoardProvider) MenuBoardSet(_ context.Context, _ string) map[str
 }
 
 // 案件 1: 検索バーと AI 要約バーの上部固定帯、動的 --toolbar-height、
-// scroll-margin-top、ツリー表示の IntersectionObserver rootMargin 差し引きを検証するで。
+// scroll-margin-top、ツリー表示の IntersectionObserver rootMargin 差し引きを検証する。
 func TestViewerStickyToolbarAndTreeObserverMargin(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -82,7 +82,7 @@ func TestViewerStickyToolbarAndTreeObserverMargin(t *testing.T) {
 	}
 }
 
-// 案件 4: レス本文中のリンク変換と、未登録スレのリンク経由表示（署名＋許可ホスト＋遷移種別境界）を検証するで。
+// 案件 4: レス本文中のリンク変換と、未登録スレのリンク経由表示（署名＋許可ホスト＋遷移種別境界）を検証する。
 func TestViewerInternalLinksAndUnregisteredThreadView(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -134,8 +134,8 @@ func TestViewerInternalLinksAndUnregisteredThreadView(t *testing.T) {
 	}
 
 	// (2) レス内リンク経由（正当な sig + same-origin + 5ch ホスト）なら未登録スレを表示でき、
-	//     お気に入りには自動追加されず、書き込み・要約・ツリー既読追跡も出えへんで。
-	//     また、表示モード切替と抽出リンクに sig が引き継がれるで。
+	//     お気に入りには自動追加されず、書き込み・要約・ツリー既読追跡も出ない。
+	//     また、表示モード切替と抽出リンクに sig が引き継がれる。
 	req := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(otherThread)+"&sig="+url.QueryEscape(validSig)+"&view=tree", nil)
 	attachDefaultSession(t, srv, req)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
@@ -170,7 +170,7 @@ func TestViewerInternalLinksAndUnregisteredThreadView(t *testing.T) {
 		t.Fatalf("viewing unregistered thread must not add to favorites: found=%v err=%v", found, err)
 	}
 
-	// (2b) 設定済み BBS MENU に含まれるカスタム板の未登録スレも正当な sig + same-origin なら表示できるで。
+	// (2b) 設定済み BBS MENU に含まれるカスタム板の未登録スレも正当な sig + same-origin なら表示できる。
 	customSig := srv.signThreadLink("user", customThread)
 	creq := httptest.NewRequest(http.MethodGet, "/thread?url="+url.QueryEscape(customThread)+"&sig="+url.QueryEscape(customSig), nil)
 	attachDefaultSession(t, srv, creq)

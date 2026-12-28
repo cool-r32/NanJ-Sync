@@ -12,8 +12,8 @@ import (
 	"github.com/romtenma/monasync/pkg/store"
 )
 
-// ID の登場回数による強調段階の閾値や（実機照合の 4 段階:
-// 2〜3 / 4〜5 / 6〜7 / 8 以上）。合計 1 は強調なしやで。
+// ID の登場回数による強調段階の閾値（実機照合の 4 段階:
+// 2〜3 / 4〜5 / 6〜7 / 8 以上）。合計 1 は強調なし。
 const (
 	idEmphMinLevel1 = 2
 	idEmphMinLevel2 = 4
@@ -21,16 +21,16 @@ const (
 	idEmphMinLevel4 = 8
 )
 
-// idCountInfo は 1 件のレスが持つ ID のスレ内集計結果や。
-// Occurrence はレス番号順の 1 始まり通し番号、Total はスレ内合計回数やで。
+// idCountInfo は 1 件のレスが持つ ID のスレ内集計結果。
+// Occurrence はレス番号順の 1 始まり通し番号、Total はスレ内合計回数。
 type idCountInfo struct {
 	Occurrence int
 	Total      int
 	id         string
 }
 
-// threadIDCounts はスレ全レスから集計した ID の出現回数や。
-// レス番号順の通し番号（byPostNumber）と ID ごとの合計（totalByID）を持つで。
+// threadIDCounts はスレ全レスから集計した ID の出現回数。
+// レス番号順の通し番号（byPostNumber）と ID ごとの合計（totalByID）を持つ。
 type threadIDCounts struct {
 	byPostNumber map[int]idCountInfo
 	totalByID    map[string]int
@@ -51,9 +51,9 @@ func (c threadIDCounts) totalForID(id string) int {
 }
 
 // computeThreadIDCounts はスレの DAT 全レスから ID ごとの合計回数と
-// 各レスの「何回目か」（レス番号順の通し番号）を 1 回だけ集計するで。
-// ID の無いレスやワッチョイのみのレスは対象外や。重複したレス番号は
-// ツリー表示・あぼーん判定と同じ先勝ちで扱うで。
+// 各レスの「何回目か」（レス番号順の通し番号）を 1 回だけ集計する。
+// ID の無いレスやワッチョイのみのレスは対象外。重複したレス番号は
+// ツリー表示・あぼーん判定と同じ先勝ちで扱う。
 func computeThreadIDCounts(posts []dat.Post) threadIDCounts {
 	type entry struct {
 		number int
@@ -130,32 +130,32 @@ func idEmphasisClass(total int) string {
 }
 
 // buildTreeViewPosts はツリー表示のレスリストを、ChMate が
-// 新着のあるスレを出すやり方で組み立てるやつや:
+// 新着のあるスレを出すやり方で組み立てる:
 //
 //   - 既読部分 (oldRead までのレス番号) は dat.BuildTree の
 //     素の返信ツリーを、確立したルール (レスの親はその最初の
-//     アンカーや) の下で保つ。既読レスの親は常にその前に
-//     来るから、既読部分はそれだけで完全なツリーや。
-//   - 新着 (oldRead を越えた番号) はそのツリーには入らへん
-//     — 入ったら、新しい返信は親がおる場所に埋もれてしまう。
-//     代わりに既読部分の後ろに、自分らの
-//     森として続く。同じ親ルールを新着だけに絞って作るんや:
+//     アンカー) の下で保つ。既読レスの親は常にその前に
+//     来るため、既読部分はそれだけで完全なツリー。
+//   - 新着 (oldRead を越えた番号) はそのツリーには入らない
+//     — 入ると、新しい返信は親がいる場所に埋もれてしまう。
+//     代わりに既読部分の後ろに、独立した
+//     森として続く。同じ親ルールを新着だけに絞って作る:
 //     最初のアンカーが別の新着を指す新着は、その本物のレスの
-//     下に巣食うから、新着同士で返信構造を保つ。
-//   - 最初のアンカーが既読部分のレスを指す新着は巣食えへん
-//     (親が森の外におる)、せやから森のルートになって、その
+//     下にぶら下がるため、新着同士で返信構造を保つ。
+//   - 最初のアンカーが既読部分のレスを指す新着はぶら下がれない
+//     (親が森の外にいる)、そのため森のルートになって、その
 //     既読レスがグレー表示の文脈コピーとして直前に付く。
-//     何への返信かが新着自身の位置で見えるようにな; ルートと
+//     何への返信かが新着自身の位置で見えるようにするため; ルートと
 //     その部分木全体は1段深く出て、コピーの下にその返信として
-//     ぶら下がる。コピーは Context マーク付きや: テンプレートは
-//     それに id を付けへん (本物が唯一の #resN を保持するから、
-//     ジャンプと表示済みレス追跡は影響を受けへん) し、深さ 0 に
-//     座る。アンカーが無い、不正、存在せえへんレスを指す新着は、
-//     コピー無しの深さ 0 の素のルートや。
+//     ぶら下がる。コピーは Context マーク付き: テンプレートは
+//     それに id を付けず (本物が唯一の #resN を保持するため、
+//     ジャンプと表示済みレス追跡は影響を受けない)、深さ 0 に
+//     置かれる。アンカーが無い、不正、存在しないレスを指す新着は、
+//     コピー無しの深さ 0 の素のルート。
 //
 // 前の位置が無い (初読) か新着が無い場合、結果は全レスへの素の
-// BuildTree で、前とまったく同じや — 初読は1つのツリーや
-// (全レスに新着マークは付くけどな)
+// BuildTree で、前とまったく同じ — 初読は1つのツリー
+// (ただし全レスに新着マークは付く)
 func buildTreeViewPosts(all []dat.Post, oldRead int64, markNew bool, threadURL, linkSig string, renderOpts dat.RenderOptions, idCounts threadIDCounts) []viewerPost {
 	plain := func() []viewerPost {
 		entries := dat.BuildTree(all)
@@ -172,8 +172,8 @@ func buildTreeViewPosts(all []dat.Post, oldRead int64, markNew bool, threadURL, 
 	}
 
 	// レスを既読境界で分ける。重複した番号は先勝ちで解決する。
-	// BuildTree が適用するのと同じルールやから、下の検索マップは
-	// ツリー自身の見方と一致するで
+	// BuildTree が適用するのと同じルールのため、下の検索マップは
+	// ツリー自身の見方と一致する
 	byNumber := make(map[int]dat.Post, len(all))
 	readPosts := make([]dat.Post, 0, len(all))
 	var newPosts []dat.Post
@@ -198,15 +198,15 @@ func buildTreeViewPosts(all []dat.Post, oldRead int64, markNew bool, threadURL, 
 		post.Depth = entry.Depth
 		posts = append(posts, post)
 	}
-	// 新着は自分らの森を作る: 新着だけへの BuildTree は確立した
-	// 親ルールをブロック内に適用するから、別の新着にアンカーした
-	// 新着はその本物のレスの下に巣食って、コピーは作られへん。
+	// 新着は独立した森を作る: 新着だけへの BuildTree は確立した
+	// 親ルールをブロック内に適用するため、別の新着にアンカーした
+	// 新着はその本物のレスの下にぶら下がり、コピーは作られない。
 	// 既読部分にアンカーした新着はこの森のルートとして出てくる
-	// (対象が集合の外におる); 最初のアンカーで識別されて、既読の
+	// (対象が集合の外にいる); 最初のアンカーで識別されて、既読の
 	// 対象が文脈コピーとして前に付き、ルートはその部分木全体と
-	// 一緒に1段深くずれる。エントリは前順やから、ルートの部分木は
+	// 一緒に1段深くずれる。エントリは前順のため、ルートの部分木は
 	// 次の深さ 0 エントリまでのエントリの並びで、1つのシフト値が
-	// それをカバーするで
+	// それをカバーする
 	shift := 0
 	for _, entry := range dat.BuildTree(newPosts) {
 		if entry.Depth == 0 {
@@ -233,19 +233,19 @@ func buildTreeViewPosts(all []dat.Post, oldRead int64, markNew bool, threadURL, 
 }
 
 // makeViewerPost はパースしたレス1件をそのビューモデルに変換
-// するやつや。oldRead はこの表示の書き戻し前の既読位置で、
+// する。oldRead はこの表示の書き戻し前の既読位置で、
 // 新着マークを決める。threadURL はスレ自身の URL で、ヘッダの
-// 抽出リンク (WishList 03) はそれに対して作られるで
+// 抽出リンク (WishList 03) はそれに対して作られる
 func makeViewerPost(post dat.Post, oldRead int64, markNew bool, threadURL, linkSig string, renderOpts dat.RenderOptions) viewerPost {
 	return makeViewerPostWithIDCount(post, oldRead, markNew, threadURL, linkSig, renderOpts, idCountInfo{})
 }
 
 func makeViewerPostWithIDCount(post dat.Post, oldRead int64, markNew bool, threadURL, linkSig string, renderOpts dat.RenderOptions, idCount idCountInfo) viewerPost {
-	// 名前とトリップは別項目や (WishList 11)：名前部分と
+	// 名前とトリップは別項目 (WishList 11)：名前部分と
 	// トリップ部分を分けて描いて、それぞれ単体の抽出リンクを
-	// 付けるで。分割は dat.SplitNameField が生フィールドで
-	// 行い、各断片は RenderName のホワイトリストを通るから、
-	// 安全設計は緩まへんで
+	// 付ける。分割は dat.SplitNameField が生フィールドで
+	// 行い、各断片は RenderName のホワイトリストを通るため、
+	// 安全設計は緩まない
 	nameRaw, tripRaw := dat.SplitNameField(post.Name)
 	header := dat.SplitHeader(post.Date)
 	vp := viewerPost{
@@ -281,13 +281,13 @@ func filterURL(threadURL, linkSig, kind, value string) string {
 	return "/thread?" + query.Encode()
 }
 
-// renderDateHeader はレスの日付/ID 欄をヘッダ行用に描くやつや。
-// ID と ワッちょい のトークンは抽出リンクになる。どっちの
+// renderDateHeader はレスの日付/ID 欄をヘッダ行用に描く。
+// ID と ワッちょい のトークンは抽出リンクになる。どちらの
 // トークンも無い欄は verbatim (エスケープ済み) で描かれる。
-// 抽出が存在する前の素の欄とまったく同じや; トークンがある
+// 抽出が存在する前の素の欄とまったく同じ; トークンがある
 // 場合は、行は分解された部分から再組み立てされる — 日付
 // テキスト (と他のトークン。例: BE 値。それらは主要部に
-// 残る)、次にリンクされた識別子やで
+// 残る)、次にリンクされた識別子
 func renderDateHeader(date, threadURL, linkSig string, idCount idCountInfo) template.HTML {
 	parts := dat.SplitHeader(date)
 	if parts.ID == "" && parts.Watchoi == "" {
@@ -360,12 +360,12 @@ func filterLabel(kind, value string) string {
 }
 
 // findUnreadNeighbors は、currentURL の前後でまだ未読レスのある
-// 一番近いスレを返すやつや。お気に入りを管理リストの表示順
+// 一番近いスレを返す。お気に入りを管理リストの表示順
 // (sortThreadsForDisplay: 星ランクグループ、次にタイトル) で
-// 歩くから、前/次リンクはリストページが出すのと同じ順序で
-// 未読スレをたどる。今のスレ自身は絶対返されへんし、その側に
-// 未読スレが存在せえへん場合 (か currentURL がリストに
-// まったく無い場合) はどっちの結果も nil やで
+// 歩くため、前/次リンクはリストページが出すのと同じ順序で
+// 未読スレをたどる。今のスレ自身は絶対に返されず、その側に
+// 未読スレが存在しない場合 (か currentURL がリストに
+// まったく無い場合) はどちらの結果も nil
 func findUnreadNeighbors(threads []store.ThreadRecord, currentURL string) (prev, next *store.ThreadRecord) {
 	return findUnreadNeighborsFiltered(threads, currentURL, true)
 }

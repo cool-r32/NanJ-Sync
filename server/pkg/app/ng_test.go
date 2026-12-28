@@ -19,12 +19,12 @@ func TestPostMatchesNG(t *testing.T) {
 	if !postMatchesNG(ngPost(1, "名無し", date, "このスレ荒らしが来た"), wordRule) {
 		t.Fatal("word in body should match")
 	}
-	// ワードは名前を見へん — 名前にワードがあっても本文になければ
-	// マッチせえへん (ワードとネームは別々に管理する)。
+	// ワードは名前を見ない — 名前にワードがあっても本文になければ
+	// マッチしない (ワードとネームは別々に管理する)。
 	if postMatchesNG(ngPost(1, "荒らし", date, "普通のレス"), wordRule) {
 		t.Fatal("word in name must not match (word is body-only)")
 	}
-	// <br> で分断されたワードはマッチせえへん (タグ除去で改行になる)。
+	// <br> で分断されたワードはマッチしない (タグ除去で改行になる)。
 	if postMatchesNG(ngPost(1, "名無し", date, "荒ら<br>しが来た"), wordRule) {
 		t.Fatal("word split by <br> must not match")
 	}
@@ -33,7 +33,7 @@ func TestPostMatchesNG(t *testing.T) {
 		t.Fatal("word inside a link text should match")
 	}
 
-	// ID は完全一致や。部分一致はあかん。
+	// ID は完全一致。部分一致は不可。
 	idRule := []store.NGRule{{Kind: store.NGRuleKindID, Value: "abcdefgh"}}
 	if !postMatchesNG(ngPost(1, "名無し", date, "普通のレス"), idRule) {
 		t.Fatal("exact ID should match")
@@ -41,12 +41,12 @@ func TestPostMatchesNG(t *testing.T) {
 	if postMatchesNG(ngPost(1, "名無し", date, "普通のレス"), []store.NGRule{{Kind: store.NGRuleKindID, Value: "abc"}}) {
 		t.Fatal("ID substring must not match")
 	}
-	// ID が無いレスは ID ルールにマッチせえへん。
+	// ID が無いレスは ID ルールにマッチしない。
 	if postMatchesNG(ngPost(1, "名無し", "2026/12/03(木) 20:15:30", "普通のレス"), idRule) {
 		t.Fatal("post without ID must not match an ID rule")
 	}
 
-	// ネームはトリップを除いた名前と完全一致や。
+	// ネームはトリップを除いた名前と完全一致。
 	nameRule := []store.NGRule{{Kind: store.NGRuleKindName, Value: "荒らし"}}
 	if !postMatchesNG(ngPost(1, "荒らし◆abcdef", date, "普通のレス"), nameRule) {
 		t.Fatal("name with trip should match the name rule")
@@ -55,7 +55,7 @@ func TestPostMatchesNG(t *testing.T) {
 		t.Fatal("name substring must not match")
 	}
 
-	// ルールが無ければ何もマッチせえへん。
+	// ルールが無ければ何もマッチしない。
 	if postMatchesNG(ngPost(1, "名無し", date, "荒らしが来た"), nil) {
 		t.Fatal("no rules must not match")
 	}
@@ -80,7 +80,7 @@ func TestComputeAboonSet(t *testing.T) {
 	rules := []store.NGRule{{Kind: store.NGRuleKindWord, Value: "荒らし"}}
 	posts := ngChainPosts()
 
-	// 連鎖 OFF: 直接当たったレスだけや。子は残る。
+	// 連鎖 OFF: 直接当たったレスだけ。子は残る。
 	hidden := computeAboonSet(posts, rules, false)
 	if len(hidden) != 1 || !hidden[2] {
 		t.Fatalf("chain OFF: hidden = %v, want only {2}", hidden)
@@ -98,7 +98,7 @@ func TestComputeAboonSet(t *testing.T) {
 		}
 	}
 	// 見えるはずのレス (ネガティブコントロール): 普通のレスとその返信、
-	// 存在せえへん番号への返信、後ろ向きアンカーのレス。
+	// 存在しない番号への返信、後ろ向きアンカーのレス。
 	for _, n := range []int{1, 5, 6, 7, 8} {
 		if hidden[n] {
 			t.Fatalf("chain ON: res %d must stay visible, got %v", n, hidden)

@@ -2,10 +2,10 @@ package config
 
 import "testing"
 
-// UPLIFT 設定は環境からだけ読むんや。
-// このテスト群は本番 .env が使う変数名を固定しとるし、
-// 未設定の UPLIFT 構成が空として読み込まれることも固定しとるで
-// (統合は無効っちゅうことや)。
+// UPLIFT 設定は環境からだけ読む。
+// このテスト群は本番 .env が使う変数名を固定しており、
+// 未設定の UPLIFT 構成が空として読み込まれることも固定する
+// (統合は無効という意味)。
 
 func TestLoadUpliftFromEnv(t *testing.T) {
 	t.Setenv("MONASYNC_USER", "user")
@@ -51,7 +51,7 @@ func TestLoadUpliftUnset(t *testing.T) {
 	}
 }
 
-// WishList 06: UPLIFT 資格はユーザー別の環境変数接尾辞で引くんや。
+// WishList 06: UPLIFT 資格はユーザー別の環境変数接尾辞で引く。
 func TestUpliftForSuffix(t *testing.T) {
 	t.Setenv("MONASYNC_USER", "user")
 	t.Setenv("MONASYNC_PASSWORD", "pass")
@@ -68,27 +68,27 @@ func TestUpliftForSuffix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	// 接尾辞付きが揃っとるユーザーはそっちや。
+	// 接尾辞付きが揃っているユーザーはそちらを使う。
 	if got := cfg.UpliftFor("alice"); got.Email != "alice@example.com" || got.Password != "alice-pass" {
 		t.Errorf("UpliftFor(alice) = %+v, want suffixed values", got)
 	}
-	// 現在のユーザーは接尾辞なしの従来設定へフォールバックや
-	// (既存 .env がそのまま動くためや)。
+	// 現在のユーザーは接尾辞なしの従来設定へフォールバックする
+	// (既存 .env がそのまま動くため)。
 	if got := cfg.UpliftFor("user"); got.Email != "legacy@example.com" {
 		t.Errorf("UpliftFor(user) = %+v, want legacy fallback", got)
 	}
-	// 設定の無いユーザーは空 (UPLIFT 無効) や。他人の資格を
-	// 借りたらあかんのや。
+	// 設定の無いユーザーは空 (UPLIFT 無効)。他人の資格を
+	// 借りてはならない。
 	if got := cfg.UpliftFor("bob"); got != (UpliftSettings{}) {
 		t.Errorf("UpliftFor(bob) = %+v, want empty", got)
 	}
-	// 接尾辞は大文字化 + ハイフンをアンダースコアにや。
+	// 接尾辞は大文字化 + ハイフンをアンダースコアに置換する。
 	if got := EnvSuffix("alice-1_2"); got != "ALICE_1_2" {
 		t.Errorf("EnvSuffix = %q, want ALICE_1_2", got)
 	}
 }
 
-// WishList 06: cookie jar はユーザー別ファイルや。
+// WishList 06: cookie jar はユーザー別ファイル。
 func TestPostCookiePathFor(t *testing.T) {
 	cfg := Config{PostCookiePath: "/data/post_cookies.json"}
 	if got := cfg.PostCookiePathFor("alice"); got != "/data/post_cookies_alice.json" {
@@ -96,8 +96,8 @@ func TestPostCookiePathFor(t *testing.T) {
 	}
 }
 
-// WishList 06: MONASYNC_USER の形があかんかったら起動で弾くんや
-// (ファイル名・環境変数接尾辞に使うからな)。
+// WishList 06: MONASYNC_USER の形式が不正なら起動時に弾く
+// (ファイル名・環境変数接尾辞に使うため)。
 func TestLoadRejectsBadUsername(t *testing.T) {
 	t.Setenv("MONASYNC_USER", "bad name")
 	t.Setenv("MONASYNC_PASSWORD", "pass")
@@ -106,7 +106,7 @@ func TestLoadRejectsBadUsername(t *testing.T) {
 	}
 }
 
-// WishList 12: どんぐり設定も環境からだけ読むんや。
+// WishList 12: どんぐり設定も環境からだけ読む。
 func TestLoadDonguriFromEnv(t *testing.T) {
 	t.Setenv("MONASYNC_USER", "user")
 	t.Setenv("MONASYNC_PASSWORD", "pass")
@@ -133,8 +133,8 @@ func TestLoadDonguriFromEnv(t *testing.T) {
 	}
 }
 
-// WishList 12: どんぐり資格はユーザー別の環境変数接尾辞で引くんや。
-// 接尾辞なしは現在のユーザー (スーパー管理者) 本人にだけ効くで。
+// WishList 12: どんぐり資格はユーザー別の環境変数接尾辞で引く。
+// 接尾辞なしは現在のユーザー (スーパー管理者) 本人にだけ効く。
 func TestDonguriForSuffix(t *testing.T) {
 	t.Setenv("MONASYNC_USER", "user")
 	t.Setenv("MONASYNC_PASSWORD", "pass")
@@ -152,20 +152,20 @@ func TestDonguriForSuffix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	// 接尾辞付きが揃っとるユーザーはそっちや。
+	// 接尾辞付きが揃っているユーザーはそちらを使う。
 	if got := cfg.DonguriFor("alice"); got.Email != "alice@example.com" || got.Password != "alice-pass" {
 		t.Errorf("DonguriFor(alice) = %+v, want suffixed values", got)
 	}
-	// 手動 acorn だけの接尾辞付きも効くんやで。
+	// 手動 acorn だけの接尾辞付きも効く。
 	if got := cfg.DonguriFor("bob"); got.Acorn != "bob-manual-acorn" || got.Email != "" {
 		t.Errorf("DonguriFor(bob) = %+v, want the manual acorn only", got)
 	}
-	// 現在のユーザーは接尾辞なしの従来設定へフォールバックや。
+	// 現在のユーザーは接尾辞なしの従来設定へフォールバックする。
 	if got := cfg.DonguriFor("user"); got.Email != "legacy@example.com" {
 		t.Errorf("DonguriFor(user) = %+v, want legacy fallback", got)
 	}
-	// 設定の無いユーザーは空 (どんぐり無効) や。他人の資格を
-	// 借りたらあかんのや。
+	// 設定の無いユーザーは空 (どんぐり無効)。他人の資格を
+	// 借りてはならない。
 	if got := cfg.DonguriFor("carol"); got != (DonguriSettings{}) {
 		t.Errorf("DonguriFor(carol) = %+v, want empty", got)
 	}

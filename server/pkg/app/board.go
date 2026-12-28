@@ -15,18 +15,18 @@ import (
 )
 
 // boardLinkInfo は、お気に入りリストがスレ行からそのスレの
-// 板ページへリンクを描くのに要るもんや
+// 板ページへリンクを描くのに必要な情報。
 type boardLinkInfo struct {
-	From  string // スレ自身の URL や。板ページの ?from= として運ばれるで
+	From  string // スレ自身の URL。板ページの ?from= として渡される
 	Board string
 	Host  string
 }
 
-// boardLink は保存済みスレ URL の板リンクを導くやつや。URL が
-// read.cgi の形をしとらんかったら nil や (板を導けんから、その
-// 行にはリンクを描かへん)。したらばのスレも自分の板へリンク
-// するで; その板ラベルはカテゴリと板 id の組や。JBBS の板が
-// 指されるのはそのレベルやで
+// boardLink は保存済みスレ URL の板リンクを導出する。URL が
+// read.cgi の形式でない場合は nil を返す (板を導出できないため、その
+// 行にはリンクを描かない)。したらばのスレも自身の板へリンク
+// する; その板ラベルはカテゴリと板 id の組。JBBS の板は
+// そのレベルで識別される。
 func boardLink(threadURL string) *boardLinkInfo {
 	if loc, ok := dat.ParseShitarabaURL(threadURL); ok {
 		return &boardLinkInfo{From: threadURL, Board: loc.Category + "/" + loc.Board, Host: loc.Host}
@@ -38,8 +38,8 @@ func boardLink(threadURL string) *boardLinkInfo {
 	return &boardLinkInfo{From: threadURL, Board: loc.Board, Host: loc.Host}
 }
 
-// knownThreadForm は、URL が板機能の扱えるスレ形式のどれかを
-// 返すやつや: 5ch の read.cgi の形か、したらばのずれた形や
+// knownThreadForm は、URL が板機能で扱えるスレ形式のいずれかを
+// 判定する: 5ch の read.cgi 形式か、したらばのずれた形式。
 func knownThreadForm(threadURL string) bool {
 	if _, ok := dat.ParseThreadURL(threadURL); ok {
 		return true
@@ -49,27 +49,27 @@ func knownThreadForm(threadURL string) bool {
 }
 
 type boardThreadRow struct {
-	URL         string // 板スレの正規 read.cgi URL や
+	URL         string // 板スレの正規 read.cgi URL
 	Title       string
 	Count       int64
-	Created     string // スレ開始時刻や。キーがタイムスタンプやないときは "" や
-	CreatedUnix string // ソート用の Unix 秒や。不明なときは "" や
-	Momentum    string // 1日あたりのレス数や。不明なときは "" や
-	MomentumVal string // ソート用の生の勢い値や。不明なときは "" や
-	Registered  bool   // もうお気に入りに入っとるかどうかや
+	Created     string // スレ開始時刻。キーがタイムスタンプでないときは ""
+	CreatedUnix string // ソート用の Unix 秒。不明なときは ""
+	Momentum    string // 1日あたりのレス数。不明なときは ""
+	MomentumVal string // ソート用の生の勢い値。不明なときは ""
+	Registered  bool   // 既にお気に入りに入っているかどうか
 }
 
 type boardPageData struct {
 	Board    string
 	Host     string
-	From     string // ページに到達した元のスレ URL や
-	BoardURL string // メニューブラウザから来たときの板トップ URL や (WishList 05)
-	// NewThreadURL は新規スレ立てフォームへの板トップ URL や
+	From     string // ページに到達した元のスレ URL
+	BoardURL string // メニューブラウザから来たときの板トップ URL (WishList 05)
+	// NewThreadURL は新規スレ立てフォームへの板トップ URL
 	// (WishList 16)。5ch 板で書き込みが有効なときだけ入る;
-	// したらばや書き込み無効やと "" で、リンクは出えへんで
+	// したらばや書き込み無効の場合は "" で、リンクは出ない
 	NewThreadURL string
 	Message      string
-	// Error は失敗文言（D）や。?error= で受けて .notice-state で
+	// Error は失敗文言（D）。?error= で受けて .notice-state で
 	// 描く（§2.3）。成功文言の Message（E、?message=）とは分ける。
 	Error     string
 	Threads   []boardThreadRow
@@ -112,14 +112,14 @@ func buildBoardErrorTemplate() string {
 	return replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 }
 
-// handleBoardPage は板のライブなスレ一覧 (subject.txt から、
-// 要求のたびに取得) を見せるやつや。まだお気に入りやない
-// スレを登録できるようにや。板の特定は2通りある: ?from= は
-// その板の保存済みスレどれかの URL で — スキーム、ホスト、
-// プレフィックス、板名は全部その実 URL から来る — もう1つは
-// ?boardurl= で、BBS メニューがリンクする板トップ URL や
+// handleBoardPage は板のライブなスレ一覧 (subject.txt から
+// リクエストのたびに取得) を表示する。まだお気に入りでない
+// スレを登録できるようにするための画面。板の特定は2通りある: ?from= は
+// その板の保存済みスレのいずれかの URL で — スキーム、ホスト、
+// プレフィックス、板名はすべてその実 URL から取る — もう1つは
+// ?boardurl= で、BBS メニューがリンクする板トップ URL
 // (WishList 05 のメニューブラウザ)。まだお気に入りの無い
-// 板用やで
+// 板用。
 func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -139,7 +139,7 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 	boardURL := strings.TrimSpace(r.URL.Query().Get("boardurl"))
 	boardName, boardHost := "", ""
 	shitaraba := false
-	var boardLoc dat.Location // メニューモードでの板の位置や
+	var boardLoc dat.Location // メニューモードでの板の位置
 	if sloc, ok := dat.ParseShitarabaURL(from); ok {
 		boardName, boardHost, shitaraba = sloc.Category+"/"+sloc.Board, sloc.Host, true
 		boardURL = ""
@@ -147,8 +147,8 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 		boardName, boardHost = loc.Board, loc.Host
 		boardURL = ""
 	} else if loc, ok := dat.ParseBoardURL(boardURL); ok {
-		// メニューモード: 元スレがあらへんから、追加フォームの
-		// 戻り先は from= やなくこの板 URL になるで
+		// メニューモード: 元スレが無いため、追加フォームの
+		// 戻り先は from= ではなくこの板 URL になる
 		boardName, boardHost, boardLoc = loc.Board, loc.Host, loc
 		from = ""
 	}
@@ -208,7 +208,7 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 			threadURL, ok = dat.ThreadURL(from, subject.Key)
 		default:
 			// メニューモード: 正規の read.cgi URL は板の
-			// 位置情報そのものから組み立てるで
+			// 位置情報そのものから組み立てる
 			threadURL, ok = boardLoc.ThreadURL(subject.Key), subject.Key != ""
 		}
 		if !ok {
@@ -232,8 +232,8 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 新規スレ立て (WishList 16) へのリンク: 5ch 板で書き込みが
-	// 有効なときだけや。メニューモードは板 URL そのもの、
-	// from モードは元スレから板トップ URL を組み立てるんや
+	// 有効なときだけ設定する。メニューモードは板 URL そのもの、
+	// from モードは元スレから板トップ URL を組み立てる。
 	newThreadURL := ""
 	if !shitaraba && s.posterFor(username) != nil {
 		if boardURL != "" {
@@ -245,9 +245,9 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 他のリスト系ページと同じで no-store や: 読んでから戻る
-	// ボタンでここへ戻ると再リクエストが走るから、タブバーの
-	// 未読合計は今の数字になるで
+	// 他のリスト系ページと同じく no-store: 閲覧後に戻る
+	// ボタンで戻ると再リクエストが走るため、タブバーの
+	// 未読合計は現在の数字になる。
 	renderHTML(w, http.StatusOK, true, boardPageTmpl, boardPageData{
 		Board:        boardName,
 		Host:         boardHost,
@@ -267,9 +267,9 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleAddThread は板のスレ1件を新しいお気に入りとして登録
-// するやつや (POST /threads/add)。登録は store がサーバー
-// 追加保護フラグ付きでやる; このハンドラはフォームを検証
-// して、結果を板ページに戻して知らせるで
+// する (POST /threads/add)。登録は store がサーバー
+// 追加保護フラグ付きで行う; このハンドラはフォームを検証
+// し、結果を板ページに戻して通知する。
 func (s *Server) handleAddThread(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -291,7 +291,7 @@ func (s *Server) handleAddThread(w http.ResponseWriter, r *http.Request) {
 	boardURL := strings.TrimSpace(r.FormValue("boardurl"))
 
 	// 成功文言は E として message=、失敗文言は D として
-	// error= で返す（§2.3）。戻り先の決め方は共通や。
+	// error= で返す（§2.3）。戻り先の決め方は共通。
 	redirectWithKey := func(key, message string) {
 		if from != "" && knownThreadForm(from) {
 			redirectWithFlash(w, r, "/board?from="+url.QueryEscape(from), key, message)
@@ -299,7 +299,7 @@ func (s *Server) handleAddThread(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, ok := dat.ParseBoardURL(boardURL); ok {
 			// 板ページへはメニューブラウザから来た: 板トップ
-			// URL でそこへ戻るで
+			// URL でそこへ戻る
 			redirectWithFlash(w, r, "/board?boardurl="+url.QueryEscape(boardURL), key, message)
 			return
 		}

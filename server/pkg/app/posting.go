@@ -15,16 +15,16 @@ import (
 )
 
 // 書き込みエンドポイントは WebUI から板 (5ch と したらば) への
-// 唯一の書き込みパスや。プロトコルの仕事は全部 pkg/post に
+// 唯一の書き込みパス。プロトコル処理はすべて pkg/post に
 // ある (bbs.cgi / write.cgi のフォーム、Shift_JIS / EUC-JP、
 // クッキー、確認フロー); ここのハンドラは、対象が読み手自身の
-// お気に入りの1つかを確認して、フォーム値を渡して、結果を
-// 描くだけや。書き込みが出るのは書き込みモジュールが有効な
-// ときだけや — 無い場合はこのエンドポイントだけが無効に
-// なって、他には何も影響あらへんで。書き込みサービスは
-// ユーザー別や (WishList 06): cookie jar も UPLIFT・どんぐり
-// 資格もユーザーごとに分かれとるから、確認トークンも自分の
-// サービスの中でしか通用せえへんのやで。
+// お気に入りの1つかを確認し、フォーム値を渡して結果を
+// 描くだけ。書き込みが有効になるのは書き込みモジュールが有効な
+// ときだけ — 無い場合はこのエンドポイントだけが無効に
+// なり、他には何も影響しない。書き込みサービスは
+// ユーザー別 (WishList 06): cookie jar も UPLIFT・どんぐり
+// 資格もユーザーごとに分かれているため、確認トークンも自身の
+// サービスの中でしか通用しない。
 
 type postFormData struct {
 	Title   string
@@ -35,16 +35,16 @@ type postFormData struct {
 	Notice  string
 	Detail  string
 	// ShowUplift は「UPLIFT で書き込むで」チェックボックスを
-	// 出すかどうかや (WishList 08): 会員が設定済みの 5ch 対象
-	// のときだけや。UseUplift はチェックボックスの状態で —
-	// 既定はチェック済み、エラー再表示でも保持されるから、
-	// リトライが送るのは読み手の選択通りになるで
+	// 出すかどうか (WishList 08): 会員が設定済みの 5ch 対象
+	// のときだけ。UseUplift はチェックボックスの状態 —
+	// 既定はチェック済み、エラー再表示でも保持されるため、
+	// リトライ時は読み手の選択通りに送信される。
 	ShowUplift bool
 	UseUplift  bool
 	// ShowDonguri は「どんぐりで書き込むで」チェックボックスを
-	// 出すかどうかや (WishList 12): 警備員●が設定済みの 5ch 対象
-	// のときだけや。UseDonguri はチェックボックスの状態で —
-	// 既定はチェック済み、エラー再表示でも保持されるで
+	// 出すかどうか (WishList 12): 警備員●が設定済みの 5ch 対象
+	// のときだけ。UseDonguri はチェックボックスの状態 —
+	// 既定はチェック済み、エラー再表示でも保持される。
 	ShowDonguri bool
 	UseDonguri  bool
 	AppHeader   template.HTML
@@ -89,7 +89,7 @@ func buildPostConfirmTemplate() string {
 }
 
 type postResultData struct {
-	URL       string // スレ URL や。不明なとき (トークン期限切れ) は "" や
+	URL       string // スレ URL。不明なとき (トークン期限切れ) は ""
 	Message   string
 	Detail    string
 	AppHeader template.HTML
@@ -109,7 +109,7 @@ func buildPostResultTemplate() string {
 }
 
 // handlePost はお気に入りスレ1件の書き込みフォーム (GET) と
-// 送信 (POST) を担当するやつや
+// 送信 (POST) を担当する。
 func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -134,8 +134,8 @@ func (s *Server) handlePostForm(w http.ResponseWriter, r *http.Request) {
 	form := postFormData{Title: title, URL: threadURL, UseUplift: true, UseDonguri: true}
 	// 返信 (WishList 14): ?reply=N で本文欄に >>N を、&quote=1
 	// なら参照レスの本文を "> " 付きで足して開く。N が範囲外や
-	// DAT が取れへんときは replyPrefill がエラーを描いて、
-	// フォームは出さへん。
+	// DAT が取得できないときは replyPrefill がエラーを描き、
+	// フォームは出さない。
 	if replyParam := strings.TrimSpace(r.URL.Query().Get("reply")); replyParam != "" {
 		message, ok := s.replyPrefill(w, r, threadURL, replyParam, r.URL.Query().Get("quote") == "1")
 		if !ok {
@@ -146,13 +146,13 @@ func (s *Server) handlePostForm(w http.ResponseWriter, r *http.Request) {
 	s.renderPostForm(w, r, form)
 }
 
-// replyPrefill は返信プリフィルの本文を作るやつや (WishList 14):
-// >>N だけか、quote なら >>N + 参照レスの本文を "> " 付きで。
-// 参照レスの本文は DAT から取る (viewer と同じ Fetch 経路や)。
-// N が数字やない・1 未満・スレに無い番号のときは 400、DAT が
-// 取れへんときは 502、DAT 自体が無効なサーバーでは 503 を描いて
-// false を返すで。UPLIFT・どんぐりのチェックボックスや確認
-// フローには触らへん (プリフィルは本文の初期値だけや)。
+// replyPrefill は返信プリフィルの本文を作る (WishList 14):
+// >>N のみ、または quote なら >>N + 参照レスの本文を "> " 付きで返す。
+// 参照レスの本文は DAT から取る (viewer と同じ Fetch 経路)。
+// N が数字でない・1 未満・スレに無い番号のときは 400、DAT が
+// 取得できないときは 502、DAT 自体が無効なサーバーでは 503 を描いて
+// false を返す。UPLIFT・どんぐりのチェックボックスや確認
+// フローには触らない (プリフィルは本文の初期値のみ)。
 func (s *Server) replyPrefill(w http.ResponseWriter, r *http.Request, threadURL, replyParam string, quote bool) (string, bool) {
 	n, err := strconv.Atoi(replyParam)
 	if err != nil || n < 1 {
@@ -193,11 +193,11 @@ func (s *Server) replyPrefill(w http.ResponseWriter, r *http.Request, threadURL,
 
 // upliftCheckboxOffered は、threadURL 用の書き込みフォームが
 // レスごとの「UPLIFT で書き込むで」チェックボックスを出すか
-// どうかを返すやつや (WishList 08): 会員が設定済みで、対象が
-// 5ch スレやないとあかん — UPLIFT は 5ch の会員制度で、
-// したらばの書き込みには絶対適用されへん。チェックボックスが
-// 出んときは、フォームにその痕跡は一切あらへんし、書き込みの
-// 振る舞いはその選択肢が存在する前とまったく同じやで
+// どうかを返す (WishList 08): 会員が設定済みで、対象が
+// 5ch スレでなければならない — UPLIFT は 5ch の会員制度であり、
+// したらばの書き込みには一切適用されない。チェックボックスが
+// 出ないときは、フォームにその痕跡は一切無く、書き込みの
+// 振る舞いはその選択肢が存在する前とまったく同じ。
 func (s *Server) upliftCheckboxOffered(username string, threadURL string) bool {
 	poster := s.posterFor(username)
 	if poster == nil || dat.IsShitarabaURL(threadURL) || dat.IsShitarabaHost(threadURL) {
@@ -259,9 +259,9 @@ func (s *Server) handlePostSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	useUplift, useDonguri := s.resolvePostOptions(r, username, threadURL)
 	form.UseUplift = useUplift
-	// どんぐりチェックボックス (WishList 12) も同じ扱いや:
-	// フォームが出したときだけ存在して、出したのに欄が無いのは
-	// 読み手がチェックを外したということや
+	// どんぐりチェックボックス (WishList 12) も同じ扱い:
+	// フォームが出したときだけ存在し、出したのに欄が無いのは
+	// 読み手がチェックを外したということ。
 	form.UseDonguri = useDonguri
 	if strings.TrimSpace(form.Message) == "" {
 		form.Notice = "本文入れてや"
@@ -281,8 +281,8 @@ func (s *Server) handlePostSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePostConfirm は、読み手がボタンを押したときに中継
-// された確認を送信するやつや。トークンは板が出した正確な
-// 欄の代表で、書き込みモジュールがサーバー側に保持しとるで
+// された確認を送信する。トークンは板が出した正確な
+// 欄の代表で、書き込みモジュールがサーバー側に保持している。
 func (s *Server) handlePostConfirm(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -322,12 +322,12 @@ func (s *Server) handlePostConfirm(w http.ResponseWriter, r *http.Request) {
 	s.renderPostOutcome(w, r, username, result, nil)
 }
 
-// renderPostOutcome は分類済みの書き込み結果を1つ描くやつや:
-// 成功したらスレ画面に戻る (再取得するから新しいレスはそこに
-// ある)、確認なら中継ページを描いて、エラーなら送信値がまだ
-// 分かっとる間は (新規送信) その値で書き込みフォームを描き
-// 直して、分からん場合は (確認の送信 — 欄は設計上サーバー側に
-// 残っとる) 結果ページを描くで
+// renderPostOutcome は分類済みの書き込み結果を1つ描く:
+// 成功したらスレ画面に戻る (再取得するため新しいレスはそこに
+// ある)、確認なら中継ページを描き、エラーなら送信値がまだ
+// 分かっている間は (新規送信) その値で書き込みフォームを描き
+// 直し、分からない場合は (確認の送信 — 欄は設計上サーバー側に
+// 残っている) 結果ページを描く。
 func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, username string, result *post.Result, form *postFormData) {
 	switch result.Kind {
 	case post.KindSuccess:
@@ -369,11 +369,11 @@ func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, usern
 	}
 }
 
-// recordPostHistory は書き込み成功を書き込み履歴へ残すやつや
-// (WishList 18)。タイトルはフォームが持っとったらそっち、
+// recordPostHistory は書き込み成功を書き込み履歴へ残す
+// (WishList 18)。タイトルはフォームが持っていればそちら、
 // 確認経由 (form が nil) は保存済みスレから取る。抜粋は送った
-// 本文の先頭 100 文字だけや。履歴の失敗で書き込み自体を
-// 壊したらあかんから、エラーはログだけや
+// 本文の先頭 100 文字のみ。履歴の失敗で書き込み自体を
+// 壊してはならないため、エラーはログ出力のみ行う。
 func (s *Server) recordPostHistory(ctx context.Context, username string, result *post.Result, form *postFormData) {
 	title := ""
 	if form != nil {
@@ -389,11 +389,11 @@ func (s *Server) recordPostHistory(ctx context.Context, username string, result 
 	}
 }
 
-// postTarget は書き込みリクエストの対象を検証するやつや:
+// postTarget は書き込みリクエストの対象を検証する:
 // 書き込みが有効で、スレが読み手の保存済みお気に入りの1つ
-// やないとあかん — viewer と同じガードやから、このエンド
-// ポイントが任意スレへの書き込みプロキシにはならへん。
-// 失敗は自分で描いて、進めてええかどうかを返すで
+// でなければならない — viewer と同じガードのため、このエンド
+// ポイントが任意スレへの書き込みプロキシにはならない。
+// 失敗は自身で描き、進めてよいかどうかを返す。
 func (s *Server) postTarget(w http.ResponseWriter, r *http.Request, username, threadURL string) (title string, poster threadPoster, ok bool) {
 	poster = s.posterFor(username)
 	if poster == nil {
@@ -425,9 +425,9 @@ func (s *Server) postTarget(w http.ResponseWriter, r *http.Request, username, th
 }
 
 func (s *Server) renderPostForm(w http.ResponseWriter, r *http.Request, data postFormData) {
-	// 呼び出し側やなくここで導くから、フォームのどの描画
+	// 呼び出し側ではなくここで導くため、フォームのどの描画
 	// (初回表示、エラー再表示、結果の再表示) でも UPLIFT・
-	// どんぐりのチェックボックスは同じ条件で出るんや
+	// どんぐりのチェックボックスは同じ条件で表示される。
 	data.ShowUplift = s.upliftCheckboxOffered(usernameFromContext(r.Context()), data.URL)
 	data.ShowDonguri = s.donguriCheckboxOffered(usernameFromContext(r.Context()), data.URL)
 	data.AppHeader = s.appHeader(r)

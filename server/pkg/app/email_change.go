@@ -56,7 +56,7 @@ func (s *Server) handleSettingsEmail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 		return
 	}
-	// 発行系 POST は成功・失敗を問わず IP レート制限へカウントするで（決定）。
+	// 発行系 POST は成功・失敗を問わず IP レート制限へカウントする（決定）。
 	s.recordAuthFailure(ip)
 
 	currentPassword := r.FormValue("current_password")
@@ -189,7 +189,7 @@ func (s *Server) handleSettingsEmailVerify(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// 旧メールアドレスへ変更通知（コードなし）を送るで。
+	// 旧メールアドレスへ変更通知（コードなし）を送る。
 	notice := mailer.BuildEmailChangedNoticeMessage(oldEmail)
 	if err := s.mail.Send(r.Context(), notice); err != nil {
 		log.Printf("旧メールアドレスへの変更通知送信に失敗したで (ユーザー %q): %v", username, err)

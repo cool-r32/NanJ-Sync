@@ -149,7 +149,7 @@ func TestHandleSyncReturnsUnionStatuses(t *testing.T) {
 		byURL[url] = thread.State
 	}
 
-	// フォークの意味論や：リクエストにあらへんスレは保持されて返されるんや。
+	// フォークの意味論：リクエストに無いスレは保持されて返される。
 	if byURL["https://example.com/test/read.cgi/board/100/"] != "a" {
 		t.Fatalf("server-only response state = %q, want a", byURL["https://example.com/test/read.cgi/board/100/"])
 	}
@@ -159,8 +159,8 @@ func TestHandleSyncReturnsUnionStatuses(t *testing.T) {
 	if byURL["https://example.com/test/read.cgi/board/300/"] != "a" {
 		t.Fatalf("client-only response state = %q, want a", byURL["https://example.com/test/read.cgi/board/300/"])
 	}
-	// payload は常時付けるで（payload なしの "n" にはせえへん）。せやから
-	// rebuild 型のクライアントでも返された全スレを再構築できるんや。
+	// payload は常時付ける（payload なしの "n" にはしない）。そのため
+	// rebuild 型のクライアントでも返された全スレを再構築できる。
 	if byThread["https://example.com/test/read.cgi/board/200/"].Read == nil {
 		t.Fatal("shared response read should be included")
 	}
@@ -241,8 +241,8 @@ func TestHandleSyncKeepsThreadsAcrossPartialSyncs(t *testing.T) {
 
 	byURL := responseThreadsByURL(t, rec3.Body.Bytes())
 
-	// フォークの意味論や：省略では絶対に消えへんし、古いクライアントが
-	// スレを再送してきても、拒否せんとマージするんや。
+	// フォークの意味論：省略では絶対に消えず、古いクライアントが
+	// スレを再送してきても拒否せずマージする。
 	if _, ok := byURL["https://example.com/test/read.cgi/board/200/"]; !ok {
 		t.Fatal("stale client thread should be kept in the response")
 	}
@@ -616,9 +616,9 @@ func TestHandleDeleteThreadRemovesStoredThread(t *testing.T) {
 	}
 }
 
-// HTTP 越しの ChMate 風フローや：フル同期のあと、お気に入りグループが
-// 空の変更なし同期をやるで。2回目の応答でも全お気に入りが載っとらな
-// あかんのや（本家 MonaSync で観測された全消えの回帰テストや）。
+// HTTP 越しの ChMate 風フロー：フル同期のあと、お気に入りグループが
+// 空の変更なし同期を行う。2回目の応答でも全お気に入りが載っていなければ
+// ならない（本家 MonaSync で観測された全消えの回帰テスト）。
 func TestHandleSyncEmptyGroupKeepsFavorites(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() {

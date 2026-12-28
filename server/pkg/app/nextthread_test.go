@@ -14,7 +14,7 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// 次スレ (WishList 17) のテストや。
+// 次スレ (WishList 17) のテスト。
 
 func TestNextThreadTitle(t *testing.T) {
 	cases := []struct{ in, want string }{
@@ -39,7 +39,7 @@ func TestNextThreadTitle(t *testing.T) {
 }
 
 // seedNextThread は指定タイトルのお気に入りスレを 1 件だけ入れる
-// やつや (次スレの下書きテスト用)。
+// ヘルパー (次スレの下書きテスト用)。
 func seedNextThread(t *testing.T, srv *Server, threadURL, title string) {
 	t.Helper()
 	req := syncxml.Request{
@@ -79,27 +79,27 @@ func TestHandleNewThreadFormPrefillsNextThread(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	// タイトルは 1 つ進むで。
+	// タイトルは 1 つ進む。
 	if !strings.Contains(body, `name="subject" value="テスト Part3"`) {
 		t.Fatalf("form should prefill the next title (テスト Part3), got:\n%s", body)
 	}
-	// >>1 は <br> が改行に、実体参照が戻って、末尾に元スレの
-	// タイトルと URL が付くで (ChMate と同じ並び)。
+	// >>1 は <br> が改行になり、実体参照が戻って、末尾に元スレの
+	// タイトルと URL が付く (ChMate と同じ並び)。
 	wantMsg := "一行目\n二行目 &amp; さん\n\nテスト Part2\n" + nextThreadURL
 	if !strings.Contains(body, wantMsg) {
 		t.Fatalf("form should prefill >>1 + title + URL, want %q in body", wantMsg)
 	}
-	// 板は指定通りや。
+	// 板は指定通り。
 	if !strings.Contains(body, `name="board" value="`+nextThreadBoardURL+`"`) {
 		t.Fatal("form should keep the board URL")
 	}
-	// >>1 は保存しとる dat から取るから、Fetch は呼ばれへんのや。
+	// >>1 は保存済みの dat から取るため、Fetch は呼ばれない。
 	if fetchCalls != 0 {
 		t.Fatalf("Fetch calls = %d, want 0 (cached dat should be used for >>1)", fetchCalls)
 	}
 }
 
-// 板が無かったら元スレから導くで。
+// 板が無い場合は元スレから導く。
 func TestHandleNewThreadFormDerivesBoardFromNextThread(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
 	seedNextThread(t, srv, nextThreadURL, "テスト Part2")
@@ -118,13 +118,13 @@ func TestHandleNewThreadFormDerivesBoardFromNextThread(t *testing.T) {
 	if !strings.Contains(body, `name="subject" value="テスト Part3"`) {
 		t.Fatal("form should prefill the next title")
 	}
-	// キャッシュに無かったら Fetch に落とすで。
+	// キャッシュに無ければ Fetch に落とす。
 	if fetchCalls != 1 {
 		t.Fatalf("Fetch calls = %d, want 1 (cache miss falls back to Fetch)", fetchCalls)
 	}
 }
 
-// 元スレがお気に入りに無かったら下書きは入れへん (フォームは
+// 元スレがお気に入りに無い場合は下書きは入れない (フォームは
 // 普通に開く)。
 func TestHandleNewThreadFormNextThreadNotFavourite(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
@@ -143,7 +143,7 @@ func TestHandleNewThreadFormNextThreadNotFavourite(t *testing.T) {
 	}
 }
 
-// >>1 が取れへんかったらタイトルだけ入れるで。
+// >>1 が取れなかった場合はタイトルだけ入れる。
 func TestHandleNewThreadFormNextThreadFirstPostMissing(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
 	seedNextThread(t, srv, nextThreadURL, "テスト Part2")
@@ -163,7 +163,7 @@ func TestHandleNewThreadFormNextThreadFirstPostMissing(t *testing.T) {
 	}
 }
 
-// スレ画面のバーに次スレ立てリンクが出るで。
+// スレ画面のバーに次スレ立てリンクが出る。
 func TestViewerFloatbarNextThreadLink(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -181,7 +181,7 @@ func TestViewerFloatbarNextThreadLink(t *testing.T) {
 	}
 }
 
-// 書き込みが無効やと次スレ立てリンクも出えへんのや。
+// 書き込みが無効だと次スレ立てリンクも出ない。
 func TestViewerFloatbarNextThreadLinkHiddenWithoutPoster(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -197,7 +197,7 @@ func TestViewerFloatbarNextThreadLinkHiddenWithoutPoster(t *testing.T) {
 	}
 }
 
-// したらばのスレでは次スレ立てリンクは出えへんのや。
+// したらばのスレでは次スレ立てリンクは出ない。
 func TestViewerFloatbarNextThreadLinkHiddenForShitaraba(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })

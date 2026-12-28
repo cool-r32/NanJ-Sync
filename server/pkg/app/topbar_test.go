@@ -507,7 +507,7 @@ func TestFooterOnAllTabPages(t *testing.T) {
 		srv := newTabBarTestServer(t)
 		// メニューハンドラは menu フェッチャが無いとエラー画面に
 		// なるため、menu_test.go の stubMenuFetcher で 1 件だけ
-		// 読み込めたメニューを返す（全滅やと 502 のエラー画面で
+		// 読み込めたメニューを返す（全滅すると 502 のエラー画面で
 		// フッター対象外になる）。
 		srv.menu = &stubMenuFetcher{sections: []dat.MenuSource{
 			{URL: "https://menu.example/bbsmenu.html", Categories: []dat.MenuCategory{
@@ -554,7 +554,7 @@ func TestSettingsNGDeleteButtonIsDeleteButton(t *testing.T) {
 }
 
 // TestHistoryEmptyUsesDiv (§2.4.6・§3.5): 履歴の空表示は
-// 他ページと揃えて <div class="empty"> にする（<p> やない）。
+// 他ページと揃えて <div class="empty"> にする（<p> ではない）。
 func TestHistoryEmptyUsesDiv(t *testing.T) {
 	srv := newTabBarTestServer(t)
 	code, _, body := doGet(t, srv, "/history", srv.handleHistoryPage)

@@ -1,17 +1,17 @@
 package store
 
-// WishList 06: 複数ユーザー対応のユーザー管理や。
+// WishList 06: 複数ユーザー対応のユーザー管理。
 //
-// ユーザーは users テーブルに住む: 管理者ユーザー (is_admin) は
-// 通常ユーザーの権限に加えてユーザー管理ができて、通常ユーザーは
-// ユーザー管理ができへん。パスワードは Argon2id でハッシュ化して
-// 保存するんや (平文は絶対置かへん)。最初の管理者は現在の
-// ユーザー (環境変数 MONASYNC_USER) を移行時に取り込むんやで
+// ユーザーは users テーブルに格納される。管理者ユーザー (is_admin) は
+// 通常ユーザーの権限に加えてユーザー管理ができ、通常ユーザーは
+// ユーザー管理ができない。パスワードは Argon2id でハッシュ化して
+// 保存する (平文は絶対に置かない)。最初の管理者は現在の
+// ユーザー (環境変数 MONASYNC_USER) を移行時に取り込む
 // (BootstrapLegacyAdmin)。環境変数の組自体はフォールバックとして
-// 残るけど、それは認証側 (pkg/app) の話や — ここは DB 側だけや。
+// 残るが、それは認証側 (pkg/app) の話 — ここは DB 側のみ。
 //
-// UPLIFT・どんぐりの資格情報はここには置かへん: あれは環境変数
-// 接尾辞方式で、設定 DB にも設定画面にも届いたらあかんのやで。
+// UPLIFT・どんぐりの資格情報はここには置かない。それらは環境変数
+// 接尾辞方式で、設定 DB にも設定画面にも届いてはならない。
 
 import (
 	"context"
@@ -39,7 +39,7 @@ type authCacheEntry struct {
 
 const authCacheTTL = 30 * time.Second
 
-// argonSem は Argon2id (19MiB/回) の同時実行数を抑えて OOM DoS を防ぐセマフォや。
+// argonSem は Argon2id (19MiB/回) の同時実行数を抑えて OOM DoS を防ぐセマフォ。
 var argonSem = func() chan struct{} {
 	n := runtime.NumCPU()
 	if n < 1 {
@@ -51,54 +51,54 @@ var argonSem = func() chan struct{} {
 	return make(chan struct{}, n)
 }()
 
-// Argon2id のパラメータや (OWASP 推奨値やで): メモリ 19MiB、
-// 反復 2 回、並列 1。ログインのたびに走るけど、同期も閲覧も
-// 高頻度やあらへんからこの重さでええんや。
+// Argon2id のパラメータ (OWASP 推奨値): メモリ 19MiB、
+// 反復 2 回、並列 1。ログインのたびに走るが、同期も閲覧も
+// 高頻度ではないためこの重さで問題ない。
 const (
 	argonTime    = 2
-	argonMemory  = 19 * 1024 // KiB 単位で 19MiB や
+	argonMemory  = 19 * 1024 // KiB 単位で 19MiB
 	argonThreads = 1
 	argonKeyLen  = 32
 	argonSaltLen = 16
 )
 
-// ValidUsername はユーザー名として使える形かどうかを返すんや。
-// 単一定義の config.ValidUsername へ委譲するで。
+// ValidUsername はユーザー名として使える形かどうかを返す。
+// 単一定義の config.ValidUsername へ委譲する。
 func ValidUsername(username string) bool {
 	return config.ValidUsername(username)
 }
 
 var (
-	// ErrUserExists は同名ユーザーが既におるときのエラーや。
+	// ErrUserExists は同名ユーザーが既に存在するときのエラー。
 	ErrUserExists = errors.New("user already exists")
-	// ErrUserNotFound は対象ユーザーがおらんときのエラーや。
+	// ErrUserNotFound は対象ユーザーが存在しないときのエラー。
 	ErrUserNotFound = errors.New("user not found")
-	// ErrInvalidUsername はユーザー名の形があかんときのエラーや。
+	// ErrInvalidUsername はユーザー名の形式が不正なときのエラー。
 	ErrInvalidUsername = errors.New("invalid username")
-	// ErrLastAdmin は最後の管理者を消したり降格したりしようと
-	// したときのエラーや。管理者がゼロになったらユーザー管理が
-	// 二度とできへんようになるからな (環境変数フォールバックは
-	// あるけど、それに頼る形にはせえへんのや)。
+	// ErrLastAdmin は最後の管理者を削除または降格しようと
+	// したときのエラー。管理者がゼロになるとユーザー管理が
+	// 二度とできなくなるため (環境変数フォールバックは
+	// あるが、それに頼る形にはしない)。
 	ErrLastAdmin = errors.New("cannot remove the last admin")
-	// errDeleteUserNoRows は条件付き DELETE が 0 行やった印や。
-	// withWriteTx の外（writeMu 解放後）で GetUser して理由を分けるで。
+	// errDeleteUserNoRows は条件付き DELETE が 0 行だった印。
+	// withWriteTx の外（writeMu 解放後）で GetUser して理由を分ける。
 	errDeleteUserNoRows = errors.New("delete user affected 0 rows")
-	// ErrUsernameCollision は、正規化 (大文字化 + "-"→"_") したら
-	// 既存ユーザーとぶつかるユーザー名のエラーや。環境変数接尾辞
+	// ErrUsernameCollision は、正規化 (大文字化 + "-"→"_") すると
+	// 既存ユーザーと衝突するユーザー名のエラー。環境変数接尾辞
 	// (UPLIFT_EMAIL_<USERNAME>) と cookie jar ファイル名
-	// (大文字小文字を区別せん FS) の両方で衝突する組は作らせへん
-	// のや — 後から作った方が先住者の資格で投稿できてまうからな
+	// (大文字小文字を区別しない FS) の両方で衝突する組は作らせない —
+	// 後から作った方が先住者の資格で投稿できてしまうため
 	// (WishList 06 二周目レビュー指摘2)。
 	ErrUsernameCollision = errors.New("username collides with an existing user after normalization")
-	// ErrInvalidEmail はメールアドレスの形があかんときのエラーや。
+	// ErrInvalidEmail はメールアドレスの形式が不正なときのエラー。
 	ErrInvalidEmail = errors.New("invalid email address")
-	// ErrEmailExists はそのメールアドレスが既に別ユーザーへ登録済みのエラーや。
+	// ErrEmailExists はそのメールアドレスが既に別ユーザーへ登録済みのエラー。
 	ErrEmailExists = errors.New("email already exists")
 )
 
 // NormalizeEmail はメールアドレスの前後空白を落として小文字化し、
-// CR/LF の混入や net/mail の構文違反を弾くで。表示名付き
-// ("Name <a@example.com>") や山括弧付きは受け付けへん。
+// CR/LF の混入や net/mail の構文違反を弾く。表示名付き
+// ("Name <a@example.com>") や山括弧付きは受け付けない。
 func NormalizeEmail(raw string) (string, error) {
 	if strings.ContainsAny(raw, "\r\n") {
 		return "", ErrInvalidEmail
@@ -121,14 +121,14 @@ func NormalizeEmail(raw string) (string, error) {
 	return strings.ToLower(addr.Address), nil
 }
 
-// UsernameCollisionKey はユーザー名を衝突判定用に正規化するんや。
-// 単一定義の config.EnvSuffix へ委譲するで。
+// UsernameCollisionKey はユーザー名を衝突判定用に正規化する。
+// 単一定義の config.EnvSuffix へ委譲する。
 func UsernameCollisionKey(username string) string {
 	return config.EnvSuffix(username)
 }
 
-// User は users テーブルの1行や。パスワードハッシュとソルトは
-// 外へ出さへん — 認証は VerifyUserPassword の中だけで完結するで。
+// User は users テーブルの 1 行。パスワードハッシュとソルトは
+// 外へ出さない — 認証は VerifyUserPassword の中だけで完結する。
 type User struct {
 	Username  string
 	Email     string
@@ -165,23 +165,23 @@ func newSalt() ([]byte, error) {
 	return salt, nil
 }
 
-// dummySalt / dummyHash は存在せんユーザーへの認証試行でも
-// Argon2id を1回走らせるための固定値や。ユーザーの有無で
-// 応答時間が変わったら、存在するユーザー名を列挙できてまう
-// からな。値は秘密やあらへん (ダミーのパスワードのハッシュや)。
+// dummySalt / dummyHash は存在しないユーザーへの認証試行でも
+// Argon2id を 1 回走らせるための固定値。ユーザーの有無で
+// 応答時間が変わると、存在するユーザー名を列挙できてしまう
+// ためである。値は秘密ではない (ダミーのパスワードのハッシュ)。
 var (
 	dummySalt = []byte("nanjsync-dummy-s")
 	dummyHash = hashPassword("nanjsync-dummy-password", dummySalt)
 )
 
-// CreateUser は新しいユーザーを作るんや。パスワードは
+// CreateUser は新しいユーザーを作成する。パスワードは
 // Argon2id でハッシュ化して、ユーザーごとのランダムソルトと
-// 一緒に保存するで。
+// 一緒に保存する。
 func (s *Store) CreateUser(ctx context.Context, username string, password string, isAdmin bool) error {
 	return s.createUser(ctx, username, password, isAdmin, sql.NullString{}, true)
 }
 
-// CreateUserWithEmail はメールアドレス付きの一般ユーザーを作るんや（サインアップ用や）。
+// CreateUserWithEmail はメールアドレス付きの一般ユーザーを作成する（サインアップ用）。
 func (s *Store) CreateUserWithEmail(ctx context.Context, username string, password string, email string) error {
 	normEmail, err := NormalizeEmail(email)
 	if err != nil {
@@ -206,8 +206,8 @@ func (s *Store) createUser(ctx context.Context, username string, password string
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
-	// 衝突チェックと INSERT は同じトランザクションでやるんや:
-	// a-b と a_b を同時に作りに来ても、片方だけが通るようにやで。
+	// 衝突チェックと INSERT は同じトランザクションで行う:
+	// a-b と a_b を同時に作りに来ても、片方だけが通るようにする。
 	err = s.withWriteTx(ctx, func(tx *sql.Tx) error {
 		if err := s.createUserRowTx(ctx, tx, username, hash, salt, admin, email, purgeResidual); err != nil {
 			return err
@@ -265,7 +265,7 @@ func (s *Store) createUserRowTx(ctx context.Context, tx *sql.Tx, username string
 	}
 	if purgeResidual {
 		// 削除直前の進行中リクエスト等が残した残留行があっても同名再作成
-		// ユーザーへ引き継がへんよう、全ユーザーテーブルを事前掃除するで。
+		// ユーザーへ引き継がないよう、全ユーザーテーブルを事前掃除する。
 		// （BootstrapLegacyAdmin 時は既存の単一ユーザーデータを残すため false）
 		for _, table := range perUserTables {
 			if _, err := tx.ExecContext(ctx,
@@ -283,7 +283,7 @@ func (s *Store) createUserRowTx(ctx context.Context, tx *sql.Tx, username string
 	return nil
 }
 
-// GetUser はユーザーを1人返すんや、おらんかったら found=false や。
+// GetUser はユーザーを 1 人返す。存在しなければ found=false。
 func (s *Store) GetUser(ctx context.Context, username string) (User, bool, error) {
 	var user User
 	var isAdmin int64
@@ -304,7 +304,7 @@ func (s *Store) GetUser(ctx context.Context, username string) (User, bool, error
 	return user, true, nil
 }
 
-// GetUserByEmail はメールアドレスからユーザーを引くんや、おらんかったら found=false や。
+// GetUserByEmail はメールアドレスからユーザーを引く。存在しなければ found=false。
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (User, bool, error) {
 	normEmail, err := NormalizeEmail(email)
 	if err != nil {
@@ -329,8 +329,8 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (User, bool, e
 	return user, true, nil
 }
 
-// SetUserEmail はユーザーのメールアドレスを書き換えるんや。
-// セッションには触らへん（ログインし直し不要や）。
+// SetUserEmail はユーザーのメールアドレスを書き換える。
+// セッションには触れない（ログインし直し不要）。
 func (s *Store) SetUserEmail(ctx context.Context, username string, email string) error {
 	normEmail, err := NormalizeEmail(email)
 	if err != nil {
@@ -377,7 +377,7 @@ func (s *Store) setUserEmailTx(ctx context.Context, tx *sql.Tx, username, normEm
 	return nil
 }
 
-// ListUsers は全ユーザーを名前順で返すんや (管理画面用や)。
+// ListUsers は全ユーザーを名前順で返す (管理画面用)。
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
 		return s.db.QueryContext(ctx, `
@@ -406,10 +406,10 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	return users, nil
 }
 
-// VerifyUserPassword は DB ユーザーのパスワードを照合するんや。
-// 合っとったらそのユーザー (管理者かどうか含む) を返すで。
-// ユーザーがおらん場合もダミーの Argon2id を走らせて、応答
-// 時間からユーザーの有無が分からんようにするんや。
+// VerifyUserPassword は DB ユーザーのパスワードを照合する。
+// 一致したらそのユーザー (管理者かどうかを含む) を返す。
+// ユーザーが存在しない場合もダミーの Argon2id を走らせて、応答
+// 時間からユーザーの有無が分からないようにする。
 func (s *Store) VerifyUserPassword(ctx context.Context, username string, password string) (User, bool, error) {
 	passSum := sha256.Sum256([]byte(password))
 	now := nowFunc()
@@ -433,7 +433,7 @@ func (s *Store) VerifyUserPassword(ctx context.Context, username string, passwor
 		`, username).Scan(&user.Username, &hash, &salt, &isAdmin, &user.CreatedAt, &email)
 	})
 	if err == sql.ErrNoRows {
-		// 時間を揃えるためのダミー照合や。結果は捨てるで。
+		// 時間を揃えるためのダミー照合。結果は捨てる。
 		derived, derr := hashPasswordCtx(ctx, password, dummySalt)
 		if derr != nil {
 			return User{}, false, derr
@@ -468,8 +468,8 @@ func (s *Store) VerifyUserPassword(ctx context.Context, username string, passwor
 	return user, true, nil
 }
 
-// SetUserPassword はユーザーのパスワードを変えるんや。ソルトも
-// 新しく振り直して、そのユーザーの全セッションを破棄するで。
+// SetUserPassword はユーザーのパスワードを変更する。ソルトも
+// 新しく振り直し、そのユーザーの全セッションを破棄する。
 func (s *Store) SetUserPassword(ctx context.Context, username string, password string) error {
 	if password == "" {
 		return fmt.Errorf("password is required")
@@ -511,8 +511,8 @@ func (s *Store) SetUserPassword(ctx context.Context, username string, password s
 	return nil
 }
 
-// SetUserAdmin は管理者フラグを付け外しするんや。最後の管理者を
-// 降格させることはできへん (ErrLastAdmin や)。
+// SetUserAdmin は管理者フラグを付け外しする。最後の管理者を
+// 降格させることはできない (ErrLastAdmin)。
 func (s *Store) SetUserAdmin(ctx context.Context, username string, isAdmin bool) error {
 	if isAdmin {
 		if err := s.execUserUpdate(ctx, `
@@ -523,12 +523,12 @@ func (s *Store) SetUserAdmin(ctx context.Context, username string, isAdmin bool)
 		s.invalidateAuthCache(username)
 		return nil
 	}
-	// 降格は条件付き UPDATE 1文でやるんや: 「最後の管理者か」の
-	// 確認と更新を分けたら、並行降格で管理者ゼロにできてまう
-	// からな (WishList 06 二周目レビュー指摘7)。
-	// この分岐だけ execUserUpdate を通らへん直接 Exec やから、
-	// ここで writeMu を取るんや（昇格パスは execUserUpdate 側が
-	// 取る。両方で取ったら二重ロックになるからな）。
+	// 降格は条件付き UPDATE 1 文で行う。「最後の管理者か」の
+	// 確認と更新を分けると、並行降格で管理者ゼロにできてしまう
+	// ため (WishList 06 二周目レビュー指摘7)。
+	// この分岐だけ execUserUpdate を通らない直接 Exec なので、
+	// ここで writeMu を取得する（昇格パスは execUserUpdate 側が
+	// 取得する。両方で取得すると二重ロックになる）。
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var affected int64
@@ -559,13 +559,13 @@ func (s *Store) SetUserAdmin(ctx context.Context, username string, isAdmin bool)
 	return nil
 }
 
-// DeleteUser はユーザーを消すんや。そのユーザーのデータ
+// DeleteUser はユーザーを削除する。そのユーザーのデータ
 // (お気に入り・既読・ゴミ箱・設定・同期状態・ログ) も一緒に
-// 消すで — 同名で作り直したときに他人のお気に入りを引き継いだら
-// あかんからな。特権判定は環境変数側へ移ったため、DB 側の最後の
-// 管理者制限は置かへん（決定）。
-// cookie jar ファイルは投稿モジュール側のもんやからここでは
-// 触らへん (ファイルは残るけど、ユーザーがおらん以上使われへん)。
+// 消す — 同名で作り直したときに他人のお気に入りを引き継いでは
+// ならないためである。特権判定は環境変数側へ移ったため、DB 側の最後の
+// 管理者制限は置かない（決定）。
+// cookie jar ファイルは投稿モジュール側のものなのでここでは
+// 触らない (ファイルは残るが、ユーザーが存在しない以上使われない)。
 func (s *Store) DeleteUser(ctx context.Context, username string) error {
 	err := s.withWriteTx(ctx, func(tx *sql.Tx) error {
 		return s.deleteUserTx(ctx, tx, username)
@@ -627,18 +627,18 @@ func (s *Store) execUserUpdate(ctx context.Context, query string, args ...any) e
 	return nil
 }
 
-// BootstrapLegacyAdmin は旧形式設定 (settings_legacy) の移行だけを行うで。
-// スーパー管理者は環境変数側の管理とし、起動時に users テーブルへ自動挿入はせえへん（決定）。
-// 既存 DB に主ペアと同名の行が残っとっても、ここでは触らず残置するで。
-// 冪等や: settings_legacy が無かったら設定の割り当てはせえへん。割り当ては先勝ちや。
+// BootstrapLegacyAdmin は旧形式設定 (settings_legacy) の移行だけを行う。
+// スーパー管理者は環境変数側の管理とし、起動時に users テーブルへ自動挿入しない（決定）。
+// 既存 DB に主ペアと同名の行が残っていても、ここでは触らず残置する。
+// 冪等: settings_legacy が無ければ設定の割り当ては行わない。割り当ては先勝ち。
 func (s *Store) BootstrapLegacyAdmin(ctx context.Context, username string, _ string) error {
 	if !ValidUsername(username) {
 		return ErrInvalidUsername
 	}
 
-	// 修正前に作られた衝突ペア (a-b と a_b 等) が残っとったら
-	// 警告だけ出すんや: 起動を止めたら復旧手段まで塞いでまう
-	// からな。片方を消すか作り直すかは運用側の判断やで。
+	// 修正前に作られた衝突ペア (a-b と a_b 等) が残っている場合は
+	// 警告だけ出す。起動を止めると復旧手段まで塞いでしまう
+	// ため。片方を消すか作り直すかは運用側の判断。
 	if users, lerr := s.ListUsers(ctx); lerr == nil {
 		seen := make(map[string]string, len(users))
 		for _, u := range users {

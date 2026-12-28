@@ -25,20 +25,20 @@ func TestThreadURLBuildsCanonicalForm(t *testing.T) {
 	if !ok {
 		t.Fatal("ThreadURL should succeed for a read.cgi source URL")
 	}
-	// プレフィックス（/test）はソース URL から継承されて、正規形式は
-	// スラッシュで終わるんや — ChMate が送る形やで。
+	// プレフィックス（/test）はソース URL から継承され、正規形式は
+	// スラッシュで終わる — ChMate が送る形。
 	if got != "https://egg.5ch.io/test/read.cgi/software/1740999999/" {
 		t.Fatalf("ThreadURL = %q", got)
 	}
 
-	// 末尾スラッシュの無いソース URL でも同じように動くで。
+	// 末尾スラッシュの無いソース URL でも同じように動く。
 	got, ok = ThreadURL("https://egg.5ch.io/test/read.cgi/software/1740123456", "1740999999")
 	if !ok || got != "https://egg.5ch.io/test/read.cgi/software/1740999999/" {
 		t.Fatalf("ThreadURL (no trailing slash) = %q, ok=%v", got, ok)
 	}
 
-	// ソースキーの後の表示サフィックス（"/l50"）は引き継がれへん：
-	// 正規形式はキーで終わるんや。
+	// ソースキーの後の表示サフィックス（"/l50"）は引き継がれない：
+	// 正規形式はキーで終わる。
 	got, ok = ThreadURL("https://egg.5ch.io/test/read.cgi/software/1740123456/l50", "1740999999")
 	if !ok || got != "https://egg.5ch.io/test/read.cgi/software/1740999999/" {
 		t.Fatalf("ThreadURL (with suffix) = %q, ok=%v", got, ok)
@@ -69,16 +69,16 @@ func TestParseSubject(t *testing.T) {
 	if threads[0].Key != "1740123456" || threads[0].Title != "普通のスレタイ" || threads[0].Count != 512 {
 		t.Fatalf("thread[0] = %+v, want key/title/count parsed", threads[0])
 	}
-	// 件数は末尾の " (NNN)" だけや；タイトル内の括弧は生き残るで。
+	// 件数は末尾の " (NNN)" だけ；タイトル内の括弧は生き残る。
 	if threads[1].Title != "括弧（全角）と (半角) を含むスレ" || threads[1].Count != 42 {
 		t.Fatalf("thread[1] = %+v, want inner parens kept in the title", threads[1])
 	}
-	// タイトル内の "<>" は生き残るで：分割は最初の区切りだけや。
+	// タイトル内の "<>" は生き残る：分割は最初の区切りだけ。
 	if threads[2].Title != "区切り<>を含むスレタイ" || threads[2].Count != 7 {
 		t.Fatalf("thread[2] = %+v, want <> kept in the title", threads[2])
 	}
-	// 末尾の件数が無いんや：件数は 0 のままで、残り全部が
-	// タイトルやで。
+	// 末尾の件数が無い：件数は 0 のままで、残り全部が
+	// タイトルになる。
 	if threads[3].Title != "レス数が取れないスレ" || threads[3].Count != 0 {
 		t.Fatalf("thread[3] = %+v, want count 0", threads[3])
 	}
@@ -97,7 +97,7 @@ func TestSubjectThreadCreatedAtAndMomentum(t *testing.T) {
 		t.Fatalf("CreatedAt = %v, want unix 1740123456", created)
 	}
 
-	// ちょうど10日後や：100レス / 10日 = 10/日 やで。
+	// ちょうど10日後：100レス / 10日 = 10/日。
 	momentum, ok := thread.Momentum(created.Add(10 * 24 * time.Hour))
 	if !ok || momentum != 10 {
 		t.Fatalf("Momentum = %v (ok=%v), want 10", momentum, ok)
@@ -176,9 +176,9 @@ func TestServiceFetchSubjectRejectsBadURL(t *testing.T) {
 }
 
 func TestParseSubjectUnescapesHTMLEntities(t *testing.T) {
-	// subject.txt のタイトルは &gt; や数値文字参照を含むで
-	// （Shift_JIS に無い絵文字・異体字や）。板ページで
-	// そのまま見えたら文字化けやから、パース時に戻すんや。
+	// subject.txt のタイトルは &gt; や数値文字参照を含む
+	// （Shift_JIS に無い絵文字・異体字）。板ページで
+	// そのまま見えたら文字化けのため、パース時に戻す。
 	raw := toSJIS(t, "1740123456.dat<>好きなギャグで&gt;&gt;1000行こう (512)\n"+
 		"1740200000.dat<>&#128566;この絵文字と&#22826;の字 (42)\n"+
 		"1740300000.dat<>A&amp;B (7)\n")

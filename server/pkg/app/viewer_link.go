@@ -23,7 +23,7 @@ func (s *Server) threadLinkSecret() []byte {
 }
 
 // signThreadLink はレス内リンク経由の未登録スレ表示を許可するための
-// ユーザー＋スレ URL 紐付け HMAC-SHA256 署名（先頭 16 バイトの hex）を返すで。
+// ユーザー＋スレ URL 紐付け HMAC-SHA256 署名（先頭 16 バイトの hex）を返す。
 func (s *Server) signThreadLink(username, threadURL string) string {
 	secret := s.threadLinkSecret()
 	if len(secret) == 0 {
@@ -50,7 +50,7 @@ func (s *Server) verifyThreadLinkSig(username, threadURL, sig string) bool {
 
 // isStrictSameOriginNavigation は未登録スレのリンク経由表示で、
 // ブラウザのアドレスバー直打ち（Sec-Fetch-Site: none）や他サイト遷移
-// （cross-site / same-site）を弾き、同一オリジン内のクリック遷移だけを許可するで。
+// （cross-site / same-site）を弾き、同一オリジン内のクリック遷移だけを許可する。
 func isStrictSameOriginNavigation(r *http.Request) bool {
 	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
 		return sfs == "same-origin"

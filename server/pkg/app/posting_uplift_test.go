@@ -12,13 +12,13 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// posting_uplift_test.go が見とるのは、書き込みフォームのレスごとの
-// UPLIFT チェックボックスや（WishList 08）：出るのは会員設定済みの
-// 5ch スレだけ、初期状態はチェックありで、読んだ人の選択が
-// そのまま poster に届く、ちゅうやつやで。
+// posting_uplift_test.go が検証するのは、書き込みフォームのレスごとの
+// UPLIFT チェックボックス（WishList 08）：出るのは会員設定済みの
+// 5ch スレだけで、初期状態はチェックあり、読んだ人の選択が
+// そのまま poster に届く仕様。
 
 func TestPostFormUpliftCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
-	// 設定済みや：チェックボックスが出るし、デフォルトでチェック入っとるで。
+	// 設定済み：チェックボックスが出て、デフォルトでチェックが入っている。
 	poster := &stubPoster{upliftEnabled: true}
 	srv, _ := newPostingServer(t, poster)
 	rec := httptest.NewRecorder()
@@ -34,7 +34,7 @@ func TestPostFormUpliftCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
 		t.Errorf("the checkbox should start checked: %s", body)
 	}
 
-	// 未設定や：チェックボックスの痕跡はあらへん。前と一緒や。
+	// 未設定：チェックボックスは出力されない。従来と同じ。
 	poster2 := &stubPoster{}
 	srv2, _ := newPostingServer(t, poster2)
 	rec = httptest.NewRecorder()
@@ -47,8 +47,8 @@ func TestPostFormUpliftCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
 	}
 }
 
-// したらばスレにはチェックボックスは絶対に出えへん — UPLIFT は 5ch の
-// 会員やからな — 会員設定済みでも一緒やで。
+// したらばスレにはチェックボックスは絶対に出ない — UPLIFT は 5ch の
+// 会員制度のため — 会員設定済みでも同じ。
 func TestPostFormUpliftCheckboxNotOfferedForShitaraba(t *testing.T) {
 	const shitarabaURL = "https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/1504256668/"
 	poster := &stubPoster{upliftEnabled: true}
@@ -88,7 +88,7 @@ func TestPostSubmitUpliftChoiceReachesPoster(t *testing.T) {
 		}
 	}
 
-	// 出とってチェックありや：セッション付きで書き込みが出ていくで。
+	// 表示されていてチェックあり：セッション付きで書き込みが送信される。
 	poster := &stubPoster{postResult: success, upliftEnabled: true}
 	submit(t, poster, url.Values{
 		"url": {postableThreadURL}, "message": {"テスト"}, "uplift": {"1"},
@@ -97,8 +97,8 @@ func TestPostSubmitUpliftChoiceReachesPoster(t *testing.T) {
 		t.Error("checked box: NoUplift = true, want false")
 	}
 
-	// 出とるけどチェックなしや（チェックなしのチェックボックスは何も送らんから、
-	// フィールド自体がおらんのや）：書き込みは opt out になるで。
+	// 表示されていてチェックなし（チェックなしのチェックボックスは何も送らないため、
+	// フィールド自体が存在しない）：書き込みは opt out になる。
 	poster = &stubPoster{postResult: success, upliftEnabled: true}
 	submit(t, poster, url.Values{
 		"url": {postableThreadURL}, "message": {"テスト"},
@@ -107,8 +107,8 @@ func TestPostSubmitUpliftChoiceReachesPoster(t *testing.T) {
 		t.Error("unchecked box: NoUplift = false, want true")
 	}
 
-	// 一回も出とらん（会員未設定）やつは：リクエストが何を運んできても
-	// 昔ながらの挙動が適用されるんや。
+	// 一度も表示されていない（会員未設定）場合：リクエストが何を運んできても
+	// 従来の挙動が適用される。
 	poster = &stubPoster{postResult: success}
 	submit(t, poster, url.Values{
 		"url": {postableThreadURL}, "message": {"テスト"},
@@ -118,9 +118,9 @@ func TestPostSubmitUpliftChoiceReachesPoster(t *testing.T) {
 	}
 }
 
-// エラー再表示でも読んだ人の選択は保持されるで：チェックなしで
-// 出ていったフォームはチェックなしで戻ってくる。せやからリトライも
-// 1回目と同じ送り方になるんや。
+// エラー再表示でも読んだ人の選択は保持される：チェックなしで
+// 送信されたフォームはチェックなしで戻ってくる。そのためリトライも
+// 1回目と同じ送り方になる。
 func TestPostSubmitErrorRedisplayKeepsUpliftChoice(t *testing.T) {
 	poster := &stubPoster{
 		upliftEnabled: true,

@@ -1,6 +1,6 @@
 package post
 
-// UPLIFT ログインフォーム修正と MonaTicket/BAN フェイルセーフ向けの2回目レビューのプローブやで。各 TestProbe* は、レビューがワイヤーか jar レベルで測定した挙動を1つ固定するんや。実際のログインやり取りが頼る cookie の形、スクラブの正確な範囲、独立した2つのトリガーシグナル、ログインの試行規律、確認の再送信へのスクラブの到達やで。
+// UPLIFT ログインフォーム修正と MonaTicket/BAN フェイルセーフ向けの 2 回目レビューのプローブである。各 TestProbe* は、レビューがワイヤーまたは jar レベルで測定した挙動を 1 つ固定する（実際のログインやり取りが頼る cookie の形、スクラブの正確な範囲、独立した 2 つのトリガーシグナル、ログインの試行規律、確認の再送信へのスクラブの到達）。
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// Probe A やで。実際のサービスが使う cookie の形に対する sidFromJar や。uplift.5ch.io からセットされた sid で、Domain=5ch.io、Path=/ のやつは、ログイン URL で問い合わせたら見つからなあかんのやで。uid だけの jar はセッションと間違えたらあかんのや。別のパスにスコープされた sid は見つかったらあかんのやで（フェイルセーフ方向や）。
+// Probe A: 実際のサービスが使う cookie の形に対する sidFromJar を確認する。uplift.5ch.io からセットされた sid で、Domain=5ch.io、Path=/ のものは、ログイン URL で問い合わせたら見つかる必要がある。uid だけの jar はセッションと誤認してはいけない。別のパスにスコープされた sid は見つかってはいけない（フェイルセーフ方向）。
 func TestProbeASIDFromJarRealShapes(t *testing.T) {
 	loginURL, _ := url.Parse("https://uplift.5ch.io/log")
 
@@ -54,7 +54,7 @@ func TestProbeASIDFromJarRealShapes(t *testing.T) {
 	}
 }
 
-// scrubBBS はフェイルセーフの範囲プローブ向けに設定可能な bbs.cgi モックやで。
+// scrubBBS はフェイルセーフの範囲プローブ向けに設定可能な bbs.cgi モックである。
 type scrubBBS struct {
 	mu       sync.Mutex
 	requests []capturedRequest
@@ -105,7 +105,7 @@ func newScrubService(t *testing.T) *Service {
 	return service
 }
 
-// Probe B やで。フェイルセーフはまさに MonaTicket と BAN を捨てるんや。UPLIFT sid（静的 SID から prepareUplift が仕込んだやつや）、acorn cookie、無関係な cookie は生き残らなあかんのやで。
+// Probe B: フェイルセーフは MonaTicket と BAN だけを捨てる。UPLIFT sid（静的 SID から prepareUplift が仕込んだもの）、acorn cookie、無関係な cookie は生き残る必要がある。
 func TestProbeBScrubScopeLimited(t *testing.T) {
 	bbs := &scrubBBS{
 		header: http.Header{
@@ -159,7 +159,7 @@ func TestProbeBScrubScopeLimited(t *testing.T) {
 	}
 }
 
-// Probe C やで。誤発はあらへんのや。新しい MonaTicket を発行する通常の成功した答え（E4000 も BAN もあらへんのや）は、チケットを jar に保持せなあかんのやで。
+// Probe C: 誤発はしない。新しい MonaTicket を発行する通常の成功応答（E4000 も BAN もない）は、チケットを jar に保持する必要がある。
 func TestProbeCScrubDoesNotFireOnSuccess(t *testing.T) {
 	bbs := &scrubBBS{
 		header: http.Header{"Set-Cookie": {"MonaTicket=fresh-ticket; Path=/"}},
@@ -183,7 +183,7 @@ func TestProbeCScrubDoesNotFireOnSuccess(t *testing.T) {
 	}
 }
 
-// Probe D やで。BAN cookie シグナルだけ（X-Chx-Error ヘッダはあらへんのや）でスクラブが発動するんやで。
+// Probe D: BAN cookie シグナルのみ（X-Chx-Error ヘッダはない）でスクラブが発動する。
 func TestProbeDScrubOnBANOnly(t *testing.T) {
 	bbs := &scrubBBS{
 		header: http.Header{"Set-Cookie": {"BAN=BOONBOONBOON; Path=/"}},
@@ -214,7 +214,7 @@ func TestProbeDScrubOnBANOnly(t *testing.T) {
 	}
 }
 
-// Probe E やで。E4000 シグナルだけ（BAN cookie はあらへんのや）でチケットを捨てるんやで。
+// Probe E: E4000 シグナルのみ（BAN cookie はない）でチケットを捨てる。
 func TestProbeEScrubOnE4000Only(t *testing.T) {
 	bbs := &scrubBBS{
 		header: http.Header{"X-Chx-Error": {"E4000 Reject your post"}},
@@ -238,7 +238,7 @@ func TestProbeEScrubOnE4000Only(t *testing.T) {
 	}
 }
 
-// Probe F やで。そうでなければ成功した答えに対する空の値の BAN cookie（「cookie をクリアする」形や）や。スクラブは発動して有効なチケットを捨ててまうんか？
+// Probe F: それ以外は成功している応答に対する空値の BAN cookie（「cookie をクリアする」形）について確認する。スクラブが発動して有効なチケットを捨ててしまわないか？
 func TestProbeFEmptyBANCookie(t *testing.T) {
 	bbs := &scrubBBS{
 		header: http.Header{"Set-Cookie": {"BAN=; Path=/; Max-Age=0", "MonaTicket=fresh-ticket; Path=/"}},
@@ -262,7 +262,7 @@ func TestProbeFEmptyBANCookie(t *testing.T) {
 	}
 }
 
-// Probe G やで。ログイン試行の規律や。持続する 405 は試行上限で止まるんや。500 はリトライせんのやで。sid なしの 200 が続く 405 は、それ以上の試行なしで失敗するんや。404 で終わるリダイレクトチェーンは1回の試行で失敗するんやで。
+// Probe G: ログイン試行の規律を確認する。持続する 405 は試行上限で止まる。500 はリトライしない。405 に続く sid なしの 200 は、それ以上の試行なしで失敗する。404 で終わるリダイレクトチェーンは 1 回の試行で失敗する。
 func TestProbeGLoginAttemptDiscipline(t *testing.T) {
 	counting := func(statuses ...int) (*httptest.Server, *int) {
 		var mu sync.Mutex
@@ -330,7 +330,7 @@ func TestProbeGLoginAttemptDiscipline(t *testing.T) {
 	}
 }
 
-// Probe H やで。スクラブは確認の再送信も守るんや（共有 submit 経路や）。Confirm 時に拒否されたチケットは捨てられて、メッセージがそれを説明するんやで。
+// Probe H: スクラブは確認の再送信も守る（共有 submit 経路）。Confirm 時に拒否されたチケットは捨てられ、メッセージがそれを説明する。
 func TestProbeHScrubOnConfirmPath(t *testing.T) {
 	var mu sync.Mutex
 	step := 0

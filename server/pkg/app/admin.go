@@ -50,13 +50,13 @@ func buildAdminPageTemplate() string {
 }
 
 // dirStarRank は Dir 文字列に符号化された ChMate のお気に入り
-// ランクを返すやつや。ChMate はお気に入りを純粋に星ランクで
+// ランクを返す。ChMate はお気に入りを純粋に星ランクで
 // 整理する — ラベルの形は /0/☆, /1/★, /2/★★, /3/★★★, /4/★★★★,
-// /5/★★★★★ や — せやから ☆ はランク 0、★ はランク 1 で、
-// ★ が増えるごとに1つ上がる。ok は純粋な星ランクやない文字列
-// では false や; 実データはそんなもんを作らへん (store は空の
-// dir を ★ に正規化する) けど、現れても順序は全順序で決定的
-// なままやで
+// /5/★★★★★ である — そのため ☆ はランク 0、★ はランク 1 で、
+// ★ が増えるごとに1つ上がる。ok は純粋な星ランクではない文字列
+// では false を返す; 実データはそのような値を作らない (store は空の
+// dir を ★ に正規化する) が、現れても順序は全順序で決定的
+// なまま保つ。
 func dirStarRank(dir string) (rank int, ok bool) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -67,7 +67,7 @@ func dirStarRank(dir string) (rank int, ok bool) {
 		case '★':
 			rank++
 		case '☆':
-			// ランク 0 のマーカーや; 星には数えへんで
+			// ランク 0 のマーカー。星には数えない
 		default:
 			return 0, false
 		}
@@ -75,10 +75,10 @@ func dirStarRank(dir string) (rank int, ok bool) {
 	return rank, true
 }
 
-// compareThreadDirs は Dir 値を星ランクの昇順に並べるやつや:
-// ☆ < ★ < ★★ < ★★★ < ★★★★ < ★★★★★ や。純粋な星ランクやない
-// 値は全ランクグループの後ろにソートされて、その中では文字列
-// として並ぶで
+// compareThreadDirs は Dir 値を星ランクの昇順に並べる:
+// ☆ < ★ < ★★ < ★★★ < ★★★★ < ★★★★★。純粋な星ランクではない
+// 値は全ランクグループの後ろにソートされ、その中では文字列
+// として並ぶ。
 func compareThreadDirs(a, b string) int {
 	ra, oka := dirStarRank(a)
 	rb, okb := dirStarRank(b)
@@ -98,12 +98,12 @@ func compareThreadDirs(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// compareThreadsForDisplay はお気に入りリストの正規の順序や。
+// compareThreadsForDisplay はお気に入りリストの正規の順序。
 // 星ランク (Dir) 降順（実機確認に基づく決定）、次にスレタイトル昇順、
-// URL 昇順を最後のタイブレークにして全順序にするで。
-// 未読状態、板、更新時刻は一切関係あらへん — 1つの板のスレが
-// 集まって見えるのは、タイトルがプレフィックスを共有しとる
-// からだけやで
+// URL 昇順を最後のタイブレークにして全順序にする。
+// 未読状態、板、更新時刻は一切関係ない — 1つの板のスレが
+// 集まって見えるのは、タイトルがプレフィックスを共有している
+// からだけである。
 func compareThreadsForDisplay(a, b store.ThreadRecord) int {
 	if c := compareThreadDirs(a.Dir, b.Dir); c != 0 {
 		return -c
@@ -115,26 +115,26 @@ func compareThreadsForDisplay(a, b store.ThreadRecord) int {
 }
 
 // sortThreadsForDisplay は管理リストを正規の表示順にソート
-// するやつや。ListThreads やなくわざとここに住んどる: store の
+// する。ListThreads ではなくあえてここに置いている: store の
 // 順序 (updated_at DESC、次に URL) は新着チェックと共有で、
-// あっちは表示順を適用してほしくないんや。viewer の前/次の
-// 未読ナビもこの同じ順序を歩くで (findUnreadNeighbors を見てや)
+// そちらには表示順を適用したくないため。viewer の前/次の
+// 未読ナビもこの同じ順序で辿る (findUnreadNeighbors 参照)。
 func sortThreadsForDisplay(threads []store.ThreadRecord) {
 	sort.SliceStable(threads, func(i, j int) bool {
 		return compareThreadsForDisplay(threads[i], threads[j]) < 0
 	})
 }
 
-// adminThreadGroup はお気に入りリストの Dir グループ1つや:
-// グループヘッダ行 (Dir) と表示順のスレどもやで
+// adminThreadGroup はお気に入りリストの Dir グループ1つ:
+// グループヘッダ行 (Dir) と表示順のスレ一覧。
 type adminThreadGroup struct {
 	Dir     string
 	Threads []store.ThreadRecord
 }
 
 // groupThreadsForDisplay は表示順にソートされたリストを Dir
-// グループへ順番に割るやつや。リストページのグループヘッダ行
-// 用や。新しいグループは Dir が変わるたびに始まるで
+// グループへ順番に分割する。リストページのグループヘッダ行
+// 用。新しいグループは Dir が変わるたびに始まる。
 func groupThreadsForDisplay(threads []store.ThreadRecord) []adminThreadGroup {
 	var groups []adminThreadGroup
 	prevDir := ""
@@ -148,17 +148,17 @@ func groupThreadsForDisplay(threads []store.ThreadRecord) []adminThreadGroup {
 	return groups
 }
 
-// adminFolderGroup はお気に入りリストのフォルダ1つや
+// adminFolderGroup はお気に入りリストのフォルダ1つ
 // (WishList 24): フォルダ名 (空文字は未分類)、件数、
-// その中の Dir グループどもやで
+// その中の Dir グループ一覧。
 type adminFolderGroup struct {
 	Folder    string
 	Count     int
 	DirGroups []adminThreadGroup
 }
 
-// compareFolderNames はフォルダ名の順序や: 名前順で、
-// 空文字 (未分類) は一番後ろや。
+// compareFolderNames はフォルダ名の順序: 名前順で、
+// 空文字 (未分類) は一番後ろ。
 func compareFolderNames(a, b string) int {
 	if a == "" && b == "" {
 		return 0
@@ -172,11 +172,11 @@ func compareFolderNames(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// groupThreadsByFolder はお気に入りリストをフォルダ分けする
-// やつや。フォルダ順 (未分類は一番下)、その中は正規の表示順
-// (Dir、タイトル、URL) や。viewer の前/次ナビが使う
-// sortThreadsForDisplay は触らへん: あっちはフォルダを
-// 知らへん順序のままや。
+// groupThreadsByFolder はお気に入りリストをフォルダ分けする。
+// フォルダ順 (未分類は一番下)、その中は正規の表示順
+// (Dir、タイトル、URL)。viewer の前/次ナビが使う
+// sortThreadsForDisplay は変更しない: そちらはフォルダを
+// 考慮しない順序のままにする。
 func groupThreadsByFolder(threads []store.ThreadRecord) []adminFolderGroup {
 	sorted := make([]store.ThreadRecord, len(threads))
 	copy(sorted, threads)
@@ -231,13 +231,13 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// DAT落ちの表示設定や (既定は表示する)。OFF のときは DAT落ち
-	// 扱いのスレだけ一覧から隠すで — 過去ログ倉庫 (oyster) から
-	// 取れた印が付いとるスレと、件数が 1000 に届いとるスレや。
-	// 未読数やタブのバッジは隠しても今まで通り数えるから、
+	// DAT落ちの表示設定 (既定は表示する)。OFF のときは DAT落ち
+	// 扱いのスレだけ一覧から隠す — 過去ログ倉庫 (oyster) から
+	// 取れた印が付いているスレと、件数が 1000 に届いているスレ。
+	// 未読数やタブのバッジは隠しても従来通り数えるため、
 	// TabBar は絞る前の threads で作る。開いたこともチェック
-	// したこともないスレは Archived が立っとらんし件数も 1000
-	// 未満やから表示される。
+	// したこともないスレは Archived が立っておらず件数も 1000
+	// 未満なので表示される。
 	showArchived, err := s.store.ShowArchivedThreads(r.Context(), username)
 	if err != nil {
 		log.Printf("DAT落ち表示設定取れんかったわ: %v", err)
@@ -253,13 +253,13 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 未読だけの表示や (?unread=1)。DAT落ちフィルタのあとに
-	// 未読フィルタを掛けるで — 未読が0のスレは合計に寄与せえへん
-	// から、絞ったあとの合計も絞る前と同じ値になる。タブバーの
-	// バッジはお気に入り全体の数やから、絞る前の threads で
-	// 数えるで。小見出しの合計はちゃう：未読表示のときだけ表示分で
+	// 未読だけの表示 (?unread=1)。DAT落ちフィルタのあとに
+	// 未読フィルタを掛ける — 未読が0のスレは合計に寄与しない
+	// ため、絞ったあとの合計も絞る前と同じ値になる。タブバーの
+	// バッジはお気に入り全体の数のため、絞る前の threads で
+	// 数える。小見出しの合計は異なる: 未読表示のときだけ表示分で
 	// 数え直す — DAT落ちを隠す設定のとき、隠れたスレの未読まで
-	// 合計に入っとると並んどるスレの合計と食い違うからな。
+	// 合計に入っていると並んでいるスレの合計と食い違うため。
 	unreadOnly := r.URL.Query().Get("unread") == "1"
 	if unreadOnly {
 		filtered := make([]store.ThreadRecord, 0, len(visibleThreads))
@@ -291,20 +291,20 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		log.Printf("同期ログ取れんかったわ: %v", err)
 	}
 
-	// リストは store のライブビューや — 未読数はスレが読まれる
+	// リストは store のライブビュー — 未読数はスレが読まれる
 	// につれて動く (ツリー表示の表示済みレス報告経由も含む)。
-	// no-store でページを戻る/進むキャッシュの外に置くから、
-	// 戻るボタンでここへ戻ったら再リクエストが走って、読み手が
-	// 去ったときの固まったページやなく今の数字が出る。スレ
-	// 画面はわざと bfcache 復元を保っとる: あっちの追跡
-	// スクリプトは復元された状態から再開するんや
+	// no-store でページを戻る/進むキャッシュの外に置くため、
+	// 戻るボタンで戻ると再リクエストが走り、閲覧者が
+	// 離脱した時点の古いページではなく現在の数字が出る。スレ
+	// 画面はあえて bfcache 復元を保つ: そちらの追跡
+	// スクリプトは復元された状態から再開する。
 	tab := tabThreads
 	if unreadOnly {
 		tab = tabUnread
 	}
 	// 新着チェック結果バナーは完了直後の 1 回だけ表示する（WishList 48）。
 	// 背景の未読同期 fetch（Sec-Fetch-Dest: empty や非 HTTPS LAN 向けの
-	// X-NanJSync-Background ヘッダ）や先読みでは消費せえへん。
+	// X-NanJSync-Background ヘッダ）や先読みでは消費しない。
 	var fresh freshCheckStatus
 	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")), "empty") ||
 		strings.TrimSpace(r.Header.Get("X-NanJSync-Background")) == "1" ||
@@ -335,13 +335,13 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleShowArchived はスレ一覧の DAT落ち表示チェックボックスの
-// 保存先や。チェックが外れとったら show_archived は送られて
-// こへんから、無い = OFF や。保存したら一覧へ戻るで。
-// redirectTarget はフォーム送信のあとの行き先を決めるやつや。
+// 保存先。チェックが外れていると show_archived は送信され
+// ないため、未指定 = OFF となる。保存後は一覧へ戻る。
+// redirectTarget はフォーム送信後の遷移先を決める。
 // return_to が "/" か "/?unread=1" のときだけそのまま使い、
-// それ以外（外部URLや "//evil" など）は "/" に落とすで。
-// メッセージ付きのリダイレクト用に、行き先にクエリがあるときは
-// "&message="、無いときは "?message=" で付けるで。
+// それ以外（外部URLや "//evil" など）は "/" に落とす。
+// メッセージ付きのリダイレクト用に、遷移先にクエリがあるときは
+// "&message="、無いときは "?message=" で付ける。
 func redirectTarget(r *http.Request, message string) string {
 	target := r.FormValue("return_to")
 	if target != "/" && target != "/?unread=1" {

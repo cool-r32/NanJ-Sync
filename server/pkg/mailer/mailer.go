@@ -26,19 +26,19 @@ const (
 	defaultDialTimeout = 15 * time.Second
 )
 
-// Message は送信するプレーンテキストメール 1 通分や。
+// Message は送信するプレーンテキストメール 1 通分。
 type Message struct {
 	To      string
 	Subject string
 	Body    string
 }
 
-// Sender はメール送信処理のインターフェースや。テストでは記録用の偽物に差し替えるで。
+// Sender はメール送信処理のインターフェース。テストでは記録用の偽物に差し替える。
 type Sender interface {
 	Send(ctx context.Context, msg Message) error
 }
 
-// SMTPConfig は STARTTLS 送信に使う接続設定や。
+// SMTPConfig は STARTTLS 送信に使う接続設定。
 type SMTPConfig struct {
 	Host     string
 	Port     int
@@ -50,7 +50,7 @@ type SMTPConfig struct {
 	TLSConfig *tls.Config
 }
 
-// SMTPSender は STARTTLS + AUTH PLAIN でメールを送信する実装や。
+// SMTPSender は STARTTLS + AUTH PLAIN でメールを送信する実装。
 type SMTPSender struct {
 	host      string
 	port      int
@@ -61,7 +61,7 @@ type SMTPSender struct {
 	tlsConfig *tls.Config
 }
 
-// NewSMTPSender は SMTPConfig を検証して SMTPSender を返すで。
+// NewSMTPSender は SMTPConfig を検証して SMTPSender を返す。
 func NewSMTPSender(cfg SMTPConfig) (*SMTPSender, error) {
 	host := strings.TrimSpace(cfg.Host)
 	user := strings.TrimSpace(cfg.User)
@@ -91,7 +91,7 @@ func NewSMTPSender(cfg SMTPConfig) (*SMTPSender, error) {
 }
 
 // sanitizeStageError は SMTP 応答文（宛先アドレス等を含み得る）や生エラー文言を落とし、
-// 段階名とエラー種別・数値ステータスコードだけを含むエラーを返すで。
+// 段階名とエラー種別・数値ステータスコードだけを含むエラーを返す。
 func sanitizeStageError(stage string, err error) error {
 	if err == nil {
 		return nil
@@ -141,7 +141,7 @@ func sanitizeStageError(stage string, err error) error {
 	return fmt.Errorf("mailer: %s: smtp error", stage)
 }
 
-// Send は STARTTLS を必須としてメールを 1 通送信するで。
+// Send は STARTTLS を必須としてメールを 1 通送信する。
 func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
 	if s == nil {
 		return errors.New("mailer: nil sender")
@@ -256,8 +256,8 @@ func buildRawMessage(from string, msg Message) ([]byte, string, error) {
 	return buf.Bytes(), to, nil
 }
 
-// GuideURL はリクエストの TLS 有無と Host から案内 URL を組み立てるで。
-// クエリやコードは含めず、指定パスだけを付ける。Host に改行や空白が混じっとったら空を返す。
+// GuideURL はリクエストの TLS 有無と Host から案内 URL を組み立てる。
+// クエリやコードは含めず、指定パスだけを付ける。Host に改行や空白が混じっていれば空を返す。
 func GuideURL(isTLS bool, host, path string) string {
 	h := strings.TrimSpace(host)
 	if h == "" || strings.ContainsAny(h, " \t\r\n/@\\") {
@@ -270,7 +270,7 @@ func GuideURL(isTLS bool, host, path string) string {
 	return scheme + "://" + h + path
 }
 
-// BuildSignupCodeMessage は招待コードメール（プレーンテキスト）を組み立てるで。
+// BuildSignupCodeMessage は招待コードメール（プレーンテキスト）を組み立てる。
 func BuildSignupCodeMessage(to, code, verifyURL string) Message {
 	var b strings.Builder
 	b.WriteString("なんJ Sync の新規登録用の招待コードやで。\n\n")
@@ -291,7 +291,7 @@ func BuildSignupCodeMessage(to, code, verifyURL string) Message {
 	}
 }
 
-// BuildPasswordResetCodeMessage はパスワード再設定の確認コードメールを組み立てるで。
+// BuildPasswordResetCodeMessage はパスワード再設定の確認コードメールを組み立てる。
 func BuildPasswordResetCodeMessage(to, code string) Message {
 	body := fmt.Sprintf(
 		"なんJ Sync のパスワード再設定用の確認コードやで。\n\n確認コード: %s\n有効期限: 30分\n\n心当たりがなければこのメールは無視してや。\n",
@@ -304,7 +304,7 @@ func BuildPasswordResetCodeMessage(to, code string) Message {
 	}
 }
 
-// BuildEmailChangeCodeMessage はメールアドレス変更の確認コードメールを組み立てるで。
+// BuildEmailChangeCodeMessage はメールアドレス変更の確認コードメールを組み立てる。
 func BuildEmailChangeCodeMessage(to, code string) Message {
 	body := fmt.Sprintf(
 		"なんJ Sync のメールアドレス変更用の確認コードやで。\n\n確認コード: %s\n有効期限: 30分\n\n心当たりがなければこのメールは無視してや。\n",
@@ -317,8 +317,8 @@ func BuildEmailChangeCodeMessage(to, code string) Message {
 	}
 }
 
-// BuildEmailChangedNoticeMessage はメールアドレス変更完了後に旧アドレスへ送る通知メールや。
-// 変更があった事実だけを伝え、コードは入れへん。
+// BuildEmailChangedNoticeMessage はメールアドレス変更完了後に旧アドレスへ送る通知メール。
+// 変更があった事実だけを伝え、コードは入れない。
 func BuildEmailChangedNoticeMessage(to string) Message {
 	return Message{
 		To:      to,

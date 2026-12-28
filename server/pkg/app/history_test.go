@@ -12,9 +12,9 @@ import (
 	"github.com/romtenma/monasync/pkg/post"
 )
 
-// 履歴ページ (WishList 18) の確認や。空のときの表示、種別の
+// 履歴ページ (WishList 18) の確認。空のときの表示、種別の
 // 切り替え、ページングの端寄せ、タブバーの履歴タブ、
-// スレ表示と書き込み成功が履歴に残ることや
+// スレ表示と書き込み成功が履歴に残ること
 func TestHistoryPageEmptyStates(t *testing.T) {
 	srv := newTabBarTestServer(t)
 
@@ -24,7 +24,7 @@ func TestHistoryPageEmptyStates(t *testing.T) {
 			t.Errorf("read history page missing %q", want)
 		}
 	}
-	// タブバーに履歴タブがあって、今のページがアクティブや
+	// タブバーに履歴タブがあり、現在のページがアクティブになっている
 	if !strings.Contains(body, `<a href="/history" class="active" aria-current="page">履歴やん</a>`) {
 		t.Errorf("tab bar should mark the history tab active")
 	}
@@ -35,10 +35,10 @@ func TestHistoryPageEmptyStates(t *testing.T) {
 	}
 }
 
-// タブバーの CSS が履歴ページに入っとることや。マークアップ
-// だけあっても、CSS が無かったらバーは画面下に固定されへん
+// タブバーの CSS が履歴ページに入っていることの確認。マークアップ
+// だけあっても、CSS が無ければバーは画面下に固定されない
 // (18 のセルフレビューで発覚: 他の全ページは tabBarCSS を
-// 付けてたのに、履歴ページだけ付け忘れとった)
+// 付けていたのに、履歴ページだけ付け忘れていた)
 func TestHistoryPageIncludesTabBarCSS(t *testing.T) {
 	srv := newTabBarTestServer(t)
 	_, _, body := doGet(t, srv, "/history", srv.handleHistoryPage)
@@ -72,7 +72,7 @@ func TestHistoryPageListsEntries(t *testing.T) {
 			t.Errorf("read history page missing %q", want)
 		}
 	}
-	// 時刻は「年/月/日 時:分」の形で出る (生の RFC3339 やない)
+	// 時刻は「年/月/日 時:分」の形で出る (生の RFC3339 ではない)
 	if !strings.Contains(body, time.Now().Format("2006/01/02")) {
 		t.Errorf("read history page should show the formatted date")
 	}
@@ -88,9 +88,9 @@ func TestHistoryPageListsEntries(t *testing.T) {
 	}
 }
 
-// ページ送りや: 51 件あったら 2 ページになって、2 ページ目には
+// ページ送り: 51 件あると 2 ページになり、2 ページ目には
 // 前へのリンクと「2 ページ目 / 全 2 ページ（51 件）」が出る。
-// ページャーの add/sub テンプレート関数もここで踏むで
+// ページャーの add/sub テンプレート関数もここで通る
 func TestHistoryPagePager(t *testing.T) {
 	srv := newTabBarTestServer(t)
 	ctx := context.Background()
@@ -113,7 +113,7 @@ func TestHistoryPagePager(t *testing.T) {
 	}
 }
 
-// ページ番号が範囲外やったら端に寄せるで: 3 件しかないのに
+// ページ番号が範囲外なら端に寄せる: 3 件しかないのに
 // page=99 を開いたら 1 ページ目が出る
 func TestHistoryPageClampsPageNumber(t *testing.T) {
 	srv := newTabBarTestServer(t)
@@ -134,8 +134,8 @@ func TestHistoryPageClampsPageNumber(t *testing.T) {
 	}
 }
 
-// スレ表示が読み込み履歴に残ることや。ツリー表示でも開いたことは
-// 開いたことやから残るで
+// スレ表示が読み込み履歴に残ることの確認。ツリー表示でも開いたことには
+// 変わりないため残る
 func TestThreadViewRecordsReadHistory(t *testing.T) {
 	srv := newViewedServer(t)
 	seedViewedThread(t, srv, 2, 2, 5)
@@ -154,7 +154,7 @@ func TestThreadViewRecordsReadHistory(t *testing.T) {
 		t.Errorf("read history entry = %+v, want the viewed thread", entries[0])
 	}
 
-	// もう一回開いても行は増えへん (スレごとの重複排除や)
+	// もう一回開いても行は増えない (スレごとの重複排除)
 	getThreadView(t, srv, "/thread?url="+viewerThreadURL)
 	count, err := srv.store.CountReadHistory(context.Background(), "user")
 	if err != nil {
@@ -165,9 +165,9 @@ func TestThreadViewRecordsReadHistory(t *testing.T) {
 	}
 }
 
-// 書き込み成功が書き込み履歴に残ることや。抜粋は本文の先頭
-// 100 文字だけや。確認画面のまま (まだ成功してへん) や
-// 失敗した投稿は残らへん
+// 書き込み成功が書き込み履歴に残ることの確認。抜粋は本文の先頭
+// 100 文字だけ。確認画面のまま (まだ成功していない) や
+// 失敗した投稿は残らない
 func TestPostSubmitRecordsPostHistory(t *testing.T) {
 	longMessage := strings.Repeat("あ", 150)
 	poster := &stubPoster{postResult: &post.Result{Kind: post.KindSuccess, ThreadURL: postableThreadURL, Message: "書き込みました。", PostedBody: longMessage}}
@@ -203,9 +203,9 @@ func TestPostSubmitRecordsPostHistory(t *testing.T) {
 	}
 }
 
-// 確認経由の成功も書き込み履歴に残ることや。確認の送信では
-// フォームが無い (form が nil) から、タイトルは保存済みスレ
-// から取る — その経路の確認や
+// 確認経由の成功も書き込み履歴に残ることの確認。確認の送信では
+// フォームが無い (form が nil) ため、タイトルは保存済みスレ
+// から取る — その経路の確認
 func TestPostConfirmSuccessRecordsPostHistory(t *testing.T) {
 	poster := &stubPoster{confirmResult: &post.Result{Kind: post.KindSuccess, ThreadURL: postableThreadURL, Message: "書き込みました。", PostedBody: "確認経由の本文"}}
 	srv, st := newPostingServer(t, poster)
@@ -232,7 +232,7 @@ func TestPostConfirmSuccessRecordsPostHistory(t *testing.T) {
 }
 
 func TestPostConfirmationAndErrorRecordNoHistory(t *testing.T) {
-	// 確認画面が出ただけ (まだ成功してへん) は残らへん
+	// 確認画面が出ただけ (まだ成功していない) は残らない
 	poster := &stubPoster{postResult: &post.Result{Kind: post.KindConfirmation, ThreadURL: postableThreadURL, Message: "確認してや", PostedBody: "まだ送ってへん本文"}}
 	srv, st := newPostingServer(t, poster)
 	form := url.Values{"url": {postableThreadURL}, "message": {"まだ送ってへん本文"}}
@@ -249,7 +249,7 @@ func TestPostConfirmationAndErrorRecordNoHistory(t *testing.T) {
 		t.Errorf("post history after confirmation = %d, want 0 (not posted yet)", count)
 	}
 
-	// 失敗した投稿も残らへん
+	// 失敗した投稿も残らない
 	poster.postResult = &post.Result{Kind: post.KindError, ThreadURL: postableThreadURL, Message: "エラーや"}
 	rec = httptest.NewRecorder()
 	srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
@@ -262,8 +262,8 @@ func TestPostConfirmationAndErrorRecordNoHistory(t *testing.T) {
 	}
 }
 
-// excerptOf の境界や: 100 文字ちょうどはそのまま、101 文字は
-// 100 文字で切れるで
+// excerptOf の境界: 100 文字ちょうどはそのまま、101 文字は
+// 100 文字で切れる
 func TestExcerptOfBoundaries(t *testing.T) {
 	if got := excerptOf(strings.Repeat("あ", 100)); len([]rune(got)) != 100 {
 		t.Errorf("100-rune excerpt = %d runes, want 100", len([]rune(got)))
@@ -276,9 +276,9 @@ func TestExcerptOfBoundaries(t *testing.T) {
 	}
 }
 
-// formatHistoryTime の確認や: RFC3339Nano が読める形になって、
-// 読めへん文字列はそのまま返すで (正午の入力やから、どの
-// タイムゾーンでも日付は変わらへん)
+// formatHistoryTime の確認: RFC3339Nano が読める形になり、
+// 読めない文字列はそのまま返す (正午の入力なので、どの
+// タイムゾーンでも日付は変わらない)
 func TestFormatHistoryTime(t *testing.T) {
 	got := formatHistoryTime("2026-12-17T12:10:00.123456789Z")
 	if !strings.HasPrefix(got, "2026/12/17 ") {

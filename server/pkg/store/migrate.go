@@ -8,8 +8,8 @@ import (
 )
 
 // perUserTables はユーザー削除・同名再作成時の残存データ掃除対象となる
-// 全ユーザーデータテーブルの一覧や。DDL に username カラムを持つテーブルを
-// 足したらここにも必ず追加すること (schema_guard_test.go で自動検査するで)。
+// 全ユーザーデータテーブルの一覧。DDL に username カラムを持つテーブルを
+// 足したらここにも必ず追加すること (schema_guard_test.go で自動検査する)。
 var perUserTables = []string{
 	"threads", "deleted_threads", "clients", "settings",
 	"account_extra_groups", "sync_logs",
@@ -26,28 +26,28 @@ var columnMigrations = []columnMigration{
 	{table: "clients", column: "sync_day", definition: "TEXT NOT NULL DEFAULT ''"},
 	{table: "clients", column: "sync_count", definition: "INTEGER NOT NULL DEFAULT 0"},
 	{table: "threads", column: "modified_sync", definition: "INTEGER NOT NULL DEFAULT 0"},
-	// rt_value/pt_value はクライアントの rt/pt 属性をそのまま抱えとるんや。
-	// わざわざ Nullable にしとるで: NULL は "never sent" っちゅう意味や。
-	// ensureColumn はまず PRAGMA table_info を確認するから、既存の
-	// データベースは ALTER TABLE 経由で列を手に入れるし、新しいやつは
-	// 重複の影響を受けへんのや。
+	// rt_value/pt_value はクライアントの rt/pt 属性をそのまま保持する。
+	// 意図的に Nullable にしている: NULL は "never sent" を意味する。
+	// ensureColumn はまず PRAGMA table_info を確認するため、既存の
+	// データベースは ALTER TABLE 経由で列を追加し、新しい DB は
+	// 重複の影響を受けない。
 	{table: "threads", column: "rt_value", definition: "INTEGER"},
 	{table: "threads", column: "pt_value", definition: "INTEGER"},
-	// server_added はサーバー自身が登録したスレ向けの保護フラグや
-	// (板ページからの追加とゴミ箱からの復元や): 立っとる間は、削除同期が
-	// クライアントのリクエストにそのスレがおらんことを削除と解釈したら
-	// あかんのや。既存の行はデフォルト 0 (無防備) や、フラグが存在する前に
-	// 全部のスレが振る舞っとったのと一緒やで。
+	// server_added はサーバー自身が登録したスレ向けの保護フラグ
+	// (板ページからの追加とゴミ箱からの復元): 立っている間は、削除同期が
+	// クライアントのリクエストにそのスレが無いことを削除と解釈しては
+	// いけない。既存の行はデフォルト 0 (保護なし) で、フラグが存在する前に
+	// 全部のスレが振る舞っていたのと同じ。
 	{table: "threads", column: "server_added", definition: "INTEGER NOT NULL DEFAULT 0"},
-	// folder は WebUI だけの仕分けフォルダや。
+	// folder は WebUI だけの仕分けフォルダ。
 	{table: "threads", column: "folder", definition: "TEXT NOT NULL DEFAULT ''"},
-	// archived は DAT落ちの印や (スレ一覧の表示フィルタ用)。
+	// archived は DAT落ちの印 (スレ一覧の表示フィルタ用)。
 	{table: "threads", column: "archived", definition: "INTEGER NOT NULL DEFAULT 0"},
-	// ゴミ箱 (deleted_threads) はスレのデータのコピーを保持しとるんや、
-	// ほしたら管理 UI が何が消されたか表示できるし復元で元に
-	// 戻せるんやで。これらの列が存在する前に書かれた墓石はデフォルト
-	// (空のタイトル、ゼロのカウンタ) で読み戻されて、復元はできんのや —
-	// 復元の元になるもんが何もあらへんのやからな。
+	// ゴミ箱 (deleted_threads) はスレのデータのコピーを保持する。
+	// これにより管理 UI が何が消されたか表示でき、復元で元に
+	// 戻せる。これらの列が存在する前に書かれた墓石はデフォルト
+	// (空のタイトル、ゼロのカウンタ) で読み戻され、復元はできない —
+	// 復元の元になるものが何もないためである。
 	{table: "deleted_threads", column: "title", definition: "TEXT NOT NULL DEFAULT ''"},
 	{table: "deleted_threads", column: "dir_name", definition: "TEXT NOT NULL DEFAULT ''"},
 	{table: "deleted_threads", column: "read_value", definition: "INTEGER NOT NULL DEFAULT 0"},
@@ -55,8 +55,8 @@ var columnMigrations = []columnMigration{
 	{table: "deleted_threads", column: "count_value", definition: "INTEGER NOT NULL DEFAULT 0"},
 	{table: "deleted_threads", column: "folder", definition: "TEXT NOT NULL DEFAULT ''"},
 	{table: "deleted_threads", column: "archived", definition: "INTEGER NOT NULL DEFAULT 0"},
-	// email は確認コードの送信先・本人確認専用や（NULL 可）。
-	// 既存ユーザーは NULL（メールアドレス未登録）で移行するで。
+	// email は確認コードの送信先・本人確認専用（NULL 可）。
+	// 既存ユーザーは NULL（メールアドレス未登録）で移行する。
 	{table: "users", column: "email", definition: "TEXT"},
 }
 
@@ -196,8 +196,8 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 	}
 
-	// users.email の部分一意インデックスや（NULL を除き 1 メール 1 アカウント）。
-	// 既存 DB では上の columnMigrations で email 列を足した後に作るで。
+	// users.email の部分一意インデックス（NULL を除き 1 メール 1 アカウント）。
+	// 既存 DB では上の columnMigrations で email 列を足した後に作る。
 	if _, err := s.db.ExecContext(ctx, `
 		CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique
 			ON users(email) WHERE email IS NOT NULL
@@ -205,13 +205,13 @@ func (s *Store) migrate(ctx context.Context) error {
 		return fmt.Errorf("create users email unique index: %w", err)
 	}
 
-	// WishList 06: 設定はユーザー別や。複数ユーザー対応前の
-	// settings は (key, value) で全体に1つしか無かったから、
+	// WishList 06: 設定はユーザー別。複数ユーザー対応前の
+	// settings は (key, value) で全体に1つしかなかったため、
 	// 旧形式を検出したら settings_legacy へ退避して新しい
-	// (username, key, value) を作るんや。退避した行の割り当て先は
-	// ここでは決められへん (現在のユーザーは環境変数側におるからな):
-	// BootstrapLegacyAdmin が最初の管理者へ割り当てて後片付けするで。
-	// 冪等や: 新形式やったら何もせえへん。
+	// (username, key, value) を作る。退避した行の割り当て先は
+	// ここでは決められない (現在のユーザーは環境変数側にあるため):
+	// BootstrapLegacyAdmin が最初の管理者へ割り当てて後片付けする。
+	// 冪等: 新形式なら何もしない。
 	if err := s.migrateSettingsToPerUser(ctx); err != nil {
 		return err
 	}
@@ -219,10 +219,10 @@ func (s *Store) migrate(ctx context.Context) error {
 }
 
 // migrateSettingsToPerUser は旧形式 settings (key 主キー) を
-// settings_legacy へ退避して新形式を作るやつや。既に新形式
-// やったら何もせえへん。settings_legacy が既にある場合
-// (退避後に割り当て前に落ちた等) はそいつを残して新形式の
-// 存在だけ保証するで。
+// settings_legacy へ退避して新形式を作る。既に新形式
+// なら何もしない。settings_legacy が既にある場合
+// (退避後に割り当て前に落ちた等) はそれを残して新形式の
+// 存在だけ保証する。
 func (s *Store) migrateSettingsToPerUser(ctx context.Context) error {
 	hasUsername, err := tableHasColumn(ctx, s.db, "settings", "username")
 	if err != nil {
@@ -241,8 +241,8 @@ func (s *Store) migrateSettingsToPerUser(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	if legacyExists {
-		// 退避済みレガシーと旧形式が両方ある異常系や: 旧形式の
-		// 行をレガシーへ寄せて (先勝ち) から旧形式を落とすで。
+		// 退避済みレガシーと旧形式が両方ある異常系: 旧形式の
+		// 行をレガシーへ寄せて (先勝ち) から旧形式を落とす。
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO settings_legacy (key, value) SELECT key, value FROM settings`); err != nil {
 			return fmt.Errorf("merge legacy settings: %w", err)
 		}

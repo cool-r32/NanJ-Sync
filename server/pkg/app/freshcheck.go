@@ -14,49 +14,49 @@ import (
 
 const (
 	// freshCheckConcurrency は新着チェック中に同時に走る DAT
-	// 取得の上限や。お気に入りリストは ~90 スレ; 全部並列で
-	// 5ch を叩くのは行儀悪いし 403 の危険もあるから、チェックは
-	// 小さなプールでリストを歩くで
+	// 取得の上限。お気に入りリストは ~90 スレ; すべて並列で
+	// 5ch へアクセスするのは行儀が悪く 403 の危険もあるため、チェックは
+	// 小さなプールでリストを巡回する。
 	freshCheckConcurrency = 4
-	// freshCheckTimeout はチェック1回全体の上限や。個々の取得は
-	// pkg/dat の中で自分の (ずっと短い) 予算を持っとる; この
-	// 上限は病的な実行が居座るのを止めるだけやで
+	// freshCheckTimeout はチェック1回全体の上限。個々の取得は
+	// pkg/dat の中でより短い独自の上限を持つ; この
+	// 上限は異常な実行が居座るのを止めるだけのもの。
 	freshCheckTimeout = 3 * time.Minute
 )
 
 // freshCheckStatus はオンデマンドの「新着チェック」ジョブの
-// ユーザーごとの状態や (WishList 06)。メモリの中だけに住む:
+// ユーザーごとの状態 (WishList 06)。メモリ内のみに保持する:
 // ジョブは純粋に管理画面の
-// 便利機能やから、サーバー再起動で最後の結果が消えても構わん
-// のや。チェックは常にボタンから始まる — スケジュールや
-// 自動の巡回はあらへんで
+// 便利機能であり、サーバー再起動で最後の結果が消えても構わない。
+// チェックは常にボタン操作から始まる — スケジュールや
+// 自動の巡回は無い。
 type freshCheckStatus struct {
 	Running bool `json:"running"`
 	Total   int  `json:"total"`
 	Checked int  `json:"checked"`
 	WithNew int  `json:"with_new"`
 	Failed  int  `json:"failed"`
-	// FailedDB は Failed の内数で、DB ロック失敗だけを数えるんや。
-	// Failed は合計のまま（fetch 失敗＋Stale＋DB エラー）やで。
+	// FailedDB は Failed の内数で、DB ロック失敗だけを数える。
+	// Failed は合計のまま（fetch 失敗＋Stale＋DB エラー）。
 	FailedDB   int       `json:"failed_db"`
 	StartedAt   time.Time `json:"-"`
 	FinishedAt  time.Time `json:"-"`
-	EverRan     bool      `json:"-"` // 少なくとも1回は実行が終わっとるかどうかや
-	ResultShown bool      `json:"-"` // 完了結果バナーを表示済みかどうかや (WishList 48)
+	EverRan     bool      `json:"-"` // 少なくとも1回は実行が終わっているかどうか
+	ResultShown bool      `json:"-"` // 完了結果バナーを表示済みかどうか (WishList 48)
 }
 
-// freshStatusSnapshot は username の新着チェック状態を返すんや。
-// 他人の状態は見えへん (WishList 06)。
+// freshStatusSnapshot は username の新着チェック状態を返す。
+// 他人の状態は見えない (WishList 06)。
 func (s *Server) freshStatusSnapshot(username string) freshCheckStatus {
 	s.fresh.mu.Lock()
 	defer s.fresh.mu.Unlock()
 	return s.fresh.status[username]
 }
 
-// consumeFreshStatusForDisplay は管理画面の描画用に新着チェック状態を返すで。
+// consumeFreshStatusForDisplay は管理画面の描画用に新着チェック状態を返す。
 // 完了済みかつ未表示の結果があるとき、今回だけ表示するスナップショット（ResultShown=false）
-// を返し、サーバー側の状態は表示済み（ResultShown=true）へ進めるんや（WishList 48）。
-// 実行中（Running=true）の間は消費せえへん。
+// を返し、サーバー側の状態は表示済み（ResultShown=true）へ進める（WishList 48）。
+// 実行中（Running=true）の間は消費しない。
 func (s *Server) consumeFreshStatusForDisplay(username string) freshCheckStatus {
 	s.fresh.mu.Lock()
 	defer s.fresh.mu.Unlock()
@@ -82,8 +82,8 @@ func (s *Server) freshEpochOf(username string) int64 {
 	return s.fresh.epoch[username]
 }
 
-// updateFreshStatusEpoch は、世代が進んどったら (ユーザーが
-// 消されたら) 何も書かへんのや。
+// updateFreshStatusEpoch は、世代が進んでいたら (ユーザーが
+// 削除されていたら) 何も書き込まない。
 func (s *Server) updateFreshStatusEpoch(username string, epoch int64, fn func(*freshCheckStatus)) {
 	s.fresh.mu.Lock()
 	defer s.fresh.mu.Unlock()
@@ -99,8 +99,8 @@ func (s *Server) updateFreshStatusEpoch(username string, epoch int64, fn func(*f
 }
 
 // forgetFreshStatus はユーザーの新着チェック状態を消して世代を
-// 進めるんや (ユーザー削除時や)。実行中のジョブの書き戻しも
-// 世代不一致で止まるで。
+// 進める (ユーザー削除時)。実行中のジョブの書き戻しも
+// 世代不一致で止まる。
 func (s *Server) forgetFreshStatus(username string) {
 	s.fresh.mu.Lock()
 	defer s.fresh.mu.Unlock()
@@ -111,21 +111,21 @@ func (s *Server) forgetFreshStatus(username string) {
 	s.fresh.epoch[username]++
 }
 
-// startFreshCheck は、既に走っとるか DAT サービスが使えん
-// 場合を除いてバックグラウンドジョブを起動して、新しい
-// ジョブが始まったかどうかを返すやつや。ジョブはどの
+// startFreshCheck は、既に実行中か DAT サービスが利用できない
+// 場合を除いてバックグラウンドジョブを起動し、新しい
+// ジョブが始まったかどうかを返す。ジョブはどの
 // リクエストからも切り離して走る: 取得するお気に入りが
-// ~90 件あると HTTP サーバーの 15s WriteTimeout には収まらん
-// から、開始ハンドラは即座に戻って、管理画面が代わりに
-// ステータスエンドポイントをポーリングするで
+// ~90 件あると HTTP サーバーの 15s WriteTimeout に収まらない
+// ため、開始ハンドラは即座に返り、管理画面が代わりに
+// ステータスエンドポイントをポーリングする。
 func (s *Server) startFreshCheck(username string) bool {
 	if s.dat == nil {
 		return false
 	}
-	// 同時実行は全体で1つだけや (5ch を叩くプールは共有やからな)。
-	// 走っとるのが他人のジョブでも、自分の開始は断られるんや —
-	// ただしステータス表示は自分のもんだけやから、他人の
-	// ジョブの中身は見えへんで (WishList 06)。
+	// 同時実行は全体で1つだけ (5ch へアクセスするプールは共有のため)。
+	// 実行中なのが他人のジョブでも、自分の開始は断られる —
+	// ただしステータス表示は自分の分だけのため、他人の
+	// ジョブの中身は見えない (WishList 06)。
 	s.fresh.mu.Lock()
 	if s.fresh.running {
 		s.fresh.mu.Unlock()
@@ -217,13 +217,13 @@ const (
 	freshOutcomeNone freshOutcome = iota
 	freshOutcomeNew
 	freshOutcomeFailed
-	// freshOutcomeDBError は DB ロック失敗だけの分類や。
-	// Stale は freshOutcomeFailed のまま（Failed の意味は変えへん）。
+	// freshOutcomeDBError は DB ロック失敗だけの分類。
+	// Stale は freshOutcomeFailed のまま（Failed の意味は変えない）。
 	freshOutcomeDBError
 )
 
-// applyFreshOutcome は outcome 1 件をステータスに畳み込むんや。
-// Failed は合計のまま残して、DB エラーだけ FailedDB にも数えるで。
+// applyFreshOutcome は outcome 1 件をステータスに反映する。
+// Failed は合計のまま残し、DB エラーだけ FailedDB にも数える。
 func applyFreshOutcome(st *freshCheckStatus, outcome freshOutcome) {
 	st.Checked++
 	switch outcome {
@@ -237,10 +237,10 @@ func applyFreshOutcome(st *freshCheckStatus, outcome freshOutcome) {
 	}
 }
 
-// isFreshDBLockedError は DB ロック失敗かどうかや。store 層の
-// isDatabaseLockedError と同じ判定文字列や（store の非公開関数を
-// app からは呼べへんから、直書きしとるで。変えるときは両方いっしょに
-// 変えるんや）。
+// isFreshDBLockedError は DB ロック失敗かどうかを判定する。store 層の
+// isDatabaseLockedError と同じ判定文字列（store の非公開関数を
+// app からは呼べないため直書きしている。変更時は両方同時に
+// 変更する）。
 func isFreshDBLockedError(err error) bool {
 	if err == nil {
 		return false
@@ -249,14 +249,14 @@ func isFreshDBLockedError(err error) bool {
 	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "SQLITE_BUSY")
 }
 
-// checkThreadFresh は1スレの DAT を取って、ライブなレス数を
-// UpdateThreadProgress 経由で store に畳み込むやつや。上がって
-// ええのは Count — 既知の総数 — だけや: チェックはサーバーが
-// レスを学習しとるだけで、誰かが読んどるわけやないから、
-// Read と Now (読み位置) はそのまま通す。どのカウンタも
-// max-merge やから、この実行のスナップショットを取った後に
-// ChMate の同期がカウンタを上げとっても、チェックが何かを
-// 後退させることは絶対あらへんで
+// checkThreadFresh は1スレの DAT を取得し、ライブなレス数を
+// UpdateThreadProgress 経由で store に反映する。増加させて
+// よいのは Count — 既知の総数 — だけである: チェックはサーバーが
+// レスを学習しているだけで、誰かが読んでいるわけではないため、
+// Read と Now (読み位置) はそのまま渡す。各カウンタは
+// max-merge のため、この実行のスナップショット取得後に
+// ChMate の同期がカウンタを進めていても、チェックが値を
+// 後退させることは決してない。
 func (s *Server) checkThreadFresh(ctx context.Context, username string, record store.ThreadRecord) freshOutcome {
 	result, err := s.dat.Fetch(ctx, record.URL)
 	if err != nil {
@@ -264,27 +264,27 @@ func (s *Server) checkThreadFresh(ctx context.Context, username string, record s
 		return freshOutcomeFailed
 	}
 	if result.Stale {
-		// 古い中身はキャッシュの残りもんで、ライブなスレの証拠
-		// やない; 「新着なし」やなく未確認として数えるで
+		// 古い内容はキャッシュの残りであり、ライブなスレの証拠
+		// ではない; 「新着なし」ではなく未確認として数える
 		return freshOutcomeFailed
 	}
 
-	// 総数は最後のレスの番号であって、生き残ったレスの数やない:
-	// store のカウンタ (と ChMate のも) はレス番号単位やし、
-	// 生の形が削除レスの行を落とす板 (したらば) では両者は
-	// 食い違うんや
+	// 総数は最後のレスの番号であって、残存しているレスの数ではない:
+	// store のカウンタ (および ChMate のもの) はレス番号単位であり、
+	// 生データが削除レスの行を落とす板 (したらば) では両者は
+	// 食い違う。
 	total := int64(result.Thread.LastPostNumber())
 
-	// DAT落ちの印を記録するで (スレ一覧の表示フィルタ用): 現行 DAT
-	// が無くて過去ログ倉庫 (oyster) から取れたら立つ、現行 DAT が
-	// 取れたら外れる。総数が 1000 に届いとったらそれも立つ —
-	// 1000件いったスレはもう書き込めへんから DAT落ち扱いや
-	// (したらばには過去ログ倉庫があらへんから、こっちの条件だけが
-	// したらばの DAT落ち判定になるで)。Stale (取得失敗でキャッシュ)
-	// のときは上で弾いとるから、ここでは触らへん — 不明なまま
-	// 残すで。
-	// ここの失敗はログだけで Failed には数えへん：DAT落ち印の
-	// 付け外しだけで、カウンタの新着判定には影響せえへんからな。
+	// DAT落ちの印を記録する (スレ一覧の表示フィルタ用): 現行 DAT
+	// が無く過去ログ倉庫 (oyster) から取得できたら立て、現行 DAT が
+	// 取得できたら外す。総数が 1000 に届いている場合も立てる —
+	// 1000件に達したスレはもう書き込めないため DAT落ち扱いとする
+	// (したらばには過去ログ倉庫が無いため、この条件だけが
+	// したらばの DAT落ち判定になる)。Stale (取得失敗でキャッシュ)
+	// のときは上で弾いているため、ここでは触らず不明なまま
+	// 残す。
+	// ここでの失敗はログのみで Failed には数えない: DAT落ち印の
+	// 付け外しだけで、カウンタの新着判定には影響しないため。
 	if err := s.store.SetThreadArchived(ctx, username, record.URL, result.Source == dat.SourceOyster || total >= 1000); err != nil {
 		log.Printf("新着チェック: %s DAT落ちの印付けられんかったわ: %v", record.URL, err)
 	}
@@ -294,8 +294,8 @@ func (s *Server) checkThreadFresh(ctx context.Context, username string, record s
 	}
 	if _, err := s.store.UpdateThreadProgress(ctx, username, record.URL, record.Read, record.Now, total); err != nil {
 		log.Printf("新着チェック: %s 更新できんかったわ: %v", record.URL, err)
-		// DB ロック失敗だけ別分類にするんや。ctx キャンセルや
-		// その他の DB エラーは今まで通り Failed やで。
+		// DB ロック失敗だけ別分類にする。ctx キャンセルや
+		// その他の DB エラーは従来通り Failed とする。
 		if isFreshDBLockedError(err) {
 			return freshOutcomeDBError
 		}

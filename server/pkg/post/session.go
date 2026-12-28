@@ -8,11 +8,11 @@ import (
 	"time"
 )
 
-// authSession は UPLIFT / どんぐり 共通のセッション状態機械や。
+// authSession は UPLIFT / どんぐり 共通のセッション状態機械である。
 // 単一フライトログイン・TTL キャッシュ・失敗バックオフ・遅延拒否応答からの
-// 保護をまとめて管理するで。白箱テスト互換のため Uplift / Donguri に匿名埋め込みする。
+// 保護をまとめて管理する。白箱テスト互換のため Uplift / Donguri に匿名埋め込みする。
 type authSession struct {
-	// テスト用の継ぎ目やで。時計とペーシングのつまみや。
+	// テスト用の継ぎ目（時計とペーシングの調整用）。
 	now          func() time.Time
 	sessionTTL   time.Duration
 	loginBackoff time.Duration
@@ -20,8 +20,8 @@ type authSession struct {
 	mu            sync.Mutex
 	token         string
 	tokenAt       time.Time
-	retryAfter    time.Time     // この瞬間まではログイン試行はせんのやで
-	loginInflight chan struct{} // ログイン I/O 中に mu を握りっぱなしにせんための待機チャネルや
+	retryAfter    time.Time     // この瞬間まではログイン試行を行わない
+	loginInflight chan struct{} // ログイン I/O 中に mu を握りっぱなしにしないための待機チャネル
 }
 
 func computeLoginBudget(ctx context.Context, maxTimeout, reserve time.Duration, errBudget error) (context.Context, context.CancelFunc, error) {
@@ -42,7 +42,7 @@ func computeLoginBudget(ctx context.Context, maxTimeout, reserve time.Duration, 
 	return c, cancel, nil
 }
 
-// acquire はキャッシュ済みトークン取得または単一フライトログインを実行するんや。
+// acquire はキャッシュ済みトークン取得または単一フライトログインを実行する。
 // checkPre はロック保持下で最初に呼ばれ、done==true ならその値を即返す
 // (静的トークンや認証情報なし判定に使う)。
 func (a *authSession) acquire(
@@ -111,7 +111,7 @@ func (a *authSession) runLogin(
 	a.mu.Lock()
 	a.loginInflight = nil
 	if err != nil {
-		// ローカルの ctx キャンセルや残予算不足はサーバー障害やないからバックオフには入れへんで。
+		// ローカルの ctx キャンセルや残予算不足はサーバー障害ではないためバックオフには入れない。
 		if !errors.Is(err, errBudget) && ctx.Err() == nil {
 			a.retryAfter = a.now().Add(a.loginBackoff)
 			log.Print(failLog)

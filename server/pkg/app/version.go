@@ -1,5 +1,5 @@
 package app
 
-// Version はリリースバージョンや。CHANGELOG.md と対応させるんやで。
+// Version はリリースバージョン。CHANGELOG.md と対応させる。
 // UI のバージョン表示 (フッター) と起動ログで使う。
-const Version = "1.8.0"
+const Version = "1.8.1"

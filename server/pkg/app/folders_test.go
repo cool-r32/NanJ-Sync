@@ -13,8 +13,8 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// フォルダ分け表示の順序や (WishList 24)：フォルダ名順で
-// 未分類は一番下、その中は正規の表示順 (Dir、タイトル、URL) や。
+// フォルダ分け表示の順序 (WishList 24)：フォルダ名順で
+// 未分類は一番下、その中は正規の表示順 (Dir、タイトル、URL)。
 func TestGroupThreadsByFolder(t *testing.T) {
 	mk := func(dir, folder, url, title string) store.ThreadRecord {
 		return store.ThreadRecord{Dir: dir, Folder: folder, URL: url, Title: title, Read: 1, Now: 1, Count: 1}
@@ -33,7 +33,7 @@ func TestGroupThreadsByFolder(t *testing.T) {
 	if len(groups) != 3 {
 		t.Fatalf("groups = %d, want 3", len(groups))
 	}
-	// あとで読む → 仕事 → 未分類や。
+	// あとで読む → 仕事 → 未分類。
 	if groups[0].Folder != "あとで読む" || groups[0].Count != 2 {
 		t.Fatalf("group 0 = %+v, want あとで読む (2件)", groups[0])
 	}
@@ -43,15 +43,15 @@ func TestGroupThreadsByFolder(t *testing.T) {
 	if groups[2].Folder != "" || groups[2].Count != 2 {
 		t.Fatalf("group 2 = %+v, want 未分類 (2件)", groups[2])
 	}
-	// フォルダの中はタイトル順や。
+	// フォルダの中はタイトル順。
 	if groups[0].DirGroups[0].Threads[0].Title != "Later A" || groups[0].DirGroups[0].Threads[1].Title != "Later B" {
 		t.Fatalf("あとで読む order = %+v, want Later A, Later B", groups[0].DirGroups[0].Threads)
 	}
-	// 仕事の中は Dir 降順 (★★ が ★ より先) や。
+	// 仕事の中は Dir 降順 (★★ が ★ より先)。
 	if groups[1].DirGroups[0].Dir != "★★" || groups[1].DirGroups[1].Dir != "★" {
 		t.Fatalf("仕事 dir groups = %+v, want ★★ then ★", groups[1].DirGroups)
 	}
-	// 未分類の中は Dir 降順 (★ が ☆ より先) や。
+	// 未分類の中は Dir 降順 (★ が ☆ より先)。
 	if groups[2].DirGroups[0].Dir != "★" || groups[2].DirGroups[1].Dir != "☆" {
 		t.Fatalf("未分類 dir groups = %+v, want ★ then ☆", groups[2].DirGroups)
 	}
@@ -61,7 +61,7 @@ func TestGroupThreadsByFolder(t *testing.T) {
 	}
 }
 
-// お気に入り一覧にフォルダ分け表示が出ることや (WishList 24)。
+// お気に入り一覧にフォルダ分け表示が出ること (WishList 24)。
 func TestHandleAdminPageFolders(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -94,7 +94,7 @@ func TestHandleAdminPageFolders(t *testing.T) {
 	}
 	body := rec.Body.String()
 
-	// フォルダ見出し：あとで読む (1件) が未分類 (2件) より先や。
+	// フォルダ見出し：あとで読む (1件) が未分類 (2件) より先。
 	for _, marker := range []string{
 		`class="folder-group-header"`,
 		`📁 あとで読む (1件)`,
@@ -113,17 +113,17 @@ func TestHandleAdminPageFolders(t *testing.T) {
 	if strings.Index(body, "📁 あとで読む") > strings.Index(body, "📁 未分類") {
 		t.Fatal("folder あとで読む should come before 未分類")
 	}
-	// 未分類の見出しには削除フォームはあらへん (名前付きだけや)。
+	// 未分類の見出しには削除フォームはない (名前付きだけ)。
 	if strings.Count(body, `action="/threads/folder/delete"`) != 1 {
 		t.Fatalf("folder delete forms = %d, want 1 (only the named folder)", strings.Count(body, `action="/threads/folder/delete"`))
 	}
-	// 移動ドロップダウンにフォルダ一覧が出るで。
+	// 移動ドロップダウンにフォルダ一覧が出る。
 	if !strings.Contains(body, `<option value="あとで読む"`) {
 		t.Fatal("move dropdown should list the existing folder")
 	}
 }
 
-// フォルダ移動ハンドラや (WishList 24)。
+// フォルダ移動ハンドラ (WishList 24)。
 func TestHandleFolderMove(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -144,7 +144,7 @@ func TestHandleFolderMove(t *testing.T) {
 		return rec
 	}
 
-	// GET は 405 や。
+	// GET は 405。
 	req := httptest.NewRequest(http.MethodGet, "/threads/folder/move", nil)
 	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
@@ -153,7 +153,7 @@ func TestHandleFolderMove(t *testing.T) {
 		t.Fatalf("GET move: status = %d, want 405", rec.Code)
 	}
 
-	// select で既存フォルダへ移すで。
+	// select で既存フォルダへ移す。
 	form := url.Values{"url": {threadURL}, "folder": {"あとで読む"}}.Encode()
 	rec = post(form)
 	if rec.Code != http.StatusSeeOther {
@@ -167,7 +167,7 @@ func TestHandleFolderMove(t *testing.T) {
 		t.Fatalf("redirect should carry a message: %q", rec.Header().Get("Location"))
 	}
 
-	// new_folder が空やなかったらそっちが勝つ (新規フォルダ作成)。
+	// new_folder が空でなければそちらが勝つ (新規フォルダ作成)。
 	form = url.Values{"url": {threadURL}, "folder": {"あとで読む"}, "new_folder": {"仕事"}}.Encode()
 	rec = post(form)
 	if rec.Code != http.StatusSeeOther {
@@ -182,7 +182,7 @@ func TestHandleFolderMove(t *testing.T) {
 		t.Fatalf("folders after new_folder move = %v, want [仕事]", folders)
 	}
 
-	// 未分類に戻せるで。
+	// 未分類に戻せる。
 	form = url.Values{"url": {threadURL}, "folder": {""}}.Encode()
 	rec = post(form)
 	if rec.Code != http.StatusSeeOther {
@@ -193,15 +193,15 @@ func TestHandleFolderMove(t *testing.T) {
 		t.Fatalf("after move to unfiled: folder = %q, want empty", record.Folder)
 	}
 
-	// あらへんスレは 303 でメッセージ付き (一覧へ戻るで)。
+	// 存在しないスレは 303 でメッセージ付き (一覧へ戻る)。
 	form = url.Values{"url": {egg + "software/9999/"}, "folder": {"仕事"}}.Encode()
 	rec = post(form)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("POST move missing thread: status = %d, want 303", rec.Code)
 	}
 
-	// 「未分類」はフォルダ名に使えへん (未分類グループの表示名と
-	// 被って、同じ見出しが2つ並んでしまうから)。400 や。
+	// 「未分類」はフォルダ名に使えない (未分類グループの表示名と
+	// 重なり、同じ見出しが2つ並んでしまうため)。400 になる。
 	form = url.Values{"url": {threadURL}, "new_folder": {"未分類"}}.Encode()
 	rec = post(form)
 	if rec.Code != http.StatusBadRequest {
@@ -211,7 +211,7 @@ func TestHandleFolderMove(t *testing.T) {
 	if record.Folder != "" {
 		t.Fatalf("after rejected move: folder = %q, want empty (unchanged)", record.Folder)
 	}
-	// 前後の空白だけの名前も未分類として弾かれるで。
+	// 前後の空白だけの名前も未分類として弾かれる。
 	form = url.Values{"url": {threadURL}, "new_folder": {"  未分類  "}}.Encode()
 	rec = post(form)
 	if rec.Code != http.StatusBadRequest {
@@ -219,7 +219,7 @@ func TestHandleFolderMove(t *testing.T) {
 	}
 }
 
-// フォルダ削除ハンドラや (WishList 24)：中のスレは消えへん。
+// フォルダ削除ハンドラ (WishList 24)：中のスレは消えない。
 func TestHandleFolderDelete(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -242,7 +242,7 @@ func TestHandleFolderDelete(t *testing.T) {
 		t.Fatalf("MoveThreadToFolder B: %v", err)
 	}
 
-	// GET は 405 や。
+	// GET は 405。
 	req := httptest.NewRequest(http.MethodGet, "/threads/folder/delete", nil)
 	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
@@ -251,7 +251,7 @@ func TestHandleFolderDelete(t *testing.T) {
 		t.Fatalf("GET delete: status = %d, want 405", rec.Code)
 	}
 
-	// 削除：2件とも未分類に戻って、件数は変わらへん。
+	// 削除：2件とも未分類に戻り、件数は変わらない。
 	form := url.Values{"folder": {"あとで読む"}}.Encode()
 	req = httptest.NewRequest(http.MethodPost, "/threads/folder/delete", strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -275,7 +275,7 @@ func TestHandleFolderDelete(t *testing.T) {
 		t.Fatalf("folders after delete = %v, want empty", folders)
 	}
 
-	// あらへんフォルダは 303 でメッセージ付きや。
+	// 存在しないフォルダは 303 でメッセージ付き。
 	req = httptest.NewRequest(http.MethodPost, "/threads/folder/delete", strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	attachDefaultSession(t, srv, req)

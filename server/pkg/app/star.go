@@ -52,9 +52,9 @@ func parseStarRankParam(raw string) (int, bool) {
 	}
 }
 
-// handleStarChange はスレ1件の星ランク (Dir) 変更や (POST /threads/star)。
+// handleStarChange はスレ1件の星ランク (Dir) 変更 (POST /threads/star)。
 // rank が空文字の場合はカスタム Dir の保持選択肢が送られた扱いとして、
-// DB を変更せずに return_to へ戻るで。
+// DB を変更せずに return_to へ戻る。
 func (s *Server) handleStarChange(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)

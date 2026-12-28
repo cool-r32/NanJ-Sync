@@ -69,11 +69,11 @@ type RequestThread struct {
 	Read  int64  `xml:"read,attr"`
 	Now   int64  `xml:"now,attr"`
 	Count int64  `xml:"count,attr"`
-	// RT/PT はポインタやから、属性があらへん場合と明示的な 0 とを
-	// 区別できるままにしとけるんや: サーバーはクライアントが実際に
-	// 送ってきたときだけそいつらをそのまま保存するんやで。応答で
-	// 返されることは決してあらへん (sync3 ビルダーは上流の素のままやから、
-	// rt/pt の出力はあらへんのや)。
+	// RT/PT はポインタのため、属性がない場合と明示的な 0 とを
+	// 区別できる: サーバーはクライアントが実際に
+	// 送ってきたときだけそれらをそのまま保存する。応答で
+	// 返されることは決してない (sync3 ビルダーは上流の素のままのため、
+	// rt/pt の出力はない)。
 	RT *int64 `xml:"rt,attr"`
 	PT *int64 `xml:"pt,attr"`
 }
@@ -100,8 +100,8 @@ func selectFavoriteGroup(groups []RequestGroup) RequestGroup {
 			return group
 		}
 	}
-	// category="label" や "history" をお気に入りとして誤採用せんよう、
-	// category 未指定のグループだけをフォールバック対象にするで。
+	// category="label" や "history" をお気に入りとして誤採用しないよう、
+	// category 未指定のグループだけをフォールバック対象にする。
 	for _, group := range groups {
 		if strings.TrimSpace(group.Category) == "" {
 			return group

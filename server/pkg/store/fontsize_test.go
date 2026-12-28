@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// WishList 02: フォントサイズ設定や。デフォルトは 100 や (WebUI が
-// 設計されたサイズやねん); 保存された値は 50–100 へクランプされて、
-// 解析できん値はページを壊す代わりにデフォルトへフォールバックするんやで。
+// WishList 02: フォントサイズ設定。デフォルトは 100 (WebUI が
+// 設計されたサイズ)。保存された値は 50–100 へクランプされ、
+// 解析できない値はページを壊す代わりにデフォルトへフォールバックする。
 func TestFontSizePercentSetting(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()
@@ -28,7 +28,7 @@ func TestFontSizePercentSetting(t *testing.T) {
 		t.Fatalf("FontSizePercent = %d, %v; want 70", got, err)
 	}
 
-	// 範囲外の書き込みはサポート範囲へクランプされるんや。
+	// 範囲外の書き込みはサポート範囲へクランプされる。
 	if err := st.SetFontSizePercent(ctx, "user", 20); err != nil {
 		t.Fatalf("SetFontSizePercent (low): %v", err)
 	}
@@ -42,7 +42,7 @@ func TestFontSizePercentSetting(t *testing.T) {
 		t.Fatalf("FontSizePercent after high write = %d, want %d", got, FontSizeMaxPercent)
 	}
 
-	// 壊れた保存値はデフォルトとして読み戻されるんや。
+	// 壊れた保存値はデフォルトとして読み戻される。
 	if err := st.SetSetting(ctx, "user", SettingFontSizePercent, "banana"); err != nil {
 		t.Fatalf("SetSetting: %v", err)
 	}
@@ -51,8 +51,8 @@ func TestFontSizePercentSetting(t *testing.T) {
 	}
 }
 
-// WishList 04 (ストア側半分や): BBS メニュー URL 設定は往復して
-// "" へ戻って消えるんや (消費側のデフォルトやで)。
+// WishList 04 (ストア側半分): BBS メニュー URL 設定は往復して
+// "" へ戻って消える (消費側のデフォルト)。
 func TestBBSMenuURLSetting(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()

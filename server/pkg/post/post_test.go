@@ -17,7 +17,7 @@ import (
 	"github.com/romtenma/monasync/pkg/dat"
 )
 
-// capturedRequest はモックが受け取った bbs.cgi POST 1つやで。フォームは Shift_JIS からテキストへデコード済みや。
+// capturedRequest はモックが受け取った bbs.cgi POST 1 つである。フォームは Shift_JIS からテキストへデコード済み。
 type capturedRequest struct {
 	fields  []formField
 	referer string
@@ -34,12 +34,12 @@ func (c *capturedRequest) field(name string) (string, bool) {
 	return "", false
 }
 
-// mockBBS は 5ch 板ホストの代わりを務めるんやで。そのスクリプトはこうや。
+// mockBBS は 5ch 板ホストの代わりを務める。挙動は次のとおりである。
 //
-//   - hidden な "ticket" フィールドを運ぶフォームは確認の送信やで。セッション cookie があったら成功して、無かったらエラーや（確認はセッション内側でだけ動くんやで）。
-//   - セッション cookie なしの MESSAGE "confirm-me" は確認ページで答えて cookie をセットするんやで。
-//   - MESSAGE "rentou" / "donguri" はマッチするエラーページで答えるんやで。
-//   - それ以外は全部一発で成功するんやで。
+//   - hidden な "ticket" フィールドを運ぶフォームは確認の送信である。セッション cookie があれば成功し、なければエラーになる（確認はセッション内側でのみ動作する）。
+//   - セッション cookie なしの MESSAGE "confirm-me" は確認ページを返して cookie をセットする。
+//   - MESSAGE "rentou" / "donguri" は一致するエラーページを返す。
+//   - それ以外はすべて一発で成功する。
 type mockBBS struct {
 	mu       sync.Mutex
 	requests []capturedRequest
@@ -102,14 +102,14 @@ func successPage() string {
 	return `<html><head><title>書きこみました。</title></head><body>書きこみました。<br><a href="/test/read.cgi/board/` + mockThreadKey + `/">スレに戻る</a></body></html>`
 }
 
-// escapeHTML は bbs.cgi がユーザーテキストをページへ書くやり方を写しとるんやで。可視テキストでも属性値でも同じエスケープや（">>1" アンカーは両方の場所で "&gt;&gt;1" として届くんやで）。
+// escapeHTML は bbs.cgi がユーザーテキストをページへ書くやり方を模す。可視テキストでも属性値でも同じエスケープである（">>1" アンカーは両方の場所で "&gt;&gt;1" として届く）。
 func escapeHTML(value string) string {
 	return strings.NewReplacer(
 		"&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;",
 	).Replace(value)
 }
 
-// confirmationPage は bbs.cgi の確認画面を写しとるんやで。投稿プレビューと注意事項が可視テキストとしてあって、それからデータが hidden フィールド（セッションチケット付きや）としてあるフォームと submit ボタンや。action は配信されたとおり相対やで。
+// confirmationPage は bbs.cgi の確認画面を模す。投稿プレビューと注意事項が可視テキストとしてあり、続けてデータが hidden フィールド（セッションチケット付き）として並んだフォームと submit ボタンがある。action は配信されたとおり相対である。
 func confirmationPage(fields []formField) string {
 	get := func(name string) string {
 		value, _ := fieldValue(fields, name)
@@ -140,7 +140,7 @@ func fieldValue(fields []formField, name string) (string, bool) {
 	return "", false
 }
 
-// decodePostedForm は encodeForm を逆転させるんやで。分割して、 raw な Shift_JIS バイト列へパーセントデコードして、テキストへデコードするんや。フィールド順序は保持されるんやで。
+// decodePostedForm は encodeForm を逆変換する。分割し、生の Shift_JIS バイト列へパーセントデコードしてからテキストへデコードする。フィールド順序は保持される。
 func decodePostedForm(raw []byte) []formField {
 	var fields []formField
 	for _, pair := range strings.Split(string(raw), "&") {
@@ -240,7 +240,7 @@ func TestPostConfirmationFlow(t *testing.T) {
 	if confirmation.SubmitLabel != "書き込む" {
 		t.Errorf("submit label = %q, want 書き込む", confirmation.SubmitLabel)
 	}
-	// 表示内容は 5ch のプレビューと注意事項を保持するんやで。フォームコントロールは消えとるけどな（WebUI が自前のフォームを提供するんや）。
+	// 表示内容は 5ch のプレビューと注意事項を保持する。フォームコントロールは除去される（WebUI が自前のフォームを提供する）。
 	for _, want := range []string{"書き込み確認", "本文：", "confirm-me", "Cookie を受け入れる設定にしてください"} {
 		if !strings.Contains(confirmation.BodyHTML, want) {
 			t.Errorf("confirmation body missing %q: %q", want, confirmation.BodyHTML)
@@ -251,7 +251,7 @@ func TestPostConfirmationFlow(t *testing.T) {
 			t.Errorf("confirmation body still contains %q: %q", banned, confirmation.BodyHTML)
 		}
 	}
-	// 何も自動送信されとらんのやで。モックが見たのは最初の POST だけや。
+	// 何も自動送信されない。モックが見たのは最初の POST だけである。
 	if got := len(mock.captured()); got != 1 {
 		t.Fatalf("requests before confirm = %d, want 1", got)
 	}
@@ -285,7 +285,7 @@ func TestPostConfirmationFlow(t *testing.T) {
 		t.Errorf("confirm submit = %q, want 書き込む (the pressed button's own field)", value)
 	}
 
-	// トークンは単回使用やで。
+	// トークンは単回使用である。
 	again, err := service.Confirm(context.Background(), confirmation.Token)
 	if err != nil {
 		t.Fatalf("Confirm reuse: %v", err)
@@ -301,7 +301,7 @@ func TestPostConfirmationFlow(t *testing.T) {
 func TestPostConfirmationFlowWithAnchorText(t *testing.T) {
 	service, mock, threadURL := newMockService(t)
 
-	// ">>1" アンカーは実際の 5ch 投稿の最もよくある形やで。確認ページでは hidden フィールドの値の内側で "&gt;&gt;1" として旅して、バイト単位で正確に戻ってこなあかんのやで。
+	// ">>1" アンカーは実際の 5ch 投稿で最もよくある形である。確認ページでは hidden フィールド値の内側で "&gt;&gt;1" として運ばれ、バイト単位で正確に戻る必要がある。
 	const message = "confirm:>>1 それな"
 	result, err := service.Post(context.Background(), threadURL, "", "", message)
 	if err != nil {
@@ -349,7 +349,7 @@ func TestPostCookiePersistsAcrossServices(t *testing.T) {
 		t.Fatalf("first confirm: %v", err)
 	}
 
-	// 同じ cookie ファイル上の新しいサービス（コンテナ再構築や）はセッションを引き継ぐんやで。同じ投稿は今や直接通るんや。確認の往復はあらへんのやで。
+	// 同じ cookie ファイル上の新しいサービス（コンテナ再構築など）はセッションを引き継ぐ。同じ投稿は直接通り、確認の往復は発生しない。
 	second, err := NewService(cookiePath)
 	if err != nil {
 		t.Fatalf("NewService (second): %v", err)
@@ -410,7 +410,7 @@ func TestEncodeSJIS(t *testing.T) {
 	if got := dat.DecodeSJIS(roundTrip); got != "テスト書き込みです。" {
 		t.Fatalf("SJIS round trip = %q", got)
 	}
-	// 表現できん文字は、投稿全体を失敗させるんやなく '?' へ劣化するんやで。
+	// 表現できない文字は、投稿全体を失敗させるのではなく '?' へ劣化する。
 	encoded, err = EncodeSJIS("a😀b")
 	if err != nil {
 		t.Fatalf("EncodeSJIS emoji: %v", err)
@@ -447,7 +447,7 @@ func TestJarPersistenceAndExpiry(t *testing.T) {
 	}
 }
 
-// --- 2回目レビューの回帰テストやで ---
+// --- 2回目レビューの回帰テスト ---
 
 func TestSupportedThreadURL(t *testing.T) {
 	cases := []struct {
@@ -457,7 +457,7 @@ func TestSupportedThreadURL(t *testing.T) {
 		{"https://egg.5ch.io/test/read.cgi/software/1740123456/", true},
 		{"https://greta.5ch.net/test/read.cgi/poverty/1740123456/l50", true},
 		{"https://hayabusa.open2ch.net/test/read.cgi/livejupiter/1740123456/", true},
-		// したらばのずれた形やで。キースロットは短い板 ID を保持して、実際のキーは1セグメント深くに座っとるんや。
+		// したらばのずれた形。キースロットは短い板 ID を保持し、実際のキーは 1 セグメント深い位置にある。
 		{"https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/1504256668/", false},
 		{"https://example.com/test/read.cgi/board/100/", false},
 		{"https://example.com/board/1740123456/", false},
@@ -501,7 +501,7 @@ func TestConfirmationBodyStripsActiveContent(t *testing.T) {
 	}
 }
 
-// 成功フレーズ自体を含むメッセージが、自身の確認ページを偽の成功に化けさせたらあかんのやで。
+// 成功フレーズ自体を含むメッセージが、自身の確認ページを偽の成功に化けさせてはいけない。
 func TestPostConfirmationWithSuccessPhraseInMessage(t *testing.T) {
 	service, mock, threadURL := newMockService(t)
 
@@ -524,7 +524,7 @@ func TestPostConfirmationWithSuccessPhraseInMessage(t *testing.T) {
 	}
 }
 
-// エラーページは bbs.cgi フォームを載せとってもエラーのままやで（一部のエラーページは再投稿用にフォームを出すんやけどな）。
+// エラーページは bbs.cgi フォームを載せていてもエラーのままである（一部のエラーページは再投稿用にフォームを出す）。
 func TestPostErrorPageWithFormStaysError(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		page := `<html><head><title>ＥＲＲＯＲ</title></head><body>ＥＲＲＯＲ - 連続投稿はできません。` +
@@ -551,14 +551,14 @@ func TestPostErrorPageWithFormStaysError(t *testing.T) {
 	}
 }
 
-// エラーページ上の警備員レベルの定型文（投稿者の名前が 警備員[Lv.x] として映されたやつや）が、実際の理由より優先したらあかんのやで。
+// エラーページ上の警備員レベルの定型文（投稿者の名前が 警備員[Lv.x] として表示されたもの）が、実際の理由より優先してはいけない。
 func TestClassifyErrorGuardBoilerplate(t *testing.T) {
 	page := `<html><head><title>ＥＲＲＯＲ</title></head><body>ＥＲＲＯＲ - 連続投稿はできません。もう少し時間を空けてください。<br>名前：警備員[Lv.5]</body></html>`
 	message, _ := classifyError(page)
 	if !strings.Contains(message, "連投") {
 		t.Errorf("classified as %q, want the 連投 reason to win over boilerplate", message)
 	}
-	// 本物のレベルエラーはまだレベルエラーとして分類されるんやで。
+	// 本物のレベルエラーは引き続きレベルエラーとして分類される。
 	page = `<html><head><title>ＥＲＲＯＲ</title></head><body>ＥＲＲＯＲ - どんぐりレベルが不足しています。警備員レベル Lv.3 以上が必要です。</body></html>`
 	message, _ = classifyError(page)
 	if !strings.Contains(message, "どんぐりレベルが足らん") {
@@ -579,7 +579,7 @@ func TestEncodeSJISWaveDash(t *testing.T) {
 	}
 }
 
-// staleTicketBBS は古い MonaTicket フェイルセーフ向けの bbs.cgi モックやで。rejectStale がセットされとる間は、bbs.cgi が期限切れチケットに答えるやり方で答えるんや（X-Chx-Error: E4000 ヘッダ、BAN cookie、拒否ページや）。その後は成功するんやで。
+// staleTicketBBS は古い MonaTicket フェイルセーフ向けの bbs.cgi モックである。rejectStale がセットされている間は、bbs.cgi が期限切れチケットに応答するやり方で応答する（X-Chx-Error: E4000 ヘッダ、BAN cookie、拒否ページ）。その後は成功する。
 type staleTicketBBS struct {
 	mu          sync.Mutex
 	requests    []capturedRequest
@@ -623,7 +623,7 @@ func (m *staleTicketBBS) setReject(v bool) {
 	m.rejectStale = v
 }
 
-// bbs.cgi が保存した MonaTicket を期限切れとして拒否したら、それがセットする BAN cookie と古いチケットは両方とも永続 jar を出ていかなあかんのやで。せんかったら、その後の投稿は全部それらを提示して [BANBANBAN] として拒否されてまうんや。拒否された投稿自身はリトライせんのやで。次の投稿はクリーンに出ていって成功するんや。
+// bbs.cgi が保存した MonaTicket を期限切れとして拒否した場合、設定される BAN cookie と古いチケットは両方とも永続 jar から除去する必要がある。そうでなければ、その後の投稿はすべてそれらを提示して [BANBANBAN] として拒否されてしまう。拒否された投稿自体はリトライせず、次の投稿はクリーンなセッションで送信されて成功する。
 func TestPostStaleMonaTicketDiscarded(t *testing.T) {
 	bbs := &staleTicketBBS{rejectStale: true}
 	bbsServer := httptest.NewServer(http.HandlerFunc(bbs.handler))
@@ -633,7 +633,7 @@ func TestPostStaleMonaTicketDiscarded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	// 以前の bbs.cgi の答えが仕込んだはずのやり方で、jar に古いチケットを仕込むんやで。
+	// 以前の bbs.cgi 応答が仕込んだのと同じ方法で、jar に古いチケットを仕込む。
 	bbsURL, _ := url.Parse(bbsServer.URL + "/test/bbs.cgi")
 	service.Jar.SetCookies(bbsURL, []*http.Cookie{{Name: "MonaTicket", Value: "stale-ticket", Path: "/"}})
 	threadURL := bbsServer.URL + "/test/read.cgi/board/" + mockThreadKey + "/"
@@ -676,7 +676,7 @@ func TestPostStaleMonaTicketDiscarded(t *testing.T) {
 }
 
 // ユーザー削除で無効化された jar は、削除前に始まった投稿が
-// 参照を持ち続けとっても書き戻しで復活せえへんのや。
+// 参照を持ち続けていても書き戻しで復活しない。
 func TestJarInvalidateStopsWrites(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cookies.json")
 	jar, err := NewJar(path)
@@ -686,13 +686,13 @@ func TestJarInvalidateStopsWrites(t *testing.T) {
 	boardURL, _ := url.Parse("https://egg.5ch.io/test/bbs.cgi")
 	jar.SetCookies(boardURL, []*http.Cookie{{Name: "sid", Value: "secret", Path: "/"}})
 
-	// ユーザー削除相当: ファイルを消してから無効化や。
+	// ユーザー削除相当: ファイルを消してから無効化する。
 	if err := os.Remove(path); err != nil {
 		t.Fatalf("remove jar file: %v", err)
 	}
 	jar.Invalidate()
 
-	// 実行中だった投稿の書き込みが来てもファイルは復活せえへん。
+	// 実行中だった投稿の書き込みが来てもファイルは復活しない。
 	jar.SetCookies(boardURL, []*http.Cookie{{Name: "MonaTicket", Value: "ticket", Path: "/"}})
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("jar file resurrected after invalidate (err=%v)", err)
@@ -705,7 +705,7 @@ func TestJarInvalidateStopsWrites(t *testing.T) {
 	}
 }
 
-// Service.Invalidate は jar を止めて確認待ちも捨てるんや。
+// Service.Invalidate は jar を止めて確認待ちも捨てる。
 func TestServiceInvalidateClearsPendingAndJar(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cookies.json")
 	svc, err := NewService(path)

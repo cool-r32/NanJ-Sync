@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// WishList 13: サムネイル表示とモザイクの設定や。既定は両方
-// ON (出すけど伏せる安全側) で、ユーザー別に保存されるんやで。
+// WishList 13: サムネイル表示とモザイクの設定。既定は両方
+// ON (出すが伏せる安全側) で、ユーザー別に保存される。
 func TestThumbSettings(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()
@@ -32,14 +32,14 @@ func TestThumbSettings(t *testing.T) {
 		t.Fatalf("after OFF: enabled=%v mosaic=%v, want both false", enabled, mosaic)
 	}
 
-	// bob には影響せえへんのや (ユーザー別設定や)。
+	// bob には影響しない (ユーザー別設定)。
 	enabled, _ = st.ThumbEnabled(ctx, "bob")
 	mosaic, _ = st.ThumbMosaic(ctx, "bob")
 	if !enabled || !mosaic {
 		t.Fatalf("bob settings = %v/%v, want defaults true/true", enabled, mosaic)
 	}
 
-	// ON に戻せるんや。
+	// ON に戻せる。
 	if err := st.SetThumbEnabled(ctx, "alice", true); err != nil {
 		t.Fatalf("SetThumbEnabled true: %v", err)
 	}

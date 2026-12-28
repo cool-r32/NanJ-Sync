@@ -10,12 +10,12 @@ import (
 	"time"
 )
 
-// uplift_options_test.go は投稿ごとの UPLIFT オプトアウトを試すんやで
-// （WishList 08）。NoUplift をセットした PostWithOptions や。モックは
-// uplift_test.go と post_test.go の UPLIFT ログインと bbs.cgi のダブルやで。ここにある何も実サービスには届かへんのや。
+// uplift_options_test.go は投稿ごとの UPLIFT オプトアウトをテストする
+// （WishList 08）。NoUplift をセットした PostWithOptions を検証する。モックは
+// uplift_test.go と post_test.go の UPLIFT ログインと bbs.cgi のテストダブルである。ここにある何も実サービスには届かない。
 
-// オプトアウトした投稿は、セッションが利用できてもそれなしで出ていくんやで。プロバイダに相談すらせんのや（ログイン
-// 試行はあらへんのや）。プロバイダのキャッシュ済みセッションは無傷で残すんや。前後の投稿は通常どおりセッションを提示するんやで。2回目のログインはあらへんのや。
+// オプトアウトした投稿は、セッションが利用できてもそれなしで送信される。プロバイダに相談すらせず（ログイン
+// 試行は行わない）、プロバイダのキャッシュ済みセッションは無傷で残す。前後の投稿は通常どおりセッションを提示し、2 回目のログインは行わない。
 func TestPostWithOptionsNoUpliftSkipsSessionAndKeepsCache(t *testing.T) {
 	login := &mockUpliftLogin{}
 	loginServer := login.start(t)
@@ -71,8 +71,8 @@ func TestPostWithOptionsNoUpliftSkipsSessionAndKeepsCache(t *testing.T) {
 	}
 }
 
-// オプトアウトした投稿への「UPLIFTへのログインが必要です」拒否は、キャッシュ済みセッションを無効化したらあかんのやで。その投稿は
-// 何も提示しとらんから、その拒否はプロバイダが保持するセッションについて何も言わへんのや。次のオプトインした投稿は、またログインせんとキャッシュ済み SID を再利用するんやで。
+// オプトアウトした投稿への「UPLIFTへのログインが必要です」拒否は、キャッシュ済みセッションを無効化してはいけない。その投稿は
+// 何も提示していないため、その拒否はプロバイダが保持するセッションについて何も示さない。次のオプトインした投稿は、再ログインせずキャッシュ済み SID を再利用する。
 func TestPostWithOptionsNoUpliftRefusalKeepsCachedSession(t *testing.T) {
 	login := &mockUpliftLogin{}
 	loginServer := login.start(t)
@@ -95,7 +95,7 @@ func TestPostWithOptionsNoUpliftRefusalKeepsCachedSession(t *testing.T) {
 	service.SetUplift(uplift)
 	threadURL := bbsServer.URL + "/test/read.cgi/board/" + mockThreadKey + "/"
 
-	// 普通の投稿でキャッシュ済みセッションを確立するんやで。
+	// 普通の投稿でキャッシュ済みセッションを確立する。
 	result, err := service.Post(context.Background(), threadURL, "", "", "テスト")
 	if err != nil {
 		t.Fatalf("Post: %v", err)
@@ -104,7 +104,7 @@ func TestPostWithOptionsNoUpliftRefusalKeepsCachedSession(t *testing.T) {
 		t.Fatalf("kind = %v, want success", result.Kind)
 	}
 
-	// オプトアウトした投稿はセッションが無いことで拒否されるんやで。
+	// オプトアウトした投稿はセッションがないことで拒否される。
 	result, err = service.PostWithOptions(context.Background(), threadURL, "", "", "need-uplift", PostOptions{NoUplift: true})
 	if err != nil {
 		t.Fatalf("PostWithOptions: %v", err)
@@ -113,8 +113,8 @@ func TestPostWithOptionsNoUpliftRefusalKeepsCachedSession(t *testing.T) {
 		t.Fatalf("kind = %v, want the login-required refusal as an error", result.Kind)
 	}
 
-	// 次の普通の投稿はまだ最初の SID を提示するんやで。
-	// 拒否は再ログインもキャッシュも失わせへんかったんや。
+	// 次の普通の投稿も引き続き最初の SID を提示する。
+	// 拒否は再ログインもキャッシュ喪失も引き起こさなかった。
 	result, err = service.Post(context.Background(), threadURL, "", "", "テスト")
 	if err != nil {
 		t.Fatalf("Post: %v", err)
@@ -137,7 +137,7 @@ func TestPostWithOptionsNoUpliftRefusalKeepsCachedSession(t *testing.T) {
 	}
 }
 
-// 投稿ごとの選択は確認中継を通して運ばれるんやで。オプトアウトした投稿は確認もセッションなしで再送信するんや。オプトアウトせんかった投稿は両方の送信でそれを運ぶんやで。静的 SID がログインエンドポイントをこのテストの外に保つんや。
+// 投稿ごとの選択は確認中継を通して運ばれる。オプトアウトした投稿は確認もセッションなしで再送信する。オプトアウトしなかった投稿は両方の送信でそれを運ぶ。静的 SID を用いることでログインエンドポイントをこのテストの外に保つ。
 func TestPostWithOptionsNoUpliftSurvivesConfirmation(t *testing.T) {
 	newService := func(t *testing.T) (*Service, *mockBBS, string) {
 		t.Helper()
@@ -204,7 +204,7 @@ func TestPostWithOptionsNoUpliftSurvivesConfirmation(t *testing.T) {
 	})
 }
 
-// UpliftEnabled は、投稿フォームがそもそもチェックボックス「UPLIFT で書き込むで」を出すかどうかのシグナルやで。プロバイダが無い場合か、不完全な設定から構築されたプロバイダの場合は、チェックボックスはあらへんのやで。
+// UpliftEnabled は、投稿フォームがそもそもチェックボックス「UPLIFT で書き込むで」を出すかどうかのシグナルである。プロバイダがない場合や、不完全な設定から構築されたプロバイダの場合は、チェックボックスを表示しない。
 func TestUpliftEnabled(t *testing.T) {
 	service, err := NewService("")
 	if err != nil {

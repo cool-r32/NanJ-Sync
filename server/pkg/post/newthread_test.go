@@ -11,13 +11,13 @@ import (
 	"testing"
 )
 
-// mockNewThreadBoard は新規スレ立て (WishList 16) の板側の代役やで。
-// 板ページ (新スレ用フォーム付き)、bbs.cgi、subject.txt を出すんや。
+// mockNewThreadBoard は新規スレ立て (WishList 16) の板側の代役。
+// 板ページ (新スレ用フォーム付き)、bbs.cgi、subject.txt を出す。
 type mockNewThreadBoard struct {
 	mu       sync.Mutex
 	requests []capturedRequest
-	// subjectTitle は subject.txt に載せるスレタイや。"" やと
-	// 対象のスレは載せへん (見つからへんパス用) やで。
+	// subjectTitle は subject.txt に載せるスレタイ。"" なら
+	// 対象のスレは載せない (見つからないパス用)。
 	subjectTitle string
 }
 
@@ -158,7 +158,7 @@ func TestCreateThreadSuccess(t *testing.T) {
 		t.Fatalf("requests = %d, want 1", len(requests))
 	}
 	got := requests[0]
-	// 欄の順序は板が配信したフォーム通りや (submit 先頭、MESSAGE 末尾)。
+	// 欄の順序は板が配信したフォーム通り (submit 先頭、MESSAGE 末尾)。
 	wantOrder := []string{"submit", "subject", "FROM", "mail", "site", "bbs", "time", "cert", "MESSAGE"}
 	if len(got.fields) != len(wantOrder) {
 		t.Fatalf("fields = %v, want order %v", got.fields, wantOrder)
@@ -236,8 +236,8 @@ func TestCreateThreadUpliftShopIsError(t *testing.T) {
 	service, _, boardURL := newMockNewThreadService(t, "uplift-shop")
 
 	// 2026-12-17 のスパイク: 匿名でスレ立てを送ると bbs.cgi は
-	// 結果の代わりに UPLIFT ショップのページを返すんや。成功や
-	// 確認に化けたらあかん。
+	// 結果の代わりに UPLIFT ショップのページを返す。成功や
+	// 確認に化けてはならない。
 	result, err := service.CreateThread(context.Background(), boardURL, "uplift-shop", "", "", ">>1 です", PostOptions{})
 	if err != nil {
 		t.Fatalf("CreateThread: %v", err)
@@ -254,7 +254,7 @@ func TestCreateThreadSubjectFallback(t *testing.T) {
 	service, _, boardURL := newMockNewThreadService(t, "no-link")
 
 	// 成功ページに新しいスレへのリンクが無くても、subject.txt
-	// でタイトル一致の最新スレを探して URL を埋めるんや。
+	// でタイトル一致の最新スレを探して URL を埋める。
 	result, err := service.CreateThread(context.Background(), boardURL, "no-link", "", "", ">>1 です", PostOptions{})
 	if err != nil {
 		t.Fatalf("CreateThread: %v", err)
@@ -271,8 +271,8 @@ func TestCreateThreadSubjectFallback(t *testing.T) {
 func TestCreateThreadSubjectFallbackMiss(t *testing.T) {
 	service, _, boardURL := newMockNewThreadService(t, "")
 
-	// 成功ページにも subject.txt にも新しいスレが無かったら、
-	// 黙って重複投稿せんと、板の一覧で確認してもらうエラーにするんや。
+	// 成功ページにも subject.txt にも新しいスレが無ければ、
+	// 黙って重複投稿せず、板の一覧で確認してもらうエラーにする。
 	result, err := service.CreateThread(context.Background(), boardURL, "no-link", "", "", ">>1 です", PostOptions{})
 	if err != nil {
 		t.Fatalf("CreateThread: %v", err)
@@ -307,7 +307,7 @@ func TestExtractNewThreadLink(t *testing.T) {
 	if got := extractNewThreadLink(page, "https://example.com/test/bbs.cgi", "pcqa"); got != "https://example.com/test/read.cgi/pcqa/1797517900/" {
 		t.Fatalf("extractNewThreadLink = %q, want the new thread URL", got)
 	}
-	// 板が違うリンクは拾わへん。
+	// 板が違うリンクは拾わない。
 	other := `<html><body>書きこみました。<br><a href="/test/read.cgi/software/1797517900/">スレに戻る</a></body></html>`
 	if got := extractNewThreadLink(other, "https://example.com/test/bbs.cgi", "pcqa"); got != "" {
 		t.Fatalf("extractNewThreadLink for another board = %q, want empty", got)
@@ -319,7 +319,7 @@ func TestExtractNewThreadLink(t *testing.T) {
 
 func TestExtractNewThreadForm(t *testing.T) {
 	// 現行の板ページ (subject 先頭、submit は後ろ、MESSAGE は
-	// textarea) でも、欄の順序は配信通りになるんや。
+	// textarea) でも、欄の順序は配信通りになる。
 	page := `<html><body><form method="POST" accept-charset="Shift_JIS" action="/test/bbs.cgi">` +
 		`<input name="subject"><input name="FROM"><input name="mail">` +
 		`<input type="hidden" name="site" value="top_pcqa">` +

@@ -38,7 +38,7 @@ func TestHandleStarChange(t *testing.T) {
 		return rec
 	}
 
-	// GET は 405 や。
+	// GET は 405。
 	req := httptest.NewRequest(http.MethodGet, "/threads/star", nil)
 	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
@@ -47,7 +47,7 @@ func TestHandleStarChange(t *testing.T) {
 		t.Fatalf("GET /threads/star = %d, want 405", rec.Code)
 	}
 
-	// 未認証は 401 や。
+	// 未認証は 401。
 	rec = post(url.Values{"url": {threadURL}, "rank": {"3"}}, false)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth POST /threads/star = %d, want 401", rec.Code)
@@ -69,25 +69,25 @@ func TestHandleStarChange(t *testing.T) {
 		t.Fatalf("after rank=3: updated_at = %q, want unchanged %q", record.UpdatedAt, initRecord.UpdatedAt)
 	}
 
-	// return_to=/?unread=1 なら未読表示へ戻るで。
+	// return_to=/?unread=1 なら未読表示へ戻る。
 	rec = post(url.Values{"url": {threadURL}, "rank": {"0"}, "return_to": {"/?unread=1"}}, true)
 	if got, want := rec.Header().Get("Location"), "/?unread=1&message="+url.QueryEscape("星を「☆」にしたで"); got != want {
 		t.Fatalf("POST unread return_to: Location = %q, want %q", got, want)
 	}
 
-	// 不正な return_to は / に落ちるで。
+	// 不正な return_to は / に落ちる。
 	rec = post(url.Values{"url": {threadURL}, "rank": {"5"}, "return_to": {"https://evil.example.com/"}}, true)
 	if got, want := rec.Header().Get("Location"), "/?message="+url.QueryEscape("星を「★★★★★」にしたで"); got != want {
 		t.Fatalf("POST evil return_to: Location = %q, want %q", got, want)
 	}
 
-	// 空 URL は 400 や。
+	// 空 URL は 400。
 	rec = post(url.Values{"url": {""}, "rank": {"2"}}, true)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("POST empty url: status = %d, want 400", rec.Code)
 	}
 
-	// 不正な rank は 400 で DB は変わらへん。
+	// 不正な rank は 400 で DB は変わらない。
 	for _, bad := range []string{"-1", "6", "abc", "+1", "1.5"} {
 		rec = post(url.Values{"url": {threadURL}, "rank": {bad}}, true)
 		if rec.Code != http.StatusBadRequest {

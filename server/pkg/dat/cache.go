@@ -14,31 +14,31 @@ import (
 )
 
 // Cache は生の DAT ファイルを専用の SQLite データベースファイルに
-// 保存するやつや。同期データベースとは別ファイルやで。同期 DB には
-// ユーザーのお気に入りと既読位置が入っとる — 毎日バックアップできるよう
-// 小さく保たなあかんデータや — 一方で DAT 本文はでかくて取り直しも
-// できるから、別に住まわせとるんや（2026-12-03 の決定や：dat_cache は
-// 別ファイルや）。
+// 保存する。同期データベースとは別ファイル。同期 DB には
+// ユーザーのお気に入りと既読位置が入っている — 毎日バックアップできるよう
+// 小さく保つべきデータ — 一方で DAT 本文は大きく取り直しも
+// できるため、別に置いている（2026-12-03 の決定：dat_cache は
+// 別ファイル）。
 type Cache struct {
 	db       *sql.DB
-	MaxBytes int64 // 0 のときは DefaultMaxCacheBytes を使うで
+	MaxBytes int64 // 0 のときは DefaultMaxCacheBytes を使う
 	hasLRU   bool  // OpenCache で size/last_used_at 列を整備済みかどうか
 }
 
 const (
-	// DefaultMaxCacheBytes は dat_cache の総容量上限や (256 MiB)。
+	// DefaultMaxCacheBytes は dat_cache の総容量上限 (256 MiB)。
 	DefaultMaxCacheBytes = 256 << 20
-	// datCacheTimeFormat は LRU ソートが正確に時系列順になる固定幅 UTC 形式や。
+	// datCacheTimeFormat は LRU ソートが正確に時系列順になる固定幅 UTC 形式。
 	datCacheTimeFormat = "2006-01-02T15:04:05.000000000Z"
 )
 
-// Entry はキャッシュされた DAT ファイル1件分や：生の Shift_JIS
-// バイト列に、条件付きで取り直すためのバリデータが付いとるやつやで。
+// Entry はキャッシュされた DAT ファイル1件分：生の Shift_JIS
+// バイト列に、条件付きで取り直すためのバリデータが付いたもの。
 type Entry struct {
 	URL          string
 	Body         []byte
-	LastModified string // Last-Modified ヘッダの値そのままや；無かったら "" や
-	Source       string // SourceDat か SourceOyster のどっちかや
+	LastModified string // Last-Modified ヘッダの値そのまま；無ければ ""
+	Source       string // SourceDat か SourceOyster のどちらか
 	UpdatedAt    string
 }
 
@@ -46,7 +46,7 @@ const (
 	SourceDat    = "dat"
 	SourceOyster = "oyster"
 	// SourceRawmode は したらば の rawmode.cgi から取ってきた
-	// コンテンツに付ける印や（shitaraba.go を見てや）。
+	// コンテンツに付ける印（shitaraba.go を参照）。
 	SourceRawmode = "rawmode"
 )
 
@@ -142,7 +142,7 @@ func (c *Cache) Close() error {
 	return c.db.Close()
 }
 
-// Get はスレッド URL のキャッシュエントリを返すやつや。無かったら ok=false やで。
+// Get はスレッド URL のキャッシュエントリを返す。無ければ ok=false。
 func (c *Cache) Get(ctx context.Context, threadURL string) (Entry, bool, error) {
 	var entry Entry
 	var err error
@@ -175,9 +175,9 @@ func (c *Cache) Get(ctx context.Context, threadURL string) (Entry, bool, error) 
 	return Entry{}, false, fmt.Errorf("get dat cache: %w", err)
 }
 
-// isDatCacheLockedError は DB ロック失敗かどうかや。store 層の
-// isDatabaseLockedError と同じ判定文字列や（dat→store の依存を
-// 避けるため直書きしとるで。変えるときは両方いっしょに変えるんや）。
+// isDatCacheLockedError は DB ロック失敗かどうか。store 層の
+// isDatabaseLockedError と同じ判定文字列（dat→store の依存を
+// 避けるため直書きしている。変えるときは両方いっしょに変える）。
 func isDatCacheLockedError(err error) bool {
 	if err == nil {
 		return false
@@ -186,15 +186,15 @@ func isDatCacheLockedError(err error) bool {
 	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "SQLITE_BUSY")
 }
 
-// datCachePutRetries は Put のリトライ回数や。DSN の busy_timeout(10s)
-// では拾えへん競合（昇格デッドロック等）だけを拾う設計やで。
+// datCachePutRetries は Put のリトライ回数。DSN の busy_timeout(10s)
+// では拾えない競合（昇格デッドロック等）だけを拾う設計。
 const datCachePutRetries = 3
 const datCachePutRetryInterval = 500 * time.Millisecond
 
-// Put はスレッド URL の DAT をキャッシュに保存（または差し替え）するやつや。
-// DB ロック失敗のときだけ最大 3 回・500ms 間隔でリトライするで。
-// リトライしたときは必ずログを出すんや（呼び出し側は失敗を黙って捨てる
-// から、ここで出さへんと効果を検証できへん）。
+// Put はスレッド URL の DAT をキャッシュに保存（または差し替え）する。
+// DB ロック失敗のときだけ最大 3 回・500ms 間隔でリトライする。
+// リトライしたときは必ずログを出す（呼び出し側は失敗を黙って捨てる
+// ため、ここで出さないと効果を検証できない）。
 func (c *Cache) maxBytes() int64 {
 	if c.MaxBytes > 0 {
 		return c.MaxBytes

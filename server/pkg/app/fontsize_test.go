@@ -10,11 +10,11 @@ import (
 	"github.com/romtenma/monasync/pkg/config"
 )
 
-// WishList 02: フォントサイズ設定は全画面を一気に拡大縮小するんや。
+// WishList 02: フォントサイズ設定は全画面を一括で拡大縮小する。
 // 各ページには、ユーザーごとに1つだけの設定から作った root の
-// font-size ルールが入っとる。設定フォームから保存したら
-// 全ページの描画が変わるし、デフォルト（何も保存しとらん場合）は
-// 100% やで。
+// font-size ルールが入っている。設定フォームから保存すると
+// 全ページの描画が変わり、デフォルト（何も保存していない場合）は
+// 100% である。
 func TestFontSizeSettingAppliesToEveryPage(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -32,12 +32,12 @@ func TestFontSizeSettingAppliesToEveryPage(t *testing.T) {
 		return rec.Body.String()
 	}
 
-	// デフォルトや：設計どおりのサイズやで。
+	// デフォルト：設計どおりのサイズ。
 	if body := get("/", srv.handleAdminPage); !strings.Contains(body, "<style id=\"font-scale-style\">html { font-size: 100%; }</style>") {
 		t.Errorf("admin page does not carry the 100%% font rule by default")
 	}
 
-	// 設定フォーム経由で 70% を保存するで。
+	// 設定フォーム経由で 70% を保存する。
 	form := url.Values{
 		"deletion_sync_enabled": {""},
 		"default_view":          {"normal"},
@@ -66,7 +66,7 @@ func TestFontSizeSettingAppliesToEveryPage(t *testing.T) {
 		}
 	}
 
-	// 設定フォームにはスライダーで保存した値が出るんや。
+	// 設定フォームにはスライダーで保存した値が出る。
 	settings := get("/settings", srv.handleSettingsPage)
 	if !strings.Contains(settings, `type="range" name="font_size" min="50" max="100" step="5" value="70"`) {
 		t.Errorf("settings form does not carry the 70%% slider value")
@@ -75,8 +75,8 @@ func TestFontSizeSettingAppliesToEveryPage(t *testing.T) {
 		t.Errorf("settings form does not show the 70%% value")
 	}
 
-	// 範囲外のフォーム値は、サポート範囲にクランプされて保存されるで
-	// （それが store の契約や）。生のままは保存されへん。
+	// 範囲外のフォーム値は、サポート範囲にクランプされて保存される
+	// （それが store の契約）。生のままは保存されない。
 	form.Set("font_size", "10")
 	req = httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -91,9 +91,9 @@ func TestFontSizeSettingAppliesToEveryPage(t *testing.T) {
 	}
 }
 
-// サイズ設定は灰の下でも効くんや：灰の断片はルートの
-// font-size を決めへんから、断片の 75% がそのままルートに
-// なる。実測は実バイナリでやる (75% → 12px、100% → 16px)。
+// サイズ設定は灰テーマでも効く：灰の断片はルートの
+// font-size を決めないため、断片の 75% がそのままルートに
+// なる。実測は実バイナリで行う (75% → 12px、100% → 16px)。
 func TestFontSizeSettingWinsUnderHai(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -129,7 +129,7 @@ func TestFontSizeSettingWinsUnderHai(t *testing.T) {
 		return rec.Body.String()
 	}
 
-	// 灰 + 75% や：サイズ断片が 75% で、テーマも灰やで。
+	// 灰 + 75%：サイズ断片が 75% で、テーマも灰。
 	post("hai", "75")
 	body := get("/")
 	if !strings.Contains(body, `data-theme="hai"`) {
@@ -139,7 +139,7 @@ func TestFontSizeSettingWinsUnderHai(t *testing.T) {
 		t.Errorf("admin page does not carry the 75%% font rule under hai")
 	}
 
-	// 灰 + 100% や：サイズ断片が 100% に戻るで。
+	// 灰 + 100%：サイズ断片が 100% に戻る。
 	post("hai", "100")
 	body = get("/")
 	if !strings.Contains(body, "<style id=\"font-scale-style\">html { font-size: 100%; }</style>") {
@@ -147,8 +147,8 @@ func TestFontSizeSettingWinsUnderHai(t *testing.T) {
 	}
 }
 
-// fontScaleStyle は入力をクランプするから、壊れた設定でも
-// 使えんページにはならへんで。
+// fontScaleStyle は入力をクランプするため、壊れた設定でも
+// 使えないページにはならない。
 func TestFontScaleStyleClamps(t *testing.T) {
 	if got := fontScaleStyle(70); got != "<style id=\"font-scale-style\">html { font-size: 70%; }</style>" {
 		t.Errorf("fontScaleStyle(70) = %q", got)

@@ -1,9 +1,9 @@
 package post
 
-// UPLIFT 統合向けの2回目レビューのテストやで。これらは
-// 実装テストが表明せんかったワイヤーレベルの挙動を試すんや。劣化状態で実際にサーバーを出ていく Cookie ヘッダが何か、遅いログインが投稿タイムアウトとどう相互作用するか、認証情報が決して送られへん場所はどこかやで。
-// TestProbe* って名前は、それらを生んだレビューから保持しとるんや。各々が、そのレビューが見つけて直した欠陥を固定するんやで
-// （合格しとるやつについては、レビューが検証した不変条件やで）。
+// UPLIFT 統合向けの 2 回目レビューのテストである。これらは
+// 実装テストが表明しなかったワイヤーレベルの挙動を検証する（劣化状態で実際にサーバーを出ていく Cookie ヘッダが何か、遅いログインが投稿タイムアウトとどう相互作用するか、認証情報が決して送られない場所はどこか）。
+// TestProbe* という名前は、それらを生んだレビューから保持している。各自がそのレビューが見つけて修正した欠陥を固定する
+// （合格しているものについては、レビューが検証した不変条件である）。
 
 import (
 	"context"
@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-// delayingUpliftLogin は固定の遅延の後に SID を発行して、試行を数えるんやで。
+// delayingUpliftLogin は固定の遅延の後に SID を発行し、試行回数を数える。
 type delayingUpliftLogin struct {
 	mu       sync.Mutex
 	attempts int
@@ -45,7 +45,7 @@ func (m *delayingUpliftLogin) attemptCount() int {
 	return m.attempts
 }
 
-// delayingBBS は固定の遅延の後に成功して、cookie を記録するんやで。
+// delayingBBS は固定の遅延の後に成功し、cookie を記録する。
 type delayingBBS struct {
 	mu       sync.Mutex
 	requests []capturedRequest
@@ -82,7 +82,7 @@ func newProbeService(t *testing.T) *Service {
 	return service
 }
 
-// Probe 1 やで。bbs.cgi が投稿を「ログインが必要」で拒否して、プロバイダがその SID を無効化した後、ペーシングウィンドウ内の次の投稿は sid が全く無い状態で出ていくことが期待されるんや。設計では、保証されたセッションが無い投稿はまさに昔の未登録投稿やと言うとるんやで。jar がまだ拒否された SID を提示しとったら、不変条件はワイヤーレベルで壊れとるんや。
+// Probe 1: bbs.cgi が投稿を「ログインが必要」で拒否し、プロバイダがその SID を無効化した後、ペーシングウィンドウ内の次の投稿は sid が全くない状態で送信されることが期待される。設計では、保証されたセッションがない投稿はまさに従来の未登録投稿と同じであると定めている。jar がまだ拒否された SID を提示していたら、不変条件はワイヤーレベルで壊れている。
 func TestProbeStaleSIDAfterRefusal(t *testing.T) {
 	login := &mockUpliftLogin{}
 	loginServer := httptest.NewServer(http.HandlerFunc(login.handler))
@@ -121,14 +121,14 @@ func TestProbeStaleSIDAfterRefusal(t *testing.T) {
 	}
 }
 
-// Probe 2 やで。以前の UPLIFT 有効な実行から永続 jar に残っとる sid は、運営者が認証情報を削除したら（プロバイダは取り付けられとらんのや）提示したらあかんのやで。オプトインはオプトインってことや。
+// Probe 2: 以前の UPLIFT 有効な実行から永続 jar に残っている sid は、運営者が認証情報を削除した場合（プロバイダが取り付けられていない場合）に提示してはいけない。オプトインはオプトインである。
 func TestProbePlantedSIDWithoutProvider(t *testing.T) {
 	bbs := &mockUpliftBBS{}
 	bbsServer := httptest.NewServer(http.HandlerFunc(bbs.handler))
 	t.Cleanup(bbsServer.Close)
 
 	service := newProbeService(t)
-	// prepareUplift が仕込むのとまさに同じやり方で jar を事前に仕込むんやで。
+	// prepareUplift が仕込むのとまさに同じ方法で jar を事前に仕込む。
 	target, _ := url.Parse(bbsServer.URL + "/test/bbs.cgi")
 	service.Jar.SetCookies(target, []*http.Cookie{{Name: "sid", Value: "leftover-sid", Path: "/"}})
 
@@ -149,7 +149,7 @@ func TestProbePlantedSIDWithoutProvider(t *testing.T) {
 	}
 }
 
-// Probe 3 やで。遅いログインが、それが先行する投稿を飢えさせたらあかんのや。投稿タイムアウトが 2s で、1.2s のログインの後に 1.0s の bbs.cgi 往復が続いたら収まらへんのや。投稿は期限で死ぬんやなく、未登録へ劣化して成功せなあかんのやで。
+// Probe 3: 遅いログインが、自身の先行する投稿を飢餓状態にしてはいけない。投稿タイムアウトが 2s で、1.2s のログインの後に 1.0s の bbs.cgi 往復が続くと収まらない。投稿は期限切れで死ぬのではなく、未登録へ劣化して成功する必要がある。
 func TestProbeSlowLoginStarvesPost(t *testing.T) {
 	login := &delayingUpliftLogin{delay: 1200 * time.Millisecond}
 	loginServer := httptest.NewServer(http.HandlerFunc(login.handler))
@@ -176,7 +176,7 @@ func TestProbeSlowLoginStarvesPost(t *testing.T) {
 	}
 }
 
-// Probe 4 やで。健全な遅いケースや。10s の投稿タイムアウト内での 4s ログインはまだ完了して、投稿は SID を運ぶんやで。
+// Probe 4: 健全な遅いケースである。10s の投稿タイムアウト内での 4s ログインは完了し、投稿は SID を運ぶ。
 func TestProbeSlowLoginWithinBudget(t *testing.T) {
 	login := &delayingUpliftLogin{delay: 4 * time.Second}
 	loginServer := httptest.NewServer(http.HandlerFunc(login.handler))
@@ -207,7 +207,7 @@ func TestProbeSlowLoginWithinBudget(t *testing.T) {
 	}
 }
 
-// Probe 5 やで。並行投稿はログインを1つ共有するんや（ログインの嵐はあらへんのやで）。
+// Probe 5: 並行投稿はログインを 1 つ共有する（ログインの嵐は起きない）。
 func TestProbeConcurrentPostsSingleLogin(t *testing.T) {
 	login := &delayingUpliftLogin{delay: 300 * time.Millisecond}
 	loginServer := httptest.NewServer(http.HandlerFunc(login.handler))
@@ -248,7 +248,7 @@ func TestProbeConcurrentPostsSingleLogin(t *testing.T) {
 	}
 }
 
-// recordingTransport はネットワークなしで答えて、そもそも呼ばれたかどうかを覚えとるんやで。
+// recordingTransport はネットワークなしで応答し、呼ばれたかどうかを記録する。
 type recordingTransport struct {
 	called bool
 }
@@ -263,7 +263,7 @@ func (rt *recordingTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	}, nil
 }
 
-// Probe 7 やで。認証情報はリモートホストへ平文で決して POST したらあかんのや。http:// の UPLIFT_LOGIN_URL（ありそうな運営者のタイプミスや）は、何も送られる前にやり取りを止めなあかんのやで。同じ種類のホストへの https はそのまま進むんやけどな。
+// Probe 7: 認証情報はリモートホストへ平文で決して POST してはいけない。http:// の UPLIFT_LOGIN_URL（ありうる運営者のタイプミス）は、何も送られる前にやり取りを止める必要がある。同じ種類のホストへの https はそのまま進む。
 func TestProbeLoginRefusesPlaintextRemote(t *testing.T) {
 	rt := &recordingTransport{}
 	uplift := NewUplift(UpliftConfig{
@@ -295,7 +295,7 @@ func TestProbeLoginRefusesPlaintextRemote(t *testing.T) {
 	}
 }
 
-// Probe 6 やで。確認の再送信も SID を運ぶんや（同じ submit 経路と同じ jar を通るからやで）。
+// Probe 6: 確認の再送信も SID を運ぶ（同じ submit 経路と同じ jar を通るため）。
 func TestProbeConfirmCarriesSID(t *testing.T) {
 	bbs := &mockBBS{}
 	bbsServer := httptest.NewServer(http.HandlerFunc(bbs.handler))

@@ -10,8 +10,8 @@ import (
 )
 
 // stripMessageQueryJS は表示直後に URL クエリから message だけを取り除く
-// 共通スクリプトや。他のクエリ（unread・from・boardurl・url・view・error 等）と
-// ハッシュ（#resN）はそのまま残し、再読み込み時に一時メッセージが再表示されるのを防ぐで。
+// 共通スクリプト。他のクエリ（unread・from・boardurl・url・view・error 等）と
+// ハッシュ（#resN）はそのまま残し、再読み込み時に一時メッセージが再表示されるのを防ぐ。
 const stripMessageQueryJS = `(() => {
           if (!window.history || !window.history.replaceState) { return; }
           try {
@@ -24,7 +24,7 @@ const stripMessageQueryJS = `(() => {
         })();`
 
 // autoDismissNoticeJS は一時的なお知らせ要素を 8 秒後にフェードアウトさせて
-// DOM から取り除く共通インラインスクリプトを組み立てるで。
+// DOM から取り除く共通インラインスクリプトを組み立てる。
 func autoDismissNoticeJS(ids ...string) string {
 	var b strings.Builder
 	b.WriteString("(() => {\n      ")

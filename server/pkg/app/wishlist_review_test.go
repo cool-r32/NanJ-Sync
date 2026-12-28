@@ -1,9 +1,9 @@
 package app
 
-// 二周目レビューの追加分や（WishList バッチ）：実装自身のテストが
-// カバーしとらんかった実行時チェックやで — そのテストが飛ばした
-// ページに出るフォントサイズ断片、抽出の端っこフロー、
-// それとスレ追加の return ターゲットの優先順位やで。
+// 二周目レビューの追加分（WishList バッチ）：実装自身のテストが
+// カバーしていなかった実行時チェック — そのテストが飛ばした
+// ページに出るフォントサイズ断片、抽出の端のフロー、
+// それとスレ追加の return ターゲットの優先順位。
 
 import (
 	"context"
@@ -40,14 +40,14 @@ func probeWantFont(t *testing.T, name string, code int, body string) {
 	}
 }
 
-// フォントサイズの断片は全ページに届かなあかんのや。
-// TestFontSizeSettingAppliesToEveryPage が描かへんページも含めてな：
+// フォントサイズの断片は全ページに届かなければならない。
+// TestFontSizeSettingAppliesToEveryPage が描かないページも含めて：
 // 板（両モード）、板エラー、メニュー、スレ表示、
-// スレエラー、書き込みフォーム、書き込み確認、書き込み結果や。
+// スレエラー、書き込みフォーム、書き込み確認、書き込み結果。
 func TestFontStyleOnRemainingPages(t *testing.T) {
 	ctx := context.Background()
 
-	// 板ページ（from モードとメニューモード）と板エラーや。
+	// 板ページ（from モードとメニューモード）と板エラー。
 	bsrv := newBoardTestServer(t)
 	if err := bsrv.store.SetFontSizePercent(ctx, "user", 50); err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestFontStyleOnRemainingPages(t *testing.T) {
 	code, body = probeGet(t, esrv, esrv.handleBoardPage, "/board?from="+url.QueryEscape(viewerThreadURL))
 	probeWantFont(t, "board error page", code, body)
 
-	// メニューブラウザや。
+	// メニューブラウザ。
 	msrv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, bsrv.store)
 	msrv.menu = &stubMenuFetcher{sections: []dat.MenuSource{
 		{URL: "https://menu.example/bbsmenu.html", Categories: []dat.MenuCategory{
@@ -72,7 +72,7 @@ func TestFontStyleOnRemainingPages(t *testing.T) {
 	code, body = probeGet(t, msrv, msrv.handleMenuPage, "/boards/menu")
 	probeWantFont(t, "menu page", code, body)
 
-	// スレ表示とそのエラーページや。
+	// スレ表示とそのエラーページ。
 	vsrv := newFilterTestServer(t)
 	if err := vsrv.store.SetFontSizePercent(ctx, "user", 50); err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func TestFontStyleOnRemainingPages(t *testing.T) {
 	code, body = probeGet(t, vsrv, vsrv.handleThreadView, "/thread?url="+url.QueryEscape(viewerThreadURL))
 	probeWantFont(t, "thread error page", code, body)
 
-	// 書き込みページや：フォーム、確認、結果やで。
+	// 書き込みページ：フォーム、確認、結果。
 	poster := &stubPoster{postResult: &post.Result{
 		Kind:      post.KindConfirmation,
 		ThreadURL: postableThreadURL,
@@ -108,16 +108,16 @@ func TestFontStyleOnRemainingPages(t *testing.T) {
 	psrv.handlePostSubmit(rec, req)
 	probeWantFont(t, "post confirm", rec.Code, rec.Body.String())
 
-	// 結果ページや：書き込み無効やと直接描かれるんや。
+	// 結果ページ：書き込み無効だと直接描かれる。
 	nsrv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, psrv.store)
 	seedPostingThread(t, nsrv)
 	code, body = probeGet(t, nsrv, nsrv.handlePostForm, "/threads/post?url="+url.QueryEscape(postableThreadURL))
 	probeWantFont(t, "post result (unavailable)", code, body)
 }
 
-// 値が何にも一致せえへん抽出は、件数ゼロでレスなしのバナーを
-// 描くで — それでも読み位置は
-// 動かへんのや。
+// 値が何にも一致しない抽出は、件数ゼロでレスなしのバナーを
+// 描く — それでも読み位置は
+// 動かない。
 func TestThreadViewExtractionZeroMatches(t *testing.T) {
 	srv := newFilterTestServer(t)
 	body := getFilteredThreadView(t, srv, "url="+url.QueryEscape(viewerThreadURL)+"&filter=id&fv=NoSuchID")
@@ -136,9 +136,9 @@ func TestThreadViewExtractionZeroMatches(t *testing.T) {
 	}
 }
 
-// 全体デフォルトビューがツリーに設定されとっても、抽出は相変わらず
-// フラットで時系列に描かれるで。表示済み追跡スクリプトは出えへんし、
-// 読み位置も進まへんのや。
+// 全体デフォルトビューがツリーに設定されていても、抽出は相変わらず
+// フラットで時系列に描かれる。表示済み追跡スクリプトは出ず、
+// 読み位置も進まない。
 func TestThreadViewExtractionUnderTreeDefault(t *testing.T) {
 	srv := newFilterTestServer(t)
 	if err := srv.store.SetDefaultViewTree(context.Background(), "user", true); err != nil {
@@ -163,8 +163,8 @@ func TestThreadViewExtractionUnderTreeDefault(t *testing.T) {
 }
 
 // 両方の return ターゲットが post された時は、from モードの板ページが
-// 勝つで — お気に入り経由で来た板ページの、メニュー以前の挙動は
-// 変わっとらんのや。
+// 勝つ — お気に入り経由で来た板ページの、メニュー以前の挙動は
+// 変わっていない。
 func TestAddThreadPrefersFromOverBoardURL(t *testing.T) {
 	srv := newBoardTestServer(t)
 	form := url.Values{

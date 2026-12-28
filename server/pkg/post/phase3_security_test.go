@@ -16,7 +16,7 @@ import (
 
 func init() {
 	// 既存の httptest.NewServer ベースの単体テスト向けに 127.0.0.1 接続を許可する。
-	// 本番ビルドでは *_test.go は含まれへんから testAllowLoopback は常に false や。
+	// 本番ビルドでは *_test.go は含まれないため testAllowLoopback は常に false。
 	testAllowLoopback = true
 }
 

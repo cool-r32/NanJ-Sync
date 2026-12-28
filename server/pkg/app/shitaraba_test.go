@@ -15,10 +15,10 @@ import (
 
 const shitarabaThreadURL = "https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/1504256668/"
 
-// sampleShitarabaResult は、したらばスレについて DAT 層が返すやつの鏡や
-// （dat.ParseShitaraba の出力や）：レスには板自身の番号が
-// 付いとって、ID は日付
-// フィールドに畳み込まれとるんや。
+// sampleShitarabaResult は、したらばスレについて DAT 層が返す内容の写し
+// （dat.ParseShitaraba の出力）：レスには板自身の番号が
+// 付いており、ID は日付
+// フィールドに畳み込まれている。
 func sampleShitarabaResult() *dat.Result {
 	return &dat.Result{
 		Thread: &dat.Thread{
@@ -56,9 +56,9 @@ func newShitarabaServer(t *testing.T) *Server {
 	return srv
 }
 
-// したらばのお気に入りは他のスレと同じく描かれるで：タイトルの
+// したらばのお気に入りは他のスレと同じく描画される：タイトルの
 // 見出しは保存済み URL へリンクし、レスは順序どおりに出て、
-// 開いたら位置が末尾まで書き戻されるんや。
+// 開くと位置が末尾まで書き戻される。
 func TestHandleThreadViewShitarabaNormal(t *testing.T) {
 	srv := newShitarabaServer(t)
 	seedShitarabaThread(t, srv, 1, 2)
@@ -74,8 +74,8 @@ func TestHandleThreadViewShitarabaNormal(t *testing.T) {
 			t.Fatalf("normal view should contain %q", want)
 		}
 	}
-	// seed は read=1 や：最初の未読レスは2やから、ページは
-	// そこへジャンプするんや。
+	// seed は read=1：最初の未読レスは2なので、ページは
+	// そこへジャンプする。
 	if !strings.Contains(body, "getElementById('res2')") {
 		t.Fatal("view should jump to the first unread post (res2)")
 	}
@@ -90,8 +90,8 @@ func TestHandleThreadViewShitarabaNormal(t *testing.T) {
 }
 
 // ツリー表示では、したらばのレスも 5ch のレスと全く同じく >> アンカーで
-// ネストするんや：レス2はレス1への返信やから1段深く描かれて、
-// アンカーなしのレス3はルートのままやで。
+// ネストする：レス2はレス1への返信なので1段深く描画され、
+// アンカーなしのレス3はルートのまま。
 func TestHandleThreadViewShitarabaTree(t *testing.T) {
 	srv := newShitarabaServer(t)
 	seedShitarabaThread(t, srv, 0, 0)
@@ -106,16 +106,16 @@ func TestHandleThreadViewShitarabaTree(t *testing.T) {
 	if post1 < 0 || post2 < 0 || post3 < 0 || !(post1 < post2 && post2 < post3) {
 		t.Fatalf("tree order res1<res2<res3 not found: %d/%d/%d", post1, post2, post3)
 	}
-	// 深さはレス要素そのものに描かれるで：レス2はレス1の
-	// 1段下にぶら下がって、ルートは深さ0のままや。
+	// 深さはレス要素そのものに描画される：レス2はレス1の
+	// 1段下にぶら下がり、ルートは深さ0のまま。
 	if !strings.Contains(body, `id="res1" data-depth="0"`) || !strings.Contains(body, `id="res2" data-depth="1"`) || !strings.Contains(body, `id="res3" data-depth="0"`) {
 		t.Fatal("tree view should nest post 2 one level under post 1")
 	}
 }
 
-// 書き込み有効やと、したらばスレページにも 5ch スレページと同じく
-// 書き込みリンクが出るで：書き込みは両ネットワーク対応や。
-// 書き込み無効やと何も出えへんのや。
+// 書き込み有効時は、したらばスレページにも 5ch スレページと同じく
+// 書き込みリンクが出る：書き込みは両ネットワーク対応。
+// 書き込み無効時は何も出ない。
 func TestHandleThreadViewShitarabaHasPostLink(t *testing.T) {
 	srv := newShitarabaServer(t)
 	srv.setPosterForTest(&stubPoster{})
@@ -138,9 +138,9 @@ func TestHandleThreadViewShitarabaHasPostLink(t *testing.T) {
 	}
 }
 
-// 新着チェックは、したらばスレも他のスレと同じく確認するで：
-// 取ってきたレス総数は Count に畳み込まれる（読み位置は絶対に
-// 動かへん）。せやからスレが永遠に「未確認」のままにはならへんのや。
+// 新着チェックは、したらばスレも他のスレと同じく確認する：
+// 取得したレス総数は Count に畳み込まれる（読み位置は絶対に
+// 動かさない）。そのためスレが永遠に「未確認」のままにはならない。
 func TestRunFreshCheckConfirmsShitaraba(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -169,13 +169,13 @@ func TestRunFreshCheckConfirmsShitaraba(t *testing.T) {
 	}
 }
 
-// 削除欠けのある、したらばスレを端から端までや：raw 形式は
-// 削除されたレスの行を落とすから、取ってきたレスは 1, 2, 4, 5 と
-// 番号が付く。一方保存済みカウンタ（ChMate から同期したやつ）は
-// 板自身の単位や — Count 5、Read 2 や。ビューは最初の未読の
-// 実在レス（あらへん3やなく4）へジャンプして、res3 要素は描かず、
-// 位置を同じ単位（5）で書き戻さなあかんのや。
-// 幽霊未読が残ったらあかんで。
+// 削除欠けのある、したらばスレの通し確認：raw 形式は
+// 削除されたレスの行を落とすため、取得したレスは 1, 2, 4, 5 と
+// 番号が付く。一方保存済みカウンタ（ChMate から同期した値）は
+// 板自身の単位 — Count 5、Read 2。ビューは最初の未読の
+// 実在レス（存在しない3ではなく4）へジャンプし、res3 要素は描画せず、
+// 位置を同じ単位（5）で書き戻さなければならない。
+// 幽霊未読が残ってはならない。
 func TestHandleThreadViewShitarabaGapNumbers(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -214,10 +214,10 @@ func TestHandleThreadViewShitarabaGapNumbers(t *testing.T) {
 	}
 }
 
-// 板ページは、したらばの板でも動くで：行には正規の、したらば
-// read.cgi URL が付き、保存済みお気に入りは登録済みやでとマークされ、
-// 未登録スレは追加できるんや — 追加は、したらば URL 形式を
-// 受け付けなあかんのや。
+// 板ページは、したらばの板でも動作する：行には正規の、したらば
+// read.cgi URL が付き、保存済みお気に入りは登録済みとマークされ、
+// 未登録スレは追加できる — 追加は、したらば URL 形式を
+// 受け付けなければならない。
 func TestHandleBoardPageShitaraba(t *testing.T) {
 	srv := newShitarabaServer(t)
 	srv.subject = stubSubjectFetcher{threads: []dat.SubjectThread{
@@ -245,7 +245,7 @@ func TestHandleBoardPageShitaraba(t *testing.T) {
 		t.Fatal("unregistered thread's add form should carry its canonical したらば URL")
 	}
 
-	// お気に入りリストは、したらばの行をその板ページへリンクするで。
+	// お気に入りリストは、したらばの行をその板ページへリンクする。
 	adminReq := httptest.NewRequest(http.MethodGet, "/", nil)
 	attachDefaultSession(t, srv, adminReq)
 	adminRec := httptest.NewRecorder()
@@ -254,7 +254,7 @@ func TestHandleBoardPageShitaraba(t *testing.T) {
 		t.Fatal("admin page should link the したらば row to its board page")
 	}
 
-	// フォーム経由で新しいスレを追加したら登録されるんや。
+	// フォーム経由で新しいスレを追加すると登録される。
 	form := url.Values{
 		"url":   {newURL},
 		"title": {"新しいスレ"},

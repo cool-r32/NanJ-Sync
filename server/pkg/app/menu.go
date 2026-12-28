@@ -10,24 +10,24 @@ import (
 	"github.com/romtenma/monasync/pkg/dat"
 )
 
-// BBS メニューブラウザ (WishList 05) や: 設定済みの bbsmenu
+// BBS メニューブラウザ (WishList 05): 設定済みの bbsmenu
 // (WishList 04 の設定; WishList 10 から最大5件) を、設定順に
 // メニューごとにグループ化した板のカテゴリ一覧として描く。
-// まだお気に入りの無い板を見つけるためや。板を選んだら
-// 既存の板ページに着く — お気に入りのスレ URL やなく板
-// トップ URL で指す形や — そこでスレをいつもの方法
-// (Dir=★) で追加できるで。メニュー自体は DAT フェッチャの
-// メニューキャッシュから来る。板の引っ越し解決が維持しとる
-// のと同じ取得やから、ブラウズが増やすリクエストはメニュー
-// 自身の TTL 分だけや。読み込みに失敗したメニューは自分の
+// まだお気に入りの無い板を見つけるための画面。板を選ぶと
+// 既存の板ページに遷移する — お気に入りのスレ URL ではなく板
+// トップ URL で指す形 — そこでスレを通常の方法
+// (Dir=★) で追加できる。メニュー自体は DAT フェッチャの
+// メニューキャッシュから取得する。板の引っ越し解決が維持している
+// のと同じ取得なので、ブラウズが増やすリクエストはメニュー
+// 自身の TTL 分だけである。読み込みに失敗したメニューは自分の
 // セクションに注記が出るだけで、ページ全体が失敗するのは
-// 全メニュー失敗のときだけや。単一メニュー時代のページと
-// 同じやで
+// 全メニュー失敗のときだけである。単一メニュー時代のページと
+// 同じ挙動。
 
 type menuBoardLink struct {
 	Name string
 	Host string
-	URL  string // この板の /board URL や
+	URL  string // この板の /board URL
 }
 
 type menuCategorySection struct {
@@ -62,7 +62,7 @@ func buildMenuPageTemplate() string {
 	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
 }
 
-// handleMenuPage は BBS メニューブラウザを出すやつや (GET /boards/menu)。
+// handleMenuPage は BBS メニューブラウザを表示する (GET /boards/menu)。
 func (s *Server) handleMenuPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -83,9 +83,9 @@ func (s *Server) handleMenuPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// メニューの場所はリクエストユーザーの設定や (WishList 06)。
-	// 設定が取れんかったら空で渡して、デフォルトメニューに
-	// フォールバックさせるんやで
+	// メニューの場所はリクエストユーザーの設定 (WishList 06)。
+	// 設定が取得できなかったら空で渡して、デフォルトメニューに
+	// フォールバックさせる。
 	menuURLs, err := s.store.BBSMenuURLs(r.Context(), username)
 	if err != nil {
 		log.Printf("bbsmenu URL 設定取れんかったわ: %v", err)
@@ -113,7 +113,7 @@ func (s *Server) handleMenuPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if !anyLoaded {
 		// 設定済みメニューが全部失敗した: WishList 10 より前の
-		// 全滅パスや
+		// 全滅パス。
 		log.Printf("メニュー全滅や: 設定済み %d 件ぜんぶ取れんかったわ", len(sources))
 		s.renderBoardError(w, r, http.StatusBadGateway, "BBSメニュー取れんかったわ… 時間おいてもう一回やってや")
 		return
@@ -128,5 +128,5 @@ func (s *Server) handleMenuPage(w http.ResponseWriter, r *http.Request) {
 	}, "メニュー画面描けんかったわ")
 }
 
-// コンパイル時チェックや: dat.Service が menu インターフェースを満たしとること。
+// コンパイル時チェック: dat.Service が menu インターフェースを満たしていること。
 var _ menuFetcher = (*dat.Service)(nil)

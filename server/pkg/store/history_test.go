@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// 履歴 (WishList 18) のストア側の確認や。読み込み履歴はスレごと
-// に1行、書き込み履歴は投稿ごとに1行、どっちも 200 件で頭打ちや
+// 履歴 (WishList 18) のストア側の確認。読み込み履歴はスレごと
+// に1行、書き込み履歴は投稿ごとに1行、どちらも 200 件で頭打ち。
 func TestReadHistoryDedupesPerThread(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()
@@ -19,7 +19,7 @@ func TestReadHistoryDedupesPerThread(t *testing.T) {
 	if err := st.RecordRead(ctx, "user", "https://example.com/thread/2/", "スレ2"); err != nil {
 		t.Fatalf("RecordRead: %v", err)
 	}
-	// 同じスレをもう一回読んでも行は増えへん (最終閲覧時刻の更新だけや)
+	// 同じスレをもう一回読んでも行は増えない (最終閲覧時刻の更新だけ)。
 	if err := st.RecordRead(ctx, "user", "https://example.com/thread/1/", "スレ1改題"); err != nil {
 		t.Fatalf("RecordRead again: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestReadHistoryDedupesPerThread(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("entries = %d, want 2", len(entries))
 	}
-	// 最後に読んだスレ1が先頭や
+	// 最後に読んだスレ1が先頭。
 	if entries[0].URL != "https://example.com/thread/1/" {
 		t.Errorf("first entry = %q, want thread 1 (most recently viewed)", entries[0].URL)
 	}
@@ -54,7 +54,7 @@ func TestPostHistoryAppendsAndKeepsExcerpt(t *testing.T) {
 	if err := st.RecordPost(ctx, "user", "https://example.com/thread/1/", "スレ1", "本文1"); err != nil {
 		t.Fatalf("RecordPost: %v", err)
 	}
-	// 同じスレへの2回目の投稿は別行や (投稿ごとの履歴やからな)
+	// 同じスレへの2回目の投稿は別行 (投稿ごとの履歴であるため)。
 	if err := st.RecordPost(ctx, "user", "https://example.com/thread/1/", "スレ1", "本文2"); err != nil {
 		t.Fatalf("RecordPost again: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestPostHistoryAppendsAndKeepsExcerpt(t *testing.T) {
 	}
 }
 
-// 保持件数の頭打ちや: 201 件入れたら古い1件が捨てられて 200 件になるで
+// 保持件数の頭打ち: 201 件入れたら古い1件が捨てられて 200 件になる。
 func TestHistoryRetentionCapsAt200(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()
@@ -124,8 +124,8 @@ func TestHistoryRetentionCapsAt200(t *testing.T) {
 	}
 }
 
-// ページングや: 3 件あって 2 件ずつ取ったら、1ページ目が新しい2件、
-// 2ページ目が残り1件や
+// ページング: 3 件あって 2 件ずつ取ったら、1ページ目が新しい2件、
+// 2ページ目が残り1件。
 func TestHistoryPagination(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()
@@ -151,7 +151,7 @@ func TestHistoryPagination(t *testing.T) {
 	}
 }
 
-// 履歴はユーザー別や: 別ユーザーの分は見えへん
+// 履歴はユーザー別: 別ユーザーの分は見えない。
 func TestHistoryIsPerUser(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()

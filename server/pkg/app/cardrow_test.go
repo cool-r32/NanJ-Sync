@@ -8,7 +8,7 @@ import (
 	"github.com/romtenma/monasync/pkg/store"
 )
 
-// カード行の 2 ゾーン構成（情報ゾーン＋操作行）の回帰テストや。
+// カード行の 2 ゾーン構成（情報ゾーン＋操作行）の回帰テスト。
 // 星変更フォームの追加後も全幅帯で折り返し崩れやはみ出しを起こさず、
 // ボタンの高さと縮み配分を揃える。
 
@@ -37,7 +37,7 @@ func cardRowPhoneMediaBlock(t *testing.T) string {
 
 func TestCardRowTwoZoneBaseLayout(t *testing.T) {
 	// テンプレート：.meta-info と .meta-controls に分かれ、
-	// 操作系はフォルダ移動 → 星変更 → 削除/保存の順や。
+	// 操作系はフォルダ移動 → 星変更 → 削除/保存の順。
 	html, err := renderThreadCard(store.ThreadRecord{
 		URL:   "https://kizuna.5ch.io/test/read.cgi/cafe50/2001/",
 		Title: "50代テストスレッド Part23",
@@ -69,7 +69,7 @@ func TestCardRowTwoZoneBaseLayout(t *testing.T) {
 	}
 
 	// ベース（タブレット帯・PC 幅）では情報ゾーンは全幅で折り返し可、
-	// 操作行は右寄せ nowrap の 1 行や。
+	// 操作行は右寄せ nowrap の 1 行。
 	if !strings.Contains(threadCardsCSS, ".meta-info {\n      display: flex;\n      flex-wrap: wrap;\n      align-items: center;\n      gap: 6px 12px;\n      flex: 1 1 100%;\n      min-width: 0;") {
 		t.Errorf("base .meta-info should be a full-width wrapping flex zone")
 	}
@@ -127,7 +127,7 @@ func TestCardRowStarFormUsesThemeVariablesOnly(t *testing.T) {
 	}
 }
 
-// カード行内のボタンの小型化（2026-12-20、決定）の回帰テストや。
+// カード行内のボタンの小型化（2026-12-20、決定）の回帰テスト。
 func TestCardRowButtonsMatchFormSize(t *testing.T) {
 	if !lineContainingAll(".thread-card .delete-button", ".thread-card .save-button", "padding: 6px 10px;") {
 		t.Errorf("base role rules should carry the card-row exception: .thread-card .delete-button/.save-button at padding 6px 10px (§10.8)")

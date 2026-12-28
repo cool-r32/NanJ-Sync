@@ -14,7 +14,7 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// スレ一覧の DAT落ち表示や：既定は表示する (バッジ付き)、設定を
+// スレ一覧の DAT落ち表示：既定は表示する (バッジ付き)、設定を
 // OFF にしたら記録済みの DAT落ちスレだけ隠れる。開いたことも
 // チェックしたこともないスレは表示される。
 func TestHandleAdminPageShowArchived(t *testing.T) {
@@ -54,7 +54,7 @@ func TestHandleAdminPageShowArchived(t *testing.T) {
 		return rec.Body.String()
 	}
 
-	// 既定 (表示する)：両方出て、B には DAT落ちバッジが付くで。
+	// 既定 (表示する)：両方出て、B には DAT落ちバッジが付く。
 	body := getPage()
 	for _, marker := range []string{"スレA", "スレB", `class="archived-badge"`, "DAT落ち", `name="show_archived"`, `value="1" checked`, `action="/threads/show-archived"`, "ユーザー: user / 2 件やで"} {
 		if !strings.Contains(body, marker) {
@@ -62,7 +62,7 @@ func TestHandleAdminPageShowArchived(t *testing.T) {
 		}
 	}
 
-	// フォルダの移動フォームはカードのメタ行で更新の後・削除の前や
+	// フォルダの移動フォームはカードのメタ行で更新の後・削除の前
 	// （表のときの「フォルダ列は消すでの前」と同じ並び）。
 	updatedIdx := strings.Index(body, `thread-updated`)
 	folderIdx := strings.Index(body, `class="folder-form"`)
@@ -74,7 +74,7 @@ func TestHandleAdminPageShowArchived(t *testing.T) {
 		t.Fatal("folder form should come before the delete form in a row")
 	}
 
-	// OFF にしたら B だけ隠れて、A は残る。件数も見えとる分だけや。
+	// OFF にしたら B だけ隠れて、A は残る。件数も見えている分だけ。
 	if err := srv.store.SetShowArchivedThreads(ctx, "user", false); err != nil {
 		t.Fatalf("SetShowArchivedThreads false: %v", err)
 	}
@@ -96,10 +96,10 @@ func TestHandleAdminPageShowArchived(t *testing.T) {
 	}
 }
 
-// 未読表示 (?unread=1) の小見出しの合計は、表示分だけや：
-// DAT落ちを隠す設定のとき、隠れたスレの未読まで合計に入っとると
-// 並んどるスレの合計と食い違うからな。タブバーのバッジは
-// お気に入り全体の数のままや。
+// 未読表示 (?unread=1) の小見出しの合計は、表示分だけ：
+// DAT落ちを隠す設定のとき、隠れたスレの未読まで合計に入っていると
+// 並んでいるスレの合計と食い違うため。タブバーのバッジは
+// お気に入り全体の数のまま。
 func TestHandleAdminPageUnreadTotalExcludesHiddenArchived(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -120,7 +120,7 @@ func TestHandleAdminPageUnreadTotalExcludesHiddenArchived(t *testing.T) {
 	if _, _, err := srv.store.ReplaceSnapshot(ctx, "user", req, 99); err != nil {
 		t.Fatalf("seed ReplaceSnapshot: %v", err)
 	}
-	// B だけ DAT落ちの印を付けて、DAT落ち表示を OFF にするで。
+	// B だけ DAT落ちの印を付けて、DAT落ち表示を OFF にする。
 	if err := srv.store.SetThreadArchived(ctx, "user", urlB, true); err != nil {
 		t.Fatalf("SetThreadArchived B: %v", err)
 	}
@@ -139,17 +139,17 @@ func TestHandleAdminPageUnreadTotalExcludesHiddenArchived(t *testing.T) {
 	if strings.Contains(body, "スレB") {
 		t.Fatal("unread page (hide archived) should not contain スレB")
 	}
-	// 見出しの合計は表示分の A だけ (未読 4件) や。
+	// 見出しの合計は表示分の A だけ (未読 4件)。
 	if !strings.Contains(body, "1 スレ ／ 未読は合計 4 件やで") {
 		t.Fatal("unread subheading should count only the visible threads")
 	}
-	// タブバーのバッジは全体 (A + B = 8件) のままや。
+	// タブバーのバッジは全体 (A + B = 8件) のまま。
 	if !strings.Contains(body, `data-total-unread="8"`) {
 		t.Fatal("tab badge should still count all threads")
 	}
 }
 
-// DAT落ち表示の切替ハンドラや。
+// DAT落ち表示の切替ハンドラ。
 func TestHandleShowArchived(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -165,7 +165,7 @@ func TestHandleShowArchived(t *testing.T) {
 		return rec
 	}
 
-	// GET は 405 や。
+	// GET は 405。
 	req := httptest.NewRequest(http.MethodGet, "/threads/show-archived", nil)
 	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
@@ -174,7 +174,7 @@ func TestHandleShowArchived(t *testing.T) {
 		t.Fatalf("GET: status = %d, want 405", rec.Code)
 	}
 
-	// チェック無し (show_archived が送られてこへん) = OFF や。
+	// チェック無し (show_archived が送られてこない) = OFF。
 	rec = post(url.Values{})
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("POST without checkbox: status = %d, want 303", rec.Code)
@@ -187,7 +187,7 @@ func TestHandleShowArchived(t *testing.T) {
 		t.Fatalf("redirect location = %q, want /", loc)
 	}
 
-	// チェック有り = ON や。
+	// チェック有り = ON。
 	rec = post(url.Values{"show_archived": {"1"}})
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("POST checked: status = %d, want 303", rec.Code)
@@ -198,7 +198,7 @@ func TestHandleShowArchived(t *testing.T) {
 	}
 }
 
-// スレを開いたら DAT落ちの印が記録されるで：過去ログ倉庫から
+// スレを開いたら DAT落ちの印が記録される：過去ログ倉庫から
 // 取れたら立つ、現行 DAT が取れたら外れる。
 func TestViewerRecordsArchived(t *testing.T) {
 	st := openAppTestStore(t)
@@ -226,7 +226,7 @@ func TestViewerRecordsArchived(t *testing.T) {
 		t.Fatalf("after oyster view: archived = %v, want true (found=%v err=%v)", record.Archived, found, err)
 	}
 
-	// 現行 DAT が取れたら印は外れるで。
+	// 現行 DAT が取れたら印は外れる。
 	srv.dat = stubDatFetcher{result: sampleDatResult()}
 	req = httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
 	attachDefaultSession(t, srv, req)
@@ -241,8 +241,8 @@ func TestViewerRecordsArchived(t *testing.T) {
 	}
 }
 
-// 新着チェックでも DAT落ちの印が記録されるで：oyster なら立つ、
-// 現行 DAT なら外れる、取得失敗 (Stale) なら触らへん。
+// 新着チェックでも DAT落ちの印が記録される：oyster なら立つ、
+// 現行 DAT なら外れる、取得失敗 (Stale) なら触らない。
 func TestFreshCheckRecordsArchived(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -267,8 +267,8 @@ func TestFreshCheckRecordsArchived(t *testing.T) {
 	if _, _, err := srv.store.ReplaceSnapshot(ctx, "user", req, 99); err != nil {
 		t.Fatalf("seed ReplaceSnapshot: %v", err)
 	}
-	// stale のスレは前から DAT落ちやったことにするで — チェックが
-	// Stale で触らへんかったら印は残るはずや。
+	// stale のスレは前から DAT落ちだったことにする — チェックが
+	// Stale で触らなければ印は残るはずである。
 	if err := srv.store.SetThreadArchived(ctx, "user", urlStale, true); err != nil {
 		t.Fatalf("SetThreadArchived stale: %v", err)
 	}
@@ -303,8 +303,8 @@ func TestFreshCheckRecordsArchived(t *testing.T) {
 	assertArchived(urlErr, false)
 }
 
-// 1000件いったスレは一覧で DAT落ち扱いや: バッジが付いて、
-// 表示 OFF にしたら隠れる。999件はバッジなし・隠れへん。
+// 1000件に達したスレは一覧で DAT落ち扱い: バッジが付いて、
+// 表示 OFF にしたら隠れる。999件はバッジなし・隠れない。
 func TestHandleAdminPageFullThreadIsDead(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -337,7 +337,7 @@ func TestHandleAdminPageFullThreadIsDead(t *testing.T) {
 		return rec.Body.String()
 	}
 
-	// 既定 (表示する)：3件とも出て、バッジは1000件のスレだけや。
+	// 既定 (表示する)：3件とも出て、バッジは1000件のスレだけ。
 	body := getPage()
 	for _, marker := range []string{"スレ千", "スレ九百九十九", "スレ五", "ユーザー: user / 3 件やで"} {
 		if !strings.Contains(body, marker) {
@@ -348,7 +348,7 @@ func TestHandleAdminPageFullThreadIsDead(t *testing.T) {
 		t.Fatalf("default page badges = %d, want 1", n)
 	}
 
-	// OFF にしたら1000件のスレだけ隠れるで。
+	// OFF にしたら1000件のスレだけ隠れる。
 	post := httptest.NewRequest(http.MethodPost, "/threads/show-archived", strings.NewReader(""))
 	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	attachDefaultSession(t, srv, post)
@@ -371,10 +371,10 @@ func TestHandleAdminPageFullThreadIsDead(t *testing.T) {
 	}
 }
 
-// スレを開いたら1000件の印も記録されるで：現行 DAT でも総数が
-// 1000 に届いとったら印が立って、スレ画面には1000件のお知らせが
-// 出る (過去ログ倉庫のお知らせやない)。999件なら印もお知らせも
-// 付かへん。
+// スレを開いたら1000件の印も記録される：現行 DAT でも総数が
+// 1000 に届いていたら印が立ち、スレ画面には1000件のお知らせが
+// 出る (過去ログ倉庫のお知らせではない)。999件なら印もお知らせも
+// 付かない。
 func TestViewerRecordsFullThread(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -402,7 +402,7 @@ func TestViewerRecordsFullThread(t *testing.T) {
 		t.Fatalf("after full view: archived = %v, want true (found=%v err=%v)", record.Archived, found, err)
 	}
 
-	// 999件なら印は外れるで。
+	// 999件なら印は外れる。
 	srv.dat = stubDatFetcher{result: datResultWithPosts(999)}
 	req = httptest.NewRequest(http.MethodGet, "/thread?url="+viewerThreadURL, nil)
 	attachDefaultSession(t, srv, req)
@@ -420,8 +420,8 @@ func TestViewerRecordsFullThread(t *testing.T) {
 	}
 }
 
-// 新着チェックでも1000件の印が記録されるで：現行 DAT でも総数が
-// 1000 に届いとったら立つ、999件なら外れる。
+// 新着チェックでも1000件の印が記録される：現行 DAT でも総数が
+// 1000 に届いていたら立つ、999件なら外れる。
 func TestFreshCheckRecordsFullThread(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })

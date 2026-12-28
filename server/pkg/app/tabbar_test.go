@@ -13,16 +13,16 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// seedTabBarThreads はお気に入り5件を保存するで。Dir グループ2つと
-// 板3つ（板名1つが2ホストにまたがるやつ）にまたがってな。おまけに
-// 導出できる板があらへん URL のスレが1つあるんや：
+// seedTabBarThreads はお気に入り5件を保存する。Dir グループ2つと
+// 板3つ（板名1つが2ホストにまたがる）にまたがる。さらに
+// 導出できる板がない URL のスレが1つある：
 //
-//	★  software@example.com  Alpha（既読や）, Beta（未読 3や）
-//	★  (板あらへん)            Epsilon（未読 7や）
-//	★★ game@example.com      Gamma（未読 2や）
-//	★★ software@other host   Delta（既読や）
+//	★  software@example.com  Alpha（既読）, Beta（未読 3）
+//	★  (板なし)              Epsilon（未読 7）
+//	★★ game@example.com      Gamma（未読 2）
+//	★★ software@other host   Delta（既読）
 //
-// 未読の合計 = 3 + 7 + 2 = 12 や。
+// 未読の合計 = 3 + 7 + 2 = 12。
 func seedTabBarThreads(t *testing.T, srv *Server) {
 	t.Helper()
 	req := syncxml.Request{
@@ -66,7 +66,7 @@ func TestTotalUnread(t *testing.T) {
 	threads := []store.ThreadRecord{
 		{Read: 5, Count: 5},
 		{Read: 1, Count: 4},
-		{Read: 9, Count: 2}, // Count < Read は 0 を返すで。負にはならへんのや
+		{Read: 9, Count: 2}, // Count < Read は 0 を返す。負にはならない
 		{Read: 0, Count: 7},
 	}
 	if got := totalUnread(threads); got != 10 {
@@ -93,8 +93,8 @@ func TestTabBarHTMLMarksActiveAndCounts(t *testing.T) {
 	}
 }
 
-// トップレベルの全画面は、自分のタブをアクティブにしてバーを描くで。
-// 未読レスの合計は一緒や。
+// トップレベルの全画面は、自分のタブをアクティブにしてバーを描画する。
+// 未読レスの合計は同じ。
 func TestTabBarOnTopLevelPages(t *testing.T) {
 	srv := newTabBarTestServer(t)
 
@@ -128,11 +128,11 @@ func TestTabBarOnTopLevelPages(t *testing.T) {
 	}
 }
 
-// タブのラベルは狭い画面で折り返すことや。6 タブになって
-// 「ゴミ箱やん」が 320〜390px 幅の画面に1行で収まらへんから、
-// nowrap やと隣のタブへはみ出して文字が重なるんや
+// タブのラベルは狭い画面で折り返すこと。6 タブになって
+// 「ゴミ箱やん」が 320〜390px 幅の画面に1行で収まらないため、
+// nowrap だと隣のタブへはみ出して文字が重なる
 // (WishList 18 のセルフレビューで発覚)。折り返し可なら
-// バーが少し高くなるだけで済むで
+// バーが少し高くなるだけで済む。
 func TestTabBarLabelsWrapOnNarrowScreens(t *testing.T) {
 	rule := tabBarCSS[strings.Index(tabBarCSS, "nav.tabbar a {"):]
 	rule = rule[:strings.Index(rule, "}")]
@@ -141,8 +141,8 @@ func TestTabBarLabelsWrapOnNarrowScreens(t *testing.T) {
 	}
 }
 
-// スレページはフローティングバーを保持して、タブバーは
-// 増えへんのや。
+// スレページはフローティングバーを保持し、タブバーは
+// 追加しない。
 func TestThreadPageHasNoTabBar(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -160,8 +160,8 @@ func TestThreadPageHasNoTabBar(t *testing.T) {
 }
 
 // 未読ページは未読レスのあるスレだけを、正規の表示順
-// （Dir グループ、次にタイトル）でグループ見出し付きで並べるで。
-// 全リストと同じく no-store で配信されるんや。
+// （Dir グループ、次にタイトル）でグループ見出し付きで並べる。
+// 全リストと同じく no-store で配信される。
 func TestHandleUnreadPage(t *testing.T) {
 	srv := newTabBarTestServer(t)
 
@@ -179,8 +179,8 @@ func TestHandleUnreadPage(t *testing.T) {
 		}
 	}
 
-	// ★★ グループが先で、そのあと ★（タイトルで Beta が Epsilon より前）や。
-	// 全部未分類やからフォルダ見出しは1つだけや。
+	// ★★ グループが先で、そのあと ★（タイトルで Beta が Epsilon より前）。
+	// 全部未分類なのでフォルダ見出しは1つだけ。
 	markers := []string{
 		`<div class="folder-group-header"><span class="folder-name">📁 未分類 (3件)</span></div>`,
 		`<div class="dir-group-header">★★</div>`,
@@ -214,7 +214,7 @@ func TestAggregateBoards(t *testing.T) {
 	if len(boards) != 3 {
 		t.Fatalf("boards = %d, want 3 (the board-less thread is skipped): %+v", len(boards), boards)
 	}
-	// 板名でソートして、次にホストやで。
+	// 板名でソートし、次にホスト順。
 	if boards[0].Board != "game" || boards[0].Host != "example.com" || boards[0].Threads != 1 || boards[0].Unread != 2 {
 		t.Fatalf("boards[0] = %+v, want the game board with 1 thread / 2 unread", boards[0])
 	}
@@ -254,9 +254,9 @@ func TestHandleBoardsPage(t *testing.T) {
 	}
 }
 
-// 設定やんの画面は設定フォームを描くで。そこから post された保存は
-// そこへリダイレクトで戻るんや。return フィールドなしで post された
-// 保存は、元のリストへのリダイレクトのままやで。
+// 設定画面は設定フォームを描画する。そこから post された保存は
+// 設定画面へリダイレクトで戻る。return フィールドなしで post された
+// 保存は、元のリストへのリダイレクトのまま。
 func TestHandleSettingsPageAndReturn(t *testing.T) {
 	srv := newTabBarTestServer(t)
 
@@ -294,10 +294,10 @@ func TestHandleSettingsPageAndReturn(t *testing.T) {
 	}
 }
 
-// お気に入りリストには設定フォームはもう埋め込まれとらへん：
-// フォームは設定やんの画面だけに住んどる。せやからリストには
-// そのフィールドは一切描かれたらあかんのや（タブバーの「設定やん」のリンクが
-// そこへの道やで）。
+// お気に入りリストには設定フォームはもう埋め込まれていない：
+// フォームは設定画面だけに配置する。そのためリストには
+// そのフィールドを一切描画してはならない（タブバーの「設定やん」のリンクから
+// 遷移する）。
 func TestAdminPageHasNoSettingsForm(t *testing.T) {
 	srv := newTabBarTestServer(t)
 
@@ -314,11 +314,11 @@ func TestAdminPageHasNoSettingsForm(t *testing.T) {
 	}
 }
 
-// タブバーの全画面は no-store で配信されるで。せやから back/forward の
-// 復元で再リクエストされて、バーの未読合計（それと設定やんの画面では
-// 保存値）は今のものになるんや。リスト系ページは自分のテストで
-// リスト系ページは自分のテストで主張済みや。ここで見るのは
-// ゴミ箱やんと設定やんの画面やで。
+// タブバーの全画面は no-store で配信される。そのため back/forward の
+// 復元で再リクエストされ、バーの未読合計（および設定画面では
+// 保存値）は最新のものになる。リスト系ページは各テストで
+// 確認済み。ここで確認するのは
+// ゴミ箱画面と設定画面。
 func TestTabBarTrashAndSettingsServedNoStore(t *testing.T) {
 	srv := newTabBarTestServer(t)
 
@@ -338,8 +338,8 @@ func TestTabBarTrashAndSettingsServedNoStore(t *testing.T) {
 }
 
 // お気に入りリストのページ内編集と削除フローは、タブバーの
-// サーバー描画の合計を、その行の差分で調整するんや。せやからバーが
-// 次のページ読み込みまで行と食い違うことはあらへんのや。
+// サーバー描画の合計を、その行の差分で調整する。そのためバーが
+// 次のページ読み込みまで行と食い違うことはない。
 func TestAdminPageScriptAdjustsTabUnreadTotal(t *testing.T) {
 	srv := newTabBarTestServer(t)
 
@@ -356,10 +356,10 @@ func TestAdminPageScriptAdjustsTabUnreadTotal(t *testing.T) {
 	}
 }
 
-// 板ページは「板やん」タブがアクティブでバーを描くで。未読合計は
-// 保存済みお気に入りの分や。
+// 板ページは「板やん」タブがアクティブな状態でバーを描画する。未読合計は
+// 保存済みお気に入りの分。
 func TestHandleBoardPageTabBar(t *testing.T) {
-	srv := newBoardTestServer(t) // お気に入り1件や：既読 2 / 5 → 未読 3 や
+	srv := newBoardTestServer(t) // お気に入り1件：既読 2 / 5 → 未読 3
 
 	req := httptest.NewRequest(http.MethodGet, "/board?from="+url.QueryEscape(viewerThreadURL), nil)
 	attachDefaultSession(t, srv, req)
@@ -380,7 +380,7 @@ func TestHandleBoardPageTabBar(t *testing.T) {
 	}
 }
 
-// WishList 19: 未読一覧も生 URL の行を出さへん — タイトルと板名だけや。
+// WishList 19: 未読一覧も生 URL の行を出さない — タイトルと板名のみ。
 func TestHandleUnreadPageHidesRawThreadURL(t *testing.T) {
 	srv := newTabBarTestServer(t)
 

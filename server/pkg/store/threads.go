@@ -11,8 +11,8 @@ import (
 
 var ErrInvalidStarRank = errors.New("invalid star rank")
 
-// StarRankToDir は星ランク (0〜5) を ChMate の Dir 文字列に変換するで。
-// 範囲外は ErrInvalidStarRank を返すで。
+// StarRankToDir は星ランク (0〜5) を ChMate の Dir 文字列に変換する。
+// 範囲外は ErrInvalidStarRank を返す。
 func StarRankToDir(rank int) (string, error) {
 	switch rank {
 	case 0:
@@ -36,43 +36,43 @@ type ThreadRecord struct {
 	URL   string
 	Title string
 	Dir   string
-	// Folder は WebUI だけの仕分けフォルダや (WishList 24)。
-	// ChMate のグループとは連動せえへん。空文字は「未分類」や。
+	// Folder は WebUI 専用の仕分けフォルダ (WishList 24)。
+	// ChMate のグループとは連動しない。空文字は「未分類」。
 	Folder string
-	// Archived は DAT落ちしとるスレに付く印や (スレ一覧の表示
+	// Archived は DAT落ちしているスレに付く印 (スレ一覧の表示
 	// フィルタ用)。スレを開いたときか新着チェックのときに、
 	// 現行 DAT が無くて過去ログ倉庫 (oyster) から取れたら立つか、
-	// 総数が 1000 に届いたら立つで。1000件いったスレはもう
-	// 書き込めへんから、DAT落ちと同じ死んだスレ扱いや。
-	// 一度も開いてもチェックしてもないスレは false (不明) やから、
-	// 一覧では表示される。同期はこの値を送ってこへんから、
-	// Folder と同じく ReplaceSnapshot が既存の値を引き継ぐで。
+	// 総数が 1000 に届いたら立つ。1000 件に達したスレはもう
+	// 書き込めないため、DAT落ちと同じ死んだスレ扱いである。
+	// 一度も開いてもチェックしてもいないスレは false (不明) なので、
+	// 一覧では表示される。同期はこの値を送ってこないため、
+	// Folder と同じく ReplaceSnapshot が既存の値を引き継ぐ。
 	Archived bool
 	Read     int64
 	Now      int64
 	Count    int64
-	// RT/PT はクライアントのリクエストからの素通し値や: nil は
-	// クライアントが一度も送ってへんっちゅう意味で、応答も
-	// そいつらをでっち上げたらあかんのや。
+	// RT/PT はクライアントのリクエストからの素通し値である。nil は
+	// クライアントが一度も送っていないことを意味し、応答も
+	// それらをでっち上げてはならない。
 	RT        *int64
 	PT        *int64
 	UpdatedAt string
 	State     string
 	Sync      int64
 	// ServerAdded はサーバー自身がお気に入りに入れたスレに印を
-	// 付けるもんや (板ページから追加したか、ゴミ箱から復元した
-	// もんで、まだどのクライアントも送り返してへんやつや)。立っとる
-	// 間は、削除解釈が同期リクエストにそのスレがおらんことを削除と
-	// 扱ったらあかんのや — クライアントは見たことあらへんもんを
-	// 削除できんのやで。フラグはクライアントのリクエストが初めて
-	// そのスレをタイトル付きで運んできたときに消えるんや (採用の
-	// 証拠や); タイトルなしの送信では消えへんのや。
-	// 内部の帳簿付けだけや: 同期応答に現れることは決してあらへん。
+	// 付けるフラグである (板ページから追加したか、ゴミ箱から復元した
+	// もので、まだどのクライアントも送り返していないスレ)。立っている
+	// 間は、削除解釈が同期リクエストにそのスレがないことを削除と
+	// 扱ってはならない — クライアントは見たことのないものを
+	// 削除できないためである。フラグはクライアントのリクエストが初めて
+	// そのスレをタイトル付きで運んできたときに消える (採用の
+	// 証拠)。タイトルなしの送信では消えない。
+	// 内部の帳簿付け専用であり、同期応答に現れることはない。
 	ServerAdded bool
 }
 
-// Unread はこのスレの投稿のうち何件まだ読まれてへんかを返すんや:
-// Count - Read や、ゼロでクランプしとるで。
+// Unread はこのスレの投稿のうち何件まだ読まれていないかを返す:
+// Count - Read をゼロでクランプする。
 func (r ThreadRecord) Unread() int64 {
 	if r.Count <= r.Read {
 		return 0
@@ -80,13 +80,13 @@ func (r ThreadRecord) Unread() int64 {
 	return r.Count - r.Read
 }
 
-// IsDead はスレが DAT落ち扱いかどうかや: 過去ログ倉庫 (oyster)
-// から取れた印 (Archived) が立っとるか、件数 (Count) が 1000
-// に届いとるか。1000件いったスレはもう書き込めへんから、
-// DAT落ちと同じ死んだスレ扱いや — したらばには過去ログ倉庫が
-// あらへんから、こっちの条件だけがしたらばの DAT落ち判定に
-// なるで。Archived の印がまだ付いとらんスレでも、Count が
-// 1000 なら一覧ではすぐ DAT落ち扱いになるで。
+// IsDead はスレが DAT落ち扱いかどうかを返す。過去ログ倉庫 (oyster)
+// から取れた印 (Archived) が立っているか、件数 (Count) が 1000
+// に届いているかで判定する。1000 件に達したスレはもう書き込めないため、
+// DAT落ちと同じ死んだスレ扱いである — したらばには過去ログ倉庫が
+// ないため、後者の条件だけがしたらばの DAT落ち判定に
+// なる。Archived の印がまだ付いていないスレでも、Count が
+// 1000 なら一覧ではすぐ DAT落ち扱いになる。
 func (r ThreadRecord) IsDead() bool {
 	return r.Archived || r.Count >= 1000
 }
@@ -170,7 +170,7 @@ func (s *Store) ListThreads(ctx context.Context, username string) ([]ThreadRecor
 	return threads, nil
 }
 
-// GetThread は保存されたスレを一つ返すんや、か found=false やで。
+// GetThread は保存されたスレを 1 つ返す。見つからなければ found=false。
 func (s *Store) GetThread(ctx context.Context, username, threadURL string) (ThreadRecord, bool, error) {
 	var record ThreadRecord
 	err := retryOnLockedErr(ctx, func() error {
@@ -254,27 +254,27 @@ func loadDeletedThreads(ctx context.Context, tx *sql.Tx, username string) (map[s
 	return result, nil
 }
 
-// UpdateThread はスレの read/now/count を与えられた値に設定するんや、
-// そのままやで。管理者の Edit フォームがこれを使うんや: 明示的な手動編集は
-// カウンタを正当に下げることもあるんや。
+// UpdateThread はスレの read/now/count を与えられた値にそのまま
+// 設定する。管理者の Edit フォームがこれを使う: 明示的な手動編集は
+// カウンタを正当に下げることもある。
 func (s *Store) UpdateThread(ctx context.Context, username string, threadURL string, read, now, count int64) (bool, error) {
 	return s.updateThread(ctx, username, threadURL, read, now, count, false)
 }
 
-// UpdateThreadProgress はビューア向けの変種や: 各カウンタは
-// 最大値でマージされるから、古いかもしれん DAT から報告された進捗が
-// カウンタを後ろへ動かすことは決してあらへんのや (読み位置の巻き戻しに
-// 対する計画の必須ガードやで)。
+// UpdateThreadProgress はビューア向けの変種である。各カウンタは
+// 最大値でマージされるため、古い可能性のある DAT から報告された進捗が
+// カウンタを後ろへ動かすことはない (読み位置の巻き戻しに
+// 対する計画の必須ガード)。
 func (s *Store) UpdateThreadProgress(ctx context.Context, username string, threadURL string, read, now, count int64) (bool, error) {
 	return s.updateThread(ctx, username, threadURL, read, now, count, true)
 }
 
-// SetThreadArchived はスレの DAT落ち印を付ける・外すんや (スレ一覧の
+// SetThreadArchived はスレの DAT落ち印を付ける・外す (スレ一覧の
 // 表示フィルタ用)。スレを開いたときか新着チェックのときに、現行 DAT
 // が無くて過去ログ倉庫から取れたら true、現行 DAT が取れたら false
-// を呼ぶで。取得に失敗したとき (Stale) は呼ばへん — 不明なまま残す。
+// を呼ぶ。取得に失敗したとき (Stale) は呼ばない — 不明なまま残す。
 // 値が変わったときは modified_sync も進めて、直後に古い端末が同期しても
-// 削除解釈ガードが効くようにするで。
+// 削除解釈ガードが効くようにする。
 func (s *Store) SetThreadArchived(ctx context.Context, username string, threadURL string, archived bool) error {
 	threadURL = strings.TrimSpace(threadURL)
 	if threadURL == "" {
@@ -320,11 +320,11 @@ func (s *Store) setThreadArchivedTx(ctx context.Context, tx *sql.Tx, username, t
 	return tx.Commit()
 }
 
-// SetThreadStar はお気に入りスレの星ランク (0〜5) を更新するで。
+// SetThreadStar はお気に入りスレの星ランク (0〜5) を更新する。
 // 範囲外のランクは ErrInvalidStarRank を返す。対象スレが無い場合は
 // (false, nil) を返す。値が変わったときは modified_sync とクライアントの
 // sync_number を進めて次の同期で端末へ伝播させるが、updated_at は
-// 進捗時刻のため更新せえへん。
+// 進捗時刻のため更新しない。
 func (s *Store) SetThreadStar(ctx context.Context, username, threadURL string, rank int) (bool, error) {
 	dir, err := StarRankToDir(rank)
 	if err != nil {
@@ -463,8 +463,8 @@ func (s *Store) deleteThreadTx(ctx context.Context, tx *sql.Tx, username string,
 		return DeleteThreadResult{}, err
 	}
 
-	// スレのデータのコピーを墓石に残しとくんや、ほしたらゴミ箱
-	// UI がそいつを表示できるし RestoreThread が元に戻せるんやで。
+	// スレのデータのコピーを墓石に残しておく。これによりゴミ箱
+	// UI がそれを表示でき、RestoreThread が元に戻せる。
 	var trashed DeletedThreadRecord
 	var archivedInt int64
 	trashed.URL = url
@@ -522,8 +522,8 @@ func (s *Store) deleteThreadTx(ctx context.Context, tx *sql.Tx, username string,
 	return DeleteThreadResult{Deleted: true, Sync: nextSync}, nil
 }
 
-// ListTrashedThreads は管理 UI 向けにゴミ箱の中身 (墓石) を返すんや、
-// 新しいもんから順やで。
+// ListTrashedThreads は管理 UI 向けにゴミ箱の中身 (墓石) を
+// 新しい順に返す。
 func (s *Store) ListTrashedThreads(ctx context.Context, username string) ([]DeletedThreadRecord, error) {
 	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
 		return s.db.QueryContext(ctx, `
@@ -552,15 +552,15 @@ func (s *Store) ListTrashedThreads(ctx context.Context, username string) ([]Dele
 	return records, nil
 }
 
-// RestoreThread はゴミ箱行きのスレをお気に入りへ戻すんや。復元された
+// RestoreThread はゴミ箱行きのスレをお気に入りへ戻す。復元された
 // レコードの modified_sync はクライアントの現在の sync_number を超えて
-// 進められるんや (UpdateThread が使うのと同じ手や)、ほしたら次の同期は
-// そいつを新規/変更レコードとしてデバイスへ返すんやで。そのレコードには
-// ServerAdded のフラグも立つんや: 復元の直後はどのクライアントもそのスレを
-// 保持しとらんのやから、フラグがなかったら次の通常同期がそいつがおらん
-// ことを削除解釈して、どのデバイスも受け取る前にまたゴミ箱行きにしてまうんや。
-// 保存されたタイトルのあらへん墓石 (ゴミ箱がスレデータを保持する前に
-// 書かれたやつや) は復元できんで found=false を報告するんや。
+// 進められる (UpdateThread と同じ手法)。これにより次の同期は
+// それを新規/変更レコードとしてデバイスへ返す。そのレコードには
+// ServerAdded のフラグも立つ: 復元の直後はどのクライアントもそのスレを
+// 保持していないため、フラグがなければ次の通常同期が不在を
+// 削除解釈して、どのデバイスも受け取る前にまたゴミ箱行きにしてしまう。
+// 保存されたタイトルのない墓石 (ゴミ箱がスレデータを保持する前に
+// 書かれたもの) は復元できないため found=false を報告する。
 func (s *Store) RestoreThread(ctx context.Context, username, threadURL string) (bool, error) {
 	threadURL = strings.TrimSpace(threadURL)
 	if threadURL == "" {
@@ -630,20 +630,20 @@ func (s *Store) restoreThreadTx(ctx context.Context, tx *sql.Tx, username, threa
 	return true, nil
 }
 
-// AddThread はサーバー自身の発意で真新しいお気に入りを登録するんや —
-// 板ページの追加アクションやねん。RestoreThread のパターンに従うんや:
-// modified_sync はクライアントの現在の sync_number を超えて進められて
-// (クライアントの sync_number も一緒に進むんや)、ほしたら次の同期応答は
-// そのスレを state "a" でペイロード付きで運ぶし、その URL の墓石は
-// 何でも消えるんや。そのレコードには ServerAdded のフラグが立つから、
-// 削除同期がクライアントの採用前にそいつをゴミ箱行きにすることはできんのや
-// (ReplaceSnapshot を見えや)。
+// AddThread はサーバー自身の発意で真新しいお気に入りを登録する —
+// 板ページの追加アクションである。RestoreThread のパターンに従い、
+// modified_sync はクライアントの現在の sync_number を超えて進められ
+// (クライアントの sync_number も一緒に進む)、次の同期応答は
+// そのスレを state "a" でペイロード付きで運び、その URL の墓石は
+// すべて消える。そのレコードには ServerAdded のフラグが立つため、
+// 削除同期がクライアントの採用前にそれをゴミ箱行きにすることはできない
+// (ReplaceSnapshot を参照)。
 //
-// 初期カウンタは read=0、now=0 で count は与えられたままや (板の
-// 現在の投稿数や)、せやから未読数 (count − read) は最初から
-// 正しいんやで。rt/pt は NULL のままや: どのクライアントも一度も
-// 送ってへんのや。既に登録済みの URL を追加するのは no-op で
-// added=false を報告するんや。
+// 初期カウンタは read=0、now=0 で count は与えられた値 (板の
+// 現在の投稿数) とする。そのため未読数 (count − read) は最初から
+// 正しい。rt/pt は NULL のまま: どのクライアントも一度も
+// 送っていない。既に登録済みの URL を追加するのは no-op で
+// added=false を報告する。
 func (s *Store) AddThread(ctx context.Context, username string, threadURL string, title string, dir string, count int64) (bool, error) {
 	threadURL = strings.TrimSpace(threadURL)
 	title = strings.TrimSpace(title)
@@ -700,7 +700,7 @@ func (s *Store) addThreadTx(ctx context.Context, tx *sql.Tx, username string, th
 	return true, nil
 }
 
-// PurgeTrashedThread は墓石を永久に取り除くんや。
+// PurgeTrashedThread は墓石を永久に取り除く。
 func (s *Store) PurgeTrashedThread(ctx context.Context, username, threadURL string) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

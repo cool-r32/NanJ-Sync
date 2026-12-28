@@ -19,7 +19,7 @@ func treeDatResult() *dat.Result {
 		"&gt;&gt;1 reply",                       // 2 → 1
 		"second root",                           // 3
 		"&gt;&gt;2 nested",                      // 4 → 2
-		"&lt;script&gt;alert(1)&lt;/script&gt;", // 5、アンカーなしや
+		"&lt;script&gt;alert(1)&lt;/script&gt;", // 5、アンカーなし
 	}
 	posts := make([]dat.Post, 0, len(bodies))
 	for i, body := range bodies {
@@ -74,14 +74,14 @@ func TestHandleThreadViewTreeMode(t *testing.T) {
 
 	body := getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&view=tree")
 
-	// seed は Read=2 や。せやからページは既読ツリー（1 と、その
-	// 子の 2）のあとに、新着が自前のブロックで続くんや
-	// （番号順に 3, 4, 5）— ChMate の並びや。レス4は
-	// 2への返信やけど新着やから、ツリーでは 2 の下には
-	// ネストせえへんのや。新ブロックの中で、前に付けられた 2 の
-	// グレーコピーの1段下に座るんや。レス3と5には
-	// アンカーがあらへんから、コピーは付かへんし、深さは
-	// 0 のままやで。
+	// seed は Read=2。そのためページは既読ツリー（1 と、その
+	// 子の 2）のあとに、新着が自前のブロックで続く
+	// （番号順に 3, 4, 5）— ChMate の並び。レス4は
+	// 2への返信だが新着なので、ツリーでは 2 の下には
+	// ネストしない。新ブロックの中で、前に付けられた 2 の
+	// グレーコピーの1段下に置かれる。レス3と5には
+	// アンカーが無いため、コピーは付かず、深さは
+	// 0 のまま。
 	resOrder(t, body, "res1", "res2", "res3", "res4", "res5")
 	if !strings.Contains(body, `id="res2" data-depth="1"`) {
 		t.Fatal("tree view should carry the read child's depth (res2 at data-depth=1)")
@@ -94,9 +94,9 @@ func TestHandleThreadViewTreeMode(t *testing.T) {
 			t.Fatalf("a new post without a context copy stays flat (%s at data-depth=0)", id)
 		}
 	}
-	// 文脈コピーはちょうど1つだけや（レス4用のレス2のコピー）。res3 と
-	// res4 の間に置かれて、自前の id は持たへんのや：res2 の
-	// id はページにちょうど1回だけ出るんや。
+	// 文脈コピーはちょうど1つだけ（レス4用のレス2のコピー）。res3 と
+	// res4 の間に置かれ、自前の id は持たない：res2 の
+	// id はページにちょうど1回だけ出る。
 	if got := strings.Count(body, `<article class="post context" data-depth="0">`); got != 1 {
 		t.Fatalf("context copies = %d, want 1 (post 2 attached to new post 4)", got)
 	}
@@ -110,30 +110,30 @@ func TestHandleThreadViewTreeMode(t *testing.T) {
 	if idx := strings.Index(body, `id="res4"`); copyIdx > idx {
 		t.Fatal("the context copy should directly precede its new post (res4)")
 	}
-	// 通常表示やでへのトグルが戻りとして出るで。
+	// 「通常表示やで」へのトグルが戻りとして出る。
 	if !strings.Contains(body, "通常表示") {
 		t.Fatal("tree view should link back to the normal view")
 	}
-	// 保存済みマークアップはツリー表示でもエスケープされとるで。
+	// 保存済みマークアップはツリー表示でもエスケープされている。
 	if strings.Contains(body, "<script>alert(1)") {
 		t.Fatal("tree view must not contain unescaped script from a post body")
 	}
 	if !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") {
 		t.Fatal("stored script text should display as text in tree view")
 	}
-	// アンカーは相変わらずスレ内ジャンプリンクとして描かれるで。
+	// アンカーは相変わらずスレ内ジャンプリンクとして描かれる。
 	if !strings.Contains(body, `<a href="#res1">&gt;&gt;1</a>`) {
 		t.Fatal("tree view should keep anchor jump links")
 	}
 }
 
-// 回帰や：ツリー表示を開いても未読レスを消費したらあかんのや。
-// ツリーはレスを返信構造で並べ替えるから、「開いた」は
-// 時系列表示のように「全部読んだ」にはならへんのや。
-// せやからツリー表示の書き戻しは Read/Now を保存位置のままにして、
-// Count だけを取ってきた総数に更新するんや。通常表示やでは
+// 回帰：ツリー表示を開いても未読レスを消費してはならない。
+// ツリーはレスを返信構造で並べ替えるため、「開いた」は
+// 時系列表示のように「全部読んだ」にはならない。
+// そのためツリー表示の書き戻しは Read/Now を保存位置のままにして、
+// Count だけを取ってきた総数に更新する。通常表示では
 // v1 の書き戻し（末尾まで既読）が、同じ seed 状態から
-// 保持されるんや。
+// 保持される。
 func TestHandleThreadViewTreeDoesNotMarkAllRead(t *testing.T) {
 	seed := func(t *testing.T, srv *Server) {
 		t.Helper()
@@ -157,8 +157,8 @@ func TestHandleThreadViewTreeDoesNotMarkAllRead(t *testing.T) {
 		return record.Read, record.Now, record.Count, record.Unread()
 	}
 
-	// ツリー表示や：読み位置は生き残って、Count は取ってきた
-	// 総数（5）に追いつくで。せやから未見のレス3件は未読のままや。
+	// ツリー表示：読み位置は生き残って、Count は取ってきた
+	// 総数（5）に追いつく。そのため未見のレス3件は未読のまま。
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
@@ -166,7 +166,7 @@ func TestHandleThreadViewTreeDoesNotMarkAllRead(t *testing.T) {
 	seed(t, srv)
 
 	body := getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&view=tree")
-	// 新着分離でもレス3-5は新着とマークされとるで。
+	// 新着分離でもレス3-5は新着とマークされている。
 	if !strings.Contains(body, `<article class="post new" id="res3"`) {
 		t.Fatal("tree view should still mark posts after the read position as new")
 	}
@@ -174,8 +174,8 @@ func TestHandleThreadViewTreeDoesNotMarkAllRead(t *testing.T) {
 		t.Fatalf("after tree view: read/now/count/unread = %d/%d/%d/%d, want 2/2/5/3", read, now, count, unread)
 	}
 
-	// 同じ seed 状態からの通常表示や：確立済みの v1 の
-	// 書き戻しでスレは末尾まで既読になるんや。
+	// 同じ seed 状態からの通常表示：確立済みの v1 の
+	// 書き戻しでスレは末尾まで既読になる。
 	st2 := openAppTestStore(t)
 	t.Cleanup(func() { _ = st2.Close() })
 	srv2 := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st2)
@@ -188,14 +188,14 @@ func TestHandleThreadViewTreeDoesNotMarkAllRead(t *testing.T) {
 	}
 }
 
-// 回帰や：ツリー表示に切り替えても、最初の未読レスに
-// 着地せなあかんのや。通常表示やででスレを開いたら読み位置は
-// 末尾まで書き戻されるから、ツリー表示が要求される頃には
-// サーバーは保存位置から未読の先頭を導出できへんのや — せやから
-// トグルリンクがそれを #resN フラグメントとして運ぶんや。ブラウザ自身の
-// アンカージャンプが残りをやるで。ツリー表示を直接開いた時（読み位置は
-// 無事なやつ）は、通常のジャンプスクリプト経由で同じターゲットを
-// 使うんや。
+// 回帰：ツリー表示に切り替えても、最初の未読レスに
+// 着地しなければならない。通常表示でスレを開くと読み位置は
+// 末尾まで書き戻されるため、ツリー表示が要求される頃には
+// サーバーは保存位置から未読の先頭を導出できない — そのため
+// トグルリンクがそれを #resN フラグメントとして運ぶ。ブラウザ自身の
+// アンカージャンプが残りを処理する。ツリー表示を直接開いた時（読み位置は
+// 無事なもの）は、通常のジャンプスクリプト経由で同じターゲットを
+// 使う。
 func TestHandleThreadViewTreeJumpToUnreadHead(t *testing.T) {
 	newSrv := func(t *testing.T) *Server {
 		t.Helper()
@@ -203,13 +203,13 @@ func TestHandleThreadViewTreeJumpToUnreadHead(t *testing.T) {
 		t.Cleanup(func() { _ = st.Close() })
 		srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 		srv.dat = stubDatFetcher{result: treeDatResult()}
-		seedViewerThread(t, srv) // 既読2 / レス5件や
+		seedViewerThread(t, srv) // 既読2 / レス5件
 		return srv
 	}
 
-	// ツリー表示を直接開くやつや：ジャンプスクリプトは最初の
-	// 未読レス（res3）をターゲットにするで。通常表示やでと全く一緒や。対象
-	// 要素はツリー順の中に存在するんや。
+	// ツリー表示を直接開く場合：ジャンプスクリプトは最初の
+	// 未読レス（res3）をターゲットにする。通常表示と全く同じ。対象
+	// 要素はツリー順の中に存在する。
 	srv := newSrv(t)
 	body := getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&view=tree")
 	if !strings.Contains(body, "getElementById('res3')") {
@@ -218,18 +218,18 @@ func TestHandleThreadViewTreeJumpToUnreadHead(t *testing.T) {
 	if !strings.Contains(body, `id="res3"`) {
 		t.Fatal("tree view should contain the jump target element res3")
 	}
-	// 通常表示やでへのトグル（フローティングバーのやつ）も
-	// 同じフラグメントを運ぶで。せやからその方向の切り替えでも
-	// 位置は生き残るんや。
+	// 「通常表示やで」へのトグル（フローティングバーのもの）も
+	// 同じフラグメントを運ぶ。そのためその方向の切り替えでも
+	// 位置は生き残る。
 	normalToggle := regexp.MustCompile(`href="/thread\?url=[^"]*#res3">通常表示やで</a>`)
 	if got := len(normalToggle.FindAllString(body, -1)); got != 1 {
 		t.Fatalf("tree view should carry the unread head in the normal-view toggle, found %d", got)
 	}
 
-	// 報告されたフローや：通常表示やでで開いて（読み位置が消費される）、
-	// そのあとトグルで切り替えるんや。トグルリンク
-	// （フローティングバーのやつ）は未読の先頭をフラグメントとして
-	// 運ばなあかんのや。ツリー表示が res3 で開くように。先頭やないで。
+	// 報告されたフロー：通常表示で開いて（読み位置が消費される）、
+	// そのあとトグルで切り替える。トグルリンク
+	// （フローティングバーのもの）は未読の先頭をフラグメントとして
+	// 運ばなければならない。ツリー表示が res3 で開くように。先頭ではない。
 	srv = newSrv(t)
 	body = getThreadView(t, srv, "/thread?url="+viewerThreadURL)
 	if !strings.Contains(body, "getElementById('res3')") {
@@ -238,13 +238,13 @@ func TestHandleThreadViewTreeJumpToUnreadHead(t *testing.T) {
 	if got := strings.Count(body, "view=tree#res3"); got != 1 {
 		t.Fatalf("normal view should carry the unread head in its tree toggle, found %d of view=tree#res3", got)
 	}
-	// トグルを辿るやつや：読み位置はもう消費済みやから、
-	// ツリーページは未読の先頭をもう導出できへんのや — スレは今や
-	// 全部既読として読めて、ページは代わりに全部既読の着地
-	// （res5）を導出するんや。トグルは #res3 フラグメント付きで届いて、
-	// ジャンプスクリプトはフラグメントでガードされとるから、
-	// ブラウザはそれでも res3 に着地するで。フラグメントの対象は
-	// ツリーページに存在せなあかんのや。
+	// トグルを辿る場合：読み位置はもう消費済みのため、
+	// ツリーページは未読の先頭をもう導出できない — スレは今や
+	// 全部既読として読め、ページは代わりに全部既読の着地
+	// （res5）を導出する。トグルは #res3 フラグメント付きで届き、
+	// ジャンプスクリプトはフラグメントでガードされているため、
+	// ブラウザはそれでも res3 に着地する。フラグメントの対象は
+	// ツリーページに存在しなければならない。
 	body = getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&view=tree")
 	if strings.Contains(body, "getElementById('res3')") {
 		t.Fatal("tree view after the normal view consumed the read position should not target the unread head (res3)")
@@ -259,10 +259,10 @@ func TestHandleThreadViewTreeJumpToUnreadHead(t *testing.T) {
 		t.Fatal("tree view should contain the fragment target element res3")
 	}
 
-	// 全部既読（未読レスなし）や：両ビューとも今は先頭やなく
-	// 最後のレス（res5）に着地するで。トグルはその着地を
-	// フラグメントとして運ぶんや。（置き換わった期待や：昔は全部既読スレには
-	// ジャンプ自体が一切ない、と主張しとったんや。）
+	// 全部既読（未読レスなし）：両ビューとも今は先頭ではなく
+	// 最後のレス（res5）に着地する。トグルはその着地を
+	// フラグメントとして運ぶ。（置き換わった期待：昔は全部既読スレには
+	// ジャンプ自体が一切ない、と主張していた。）
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
 	srv = New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
@@ -294,18 +294,18 @@ func TestHandleThreadViewTreeJumpToUnreadHead(t *testing.T) {
 	}
 }
 
-// 初期着地には3つの分岐があるで。両ビュー共通や：
-//   - 未読レスが残っとる時：最初の未読レスに着地するで；
-//   - 全部既読：最後のレスに着地するで（専ブラ風や）；
-//   - 初回オープン（Read = 0）：ジャンプなしや — 初回読みは
-//     先頭から始まるし、「全部既読」扱いにはならへんのや。
+// 初期着地には3つの分岐がある。両ビュー共通：
+//   - 未読レスが残っている時：最初の未読レスに着地する；
+//   - 全部既読：最後のレスに着地する（専ブラ風）；
+//   - 初回オープン（Read = 0）：ジャンプなし — 初回読みは
+//     先頭から始まり、「全部既読」扱いにはならない。
 func TestHandleThreadViewJumpLanding(t *testing.T) {
 	newSrv := func(t *testing.T, read, now, count int) *Server {
 		t.Helper()
 		st := openAppTestStore(t)
 		t.Cleanup(func() { _ = st.Close() })
 		srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
-		srv.dat = stubDatFetcher{result: treeDatResult()} // レス5件や
+		srv.dat = stubDatFetcher{result: treeDatResult()} // レス5件
 		req := syncxml.Request{
 			SyncNumber: 0,
 			Entities: syncxml.RequestItems{Threads: []syncxml.RequestThread{
@@ -320,9 +320,9 @@ func TestHandleThreadViewJumpLanding(t *testing.T) {
 	}
 	targets := []string{"/thread?url=" + viewerThreadURL, "/thread?url=" + viewerThreadURL + "&view=tree"}
 
-	// 全部既読や：両ビューとも最後のレス（res5）へジャンプするで。対象
+	// 全部既読：両ビューとも最後のレス（res5）へジャンプする。対象
 	// 要素は存在して、モードトグルは同じ着地をフラグメントとして
-	// 運ぶんや。
+	// 運ぶ。
 	for _, target := range targets {
 		body := getThreadView(t, newSrv(t, 5, 5, 5), target)
 		if !strings.Contains(body, "getElementById('res5')") {
@@ -343,8 +343,8 @@ func TestHandleThreadViewJumpLanding(t *testing.T) {
 		}
 	}
 
-	// 未読レスが残っとる時や：両ビューとも最初の
-	// 未読レス（res3）への着地は変わらへんのや。
+	// 未読レスが残っている時：両ビューとも最初の
+	// 未読レス（res3）への着地は変わらない。
 	for _, target := range targets {
 		body := getThreadView(t, newSrv(t, 2, 2, 5), target)
 		if !strings.Contains(body, "getElementById('res3')") {
@@ -352,8 +352,8 @@ func TestHandleThreadViewJumpLanding(t *testing.T) {
 		}
 	}
 
-	// 初回オープン（Read = 0）や：どっちのビューもジャンプを出さへんし、
-	// トグルはフラグメントを運ばへんのや — スレは先頭から読まれるで。
+	// 初回オープン（Read = 0）：どちらのビューもジャンプを出さず、
+	// トグルはフラグメントを運ばない — スレは先頭から読まれる。
 	treeToggleFrag := regexp.MustCompile(`view=tree#res\d+`)
 	normalToggleFrag := regexp.MustCompile(`#res\d+">通常表示`)
 	for _, target := range targets {
@@ -381,24 +381,24 @@ func seedViewerThreadRead(t *testing.T, srv *Server, read, count int64) {
 	}
 }
 
-// ツリー表示での新着の ChMate 並びや：既読部分は
-// ツリーのままや。新着レスは自前のフォレストとしてそのあとに続くで —
-// 別の新着レスにアンカーした新着レスは、その実在レスの下にネストするんや
-// （コピーなしや：対象はもうブロックの中におるから、コピーを出したら
-// 2回出てしまうで）。一方、既読レスにアンカーした新着レスは、
+// ツリー表示での新着の ChMate 並び：既読部分は
+// ツリーのまま。新着レスは自前のフォレストとしてそのあとに続く —
+// 別の新着レスにアンカーした新着レスは、その実在レスの下にネストする
+// （コピーなし：対象はもうブロックの中にいるため、コピーを出すと
+// 2回出てしまう）。一方、既読レスにアンカーした新着レスは、
 // アンカー対象のグレーコピーを自分の直前に、自分の1段上に
-// 運ぶルートになるんや。フィクスチャ
+// 運ぶルートになる。フィクスチャ
 // （Read=3）：1 がルート、2 →1、3 →2 が既読；4 →1（既読ターゲット）、
-// 5（アンカーなし）、6 →5（新着ターゲット）、7 →99（存在せえへん）が新着や。
+// 5（アンカーなし）、6 →5（新着ターゲット）、7 →99（存在しない）が新着。
 func chmateTreeDatResult() *dat.Result {
 	bodies := []string{
 		"root post body",             // 1
 		"&gt;&gt;1 read reply",       // 2 → 1
 		"&gt;&gt;2 read nested",      // 3 → 2
-		"&gt;&gt;1 new reply",        // 4 → 1（既読ターゲットや）
-		"plain new post",             // 5（アンカーなしや）
-		"&gt;&gt;5 new reply to new", // 6 → 5（新着ターゲットや）
-		"&gt;&gt;99 lost anchor",     // 7 → 存在せえへんやつや
+		"&gt;&gt;1 new reply",        // 4 → 1（既読ターゲット）
+		"plain new post",             // 5（アンカーなし）
+		"&gt;&gt;5 new reply to new", // 6 → 5（新着ターゲット）
+		"&gt;&gt;99 lost anchor",     // 7 → 存在しないもの
 	}
 	posts := make([]dat.Post, 0, len(bodies))
 	for i, body := range bodies {
@@ -429,14 +429,14 @@ func TestHandleThreadViewTreeNewArrivalsChMateStyle(t *testing.T) {
 
 	body := getThreadView(t, newSrv(t), "/thread?url="+viewerThreadURL+"&view=tree")
 
-	// 実在レスはこの順序で出るで：既読ツリー 1, 2, 3
-	// （その深さ付きで）、そのあと新フォレスト 4, 5, 6, 7 や。アンカー
-	// 対象（1）が既読部分におる新着レス4だけが文脈コピーを運んで、
-	// その1段下にぶら下がるんや。新着レス6はフォレストの中で
-	// 実在の対象5の下にネストするから、コピーなしで深さ1に
-	// 座るんや。新着レス5（アンカー
-	// なし）と7（存在せえへんレスへのアンカー）は素の
-	// ルートで、深さ0やで。
+	// 実在レスはこの順序で出る：既読ツリー 1, 2, 3
+	// （その深さ付きで）、そのあと新フォレスト 4, 5, 6, 7。アンカー
+	// 対象（1）が既読部分にある新着レス4だけが文脈コピーを運んで、
+	// その1段下にぶら下がる。新着レス6はフォレストの中で
+	// 実在の対象5の下にネストするため、コピーなしで深さ1に
+	// 置かれる。新着レス5（アンカー
+	// なし）と7（存在しないレスへのアンカー）は素の
+	// ルートで、深さ0。
 	resOrder(t, body, "res1", "res2", "res3", "res4", "res5", "res6", "res7")
 	if !strings.Contains(body, `id="res3" data-depth="2"`) {
 		t.Fatal("the read part keeps its tree depths (res3 at data-depth=2)")
@@ -453,11 +453,11 @@ func TestHandleThreadViewTreeNewArrivalsChMateStyle(t *testing.T) {
 		}
 	}
 
-	// 文脈コピーはちょうど1つだけや：新着レス4用のレス1や。レス6の
-	// 対象（5）は新着やから、コピーはあらへん。レス7のアンカーは
-	// 存在するレスを名指ししとらんから、それもあらへんのや。コピーは
-	// 新着マークされへんし id も持たへん。せやから実在レスの id は全部
-	// ちょうど1回だけ出るんや。
+	// 文脈コピーはちょうど1つだけ：新着レス4用のレス1。レス6の
+	// 対象（5）は新着なので、コピーはない。レス7のアンカーは
+	// 存在するレスを名指ししていないため、それもない。コピーは
+	// 新着マークされず id も持たない。そのため実在レスの id はすべて
+	// ちょうど1回だけ出る。
 	if got := strings.Count(body, `<article class="post context" data-depth="0">`); got != 1 {
 		t.Fatalf("context copies = %d, want 1 (post 1 for new post 4 only)", got)
 	}
@@ -469,10 +469,10 @@ func TestHandleThreadViewTreeNewArrivalsChMateStyle(t *testing.T) {
 			t.Fatalf(`id=%q appears %d times, want exactly 1`, id, got)
 		}
 	}
-	// コピーは対象の本文を見せるで：レス1の本文は2回出るんや
-	// （実在レスとコピーや）。全ての新着レスの本文はちょうど1回だけ
-	// 出るんや — 連続した新着レスの並びの中で、実在としても
-	// グレーコピーとしても両方出るもんはあらへんのや。
+	// コピーは対象の本文を見せる：レス1の本文は2回出る
+	// （実在レスとコピー）。全ての新着レスの本文はちょうど1回だけ
+	// 出る — 連続した新着レスの並びの中で、実在としても
+	// グレーコピーとしても両方出るものはない。
 	if got := strings.Count(body, "root post body"); got != 2 {
 		t.Fatalf(`"root post body" appears %d times, want 2 (res1 and its copy)`, got)
 	}
@@ -482,7 +482,7 @@ func TestHandleThreadViewTreeNewArrivalsChMateStyle(t *testing.T) {
 	if got := strings.Count(body, "new reply to new"); got != 1 {
 		t.Fatalf(`"new reply to new" appears %d times, want 1 (res6 only)`, got)
 	}
-	// 配置や：コピーは res3 と res4 の間に座るで。
+	// 配置：コピーは res3 と res4 の間に置かれる。
 	copyIdx := strings.Index(body, `class="post context"`)
 	if idx := strings.Index(body, `id="res3"`); copyIdx < idx {
 		t.Fatal("the context copy should follow the read tree (after res3)")
@@ -490,19 +490,19 @@ func TestHandleThreadViewTreeNewArrivalsChMateStyle(t *testing.T) {
 	if idx := strings.Index(body, `id="res4"`); copyIdx > idx {
 		t.Fatal("the context copy should directly precede its new post (res4)")
 	}
-	// コピーは表示済みレス追跡の外におるで：スクリプトは相変わらず
-	// res id で article を選ぶんや。コピーはそれを
-	// 持っとらんからな。
+	// コピーは表示済みレス追跡の外にある：スクリプトは相変わらず
+	// res id で article を選ぶ。コピーはそれを
+	// 持っていないため。
 	if !strings.Contains(body, `querySelectorAll('article.post[id^="res"]')`) {
 		t.Fatal("tree view should keep the id-based displayed-posts tracker")
 	}
-	// 撤去された新着ナビはツリー表示でもあらへんのや。
+	// 撤去された新着ナビはツリー表示でもない。
 	if strings.Contains(body, "前回読んだ場所") || strings.Contains(body, "新着の先頭へ") {
 		t.Fatal("tree view should not contain the removed new-arrival nav")
 	}
 
-	// 同じスレの通常表示やでは、その並びでは触られへんのや：
-	// 時系列で、コピーなしで、各本文は1回だけやで。
+	// 同じスレの通常表示では、その並びは触れられない：
+	// 時系列で、コピーなしで、各本文は1回だけ。
 	body = getThreadView(t, newSrv(t), "/thread?url="+viewerThreadURL)
 	resOrder(t, body, "res1", "res2", "res3", "res4", "res5", "res6", "res7")
 	if strings.Contains(body, "post context") {
@@ -516,21 +516,21 @@ func TestHandleThreadViewTreeNewArrivalsChMateStyle(t *testing.T) {
 	}
 }
 
-// 深さにおける新着フォレストや：新着レス同士のチェーンは
-// ネストし続けるし、文脈コピーがルートに与える1段シフトは、
-// ルートだけやなくルートのサブツリー全体に効くんや。
+// 深さにおける新着フォレスト：新着レス同士のチェーンは
+// ネストし続け、文脈コピーがルートに与える1段シフトは、
+// ルートだけでなくルートのサブツリー全体に効く。
 // フィクスチャ（Read=2）：1、2 →1 が既読；新着レスは
 // 3 →2（既読ターゲット：コピー付きルート、シフト済み）、4 →3 と 5 →4
 // （シフトしたチェーン）、6（アンカーなし：素のルート）と 7 →6
-// （素のルートの下にネスト、シフトなし）や。
+// （素のルートの下にネスト、シフトなし）。
 func forestTreeDatResult() *dat.Result {
 	bodies := []string{
 		"forest read root",       // 1
 		"&gt;&gt;1 read reply",   // 2 → 1
-		"&gt;&gt;2 chain head",   // 3 → 2（既読ターゲットや）
+		"&gt;&gt;2 chain head",   // 3 → 2（既読ターゲット）
 		"&gt;&gt;3 chain middle", // 4 → 3
 		"&gt;&gt;4 chain tail",   // 5 → 4
-		"forest plain root",      // 6（アンカーなしや）
+		"forest plain root",      // 6（アンカーなし）
 		"&gt;&gt;6 plain child",  // 7 → 6
 	}
 	posts := make([]dat.Post, 0, len(bodies))
@@ -558,19 +558,19 @@ func TestHandleThreadViewTreeNewForestChains(t *testing.T) {
 
 	body := getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&view=tree")
 
-	// 既読ツリー（1, 2）、そのあとフォレストや：2 のコピー、
+	// 既読ツリー（1, 2）、そのあとフォレスト：2 のコピー、
 	// シフトしたチェーン 3, 4, 5、そのあと素のルート6と
-	// その子の 7 や。実在レスは全部ちょうど1回だけ出るんや。
+	// その子の 7。実在レスは全部ちょうど1回だけ出る。
 	resOrder(t, body, "res1", "res2", "res3", "res4", "res5", "res6", "res7")
 	for _, id := range []string{"res1", "res2", "res3", "res4", "res5", "res6", "res7"} {
 		if got := strings.Count(body, `id="`+id+`"`); got != 1 {
 			t.Fatalf(`id=%q appears %d times, want exactly 1`, id, got)
 		}
 	}
-	// 既読アンカーのルート（3）はコピーの1段下にぶら下がって、
-	// シフトはサブツリーに通るで：4 と
-	// 5 は深さ2と3に座るんや。フォレストでの深さ（1と2）より
-	// 1段深いで。
+	// 既読アンカーのルート（3）はコピーの1段下にぶら下がり、
+	// シフトはサブツリーに通る：4 と
+	// 5 は深さ2と3に置かれる。フォレストでの深さ（1と2）より
+	// 1段深い。
 	if !strings.Contains(body, `id="res3" data-depth="1"`) {
 		t.Fatal("the read-anchored root should hang under its copy (res3 at data-depth=1)")
 	}
@@ -580,17 +580,17 @@ func TestHandleThreadViewTreeNewForestChains(t *testing.T) {
 	if !strings.Contains(body, `id="res5" data-depth="3"`) {
 		t.Fatal("the shift should carry into the subtree (res5 at data-depth=3)")
 	}
-	// 素のルートとその子はフォレストの深さを保つで：
-	// コピーなし、シフトなしや。
+	// 素のルートとその子はフォレストの深さを保つ：
+	// コピーなし、シフトなし。
 	if !strings.Contains(body, `id="res6" data-depth="0"`) {
 		t.Fatal("a new root without an anchor stays at depth 0 (res6)")
 	}
 	if !strings.Contains(body, `id="res7" data-depth="1"`) {
 		t.Fatal("a new post nested under a plain new root keeps its forest depth (res7 at data-depth=1)")
 	}
-	// 文脈コピーはちょうど1つだけや（レス3用のレス2）。res3 の
-	// 直前に置かれるで。せやからレス2の本文は2回出て、
-	// 他の本文は全部1回だけ出るんや。
+	// 文脈コピーはちょうど1つだけ（レス3用のレス2）。res3 の
+	// 直前に置かれる。そのためレス2の本文は2回出て、
+	// 他の本文は全部1回だけ出る。
 	if got := strings.Count(body, `<article class="post context" data-depth="0">`); got != 1 {
 		t.Fatalf("context copies = %d, want 1 (post 2 for new post 3)", got)
 	}
@@ -611,11 +611,11 @@ func TestHandleThreadViewTreeNewForestChains(t *testing.T) {
 	}
 }
 
-// 既読境界で分けるもんがあらへん時 — 初回読み（Read=0、全レス
+// 既読境界で分けるものがない時 — 初回読み（Read=0、全レス
 // 新着マーク付き）か全部既読スレ — は、ツリー表示は全レスに
-// 対する素の単一ツリーのままやで。
-// ChMate 並びが来る前と全く一緒や：レス4はまた 2 の下に
-// ネストして、文脈コピーは出えへんのや。
+// 対する素の単一ツリーのまま。
+// ChMate 並びが来る前と全く同じ：レス4はまた 2 の下に
+// ネストして、文脈コピーは出ない。
 func TestHandleThreadViewTreePlainWithoutNewArrivals(t *testing.T) {
 	for _, read := range []int64{0, 5} {
 		st := openAppTestStore(t)
@@ -648,7 +648,7 @@ func TestHandleThreadViewNormalModeUnaffected(t *testing.T) {
 
 	body := getThreadView(t, srv, "/thread?url="+viewerThreadURL)
 
-	// 時系列順で、ツリーの字下げなしで、トグルは出るで。
+	// 時系列順で、ツリーの字下げなしで、トグルは出る。
 	resOrder(t, body, "res1", "res2", "res3", "res4", "res5")
 	if strings.Contains(body, `id="res4" data-depth="2"`) {
 		t.Fatal("normal view must not carry tree depths")

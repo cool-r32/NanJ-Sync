@@ -35,7 +35,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 		}
 
 		// Archived・Full: oyster 取得かつ 1000 件なら両バナーが出る。
-		// どちらも D やから notice notice-state になる。
+		// どちらも D なので notice notice-state になる。
 		t.Run("archived_and_full", func(t *testing.T) {
 			result := datResultWithPosts(1000)
 			result.Source = dat.SourceOyster
@@ -65,7 +65,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 			}
 		})
 
-		// Message: E やから notice のまま、id="thread-message" を保つ。
+		// Message: E なので notice のまま、id="thread-message" を保つ。
 		t.Run("message", func(t *testing.T) {
 			srv := newViewerServer(t, sampleDatResult())
 			body := getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&message="+neturl.QueryEscape("NGルールを追加できへんかったわ"))
@@ -77,7 +77,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 			}
 		})
 
-		// Filter・NG 件数: どちらも D やから notice notice-state。
+		// Filter・NG 件数: どちらも D なので notice notice-state。
 		// 抽出＋NG の組み合わせ（viewer_ng_test.go と同じ形）で
 		// 両バナーを同時に出す。
 		t.Run("filter_and_ng", func(t *testing.T) {
@@ -210,7 +210,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 	})
 
 	// メニュー（menu.go）分。§2.3 のメニューの行：
-	// 取得失敗表示は D やから、別クラス .menu-failed をやめて
+	// 取得失敗表示は D なので、別クラス .menu-failed をやめて
 	// notice notice-state にする（消去スクリプトは付けない）。
 	// 取得失敗の起こし方は menu_test.go の
 	// TestHandleMenuPageOneMenuFailed のパターンに従う
@@ -244,7 +244,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 	})
 
 	// スレ立て（newthread.go）分。§2.3 のスレ立ての行：
-	// 確認画面の説明は D やから notice notice-state にする。
+	// 確認画面の説明は D なので notice notice-state にする。
 	// エラー再表示（.notice.warn）は D の中でも変えない
 	// （フォームの再表示とセットで残るべきため）。
 	// 描画は newthread_test.go のパターンに従う
@@ -352,7 +352,7 @@ func TestNoticeStateVsTransient(t *testing.T) {
 
 // TestFailureRedirectsUseErrorParam（§2.3・セルフレビュー m-2 の対処）:
 // 失敗文言が実際にハンドラから ?error= でリダイレクトされることを
-// 確かめる。描画側（?error= を .notice-state で描く）だけやなく、
+// 確かめる。描画側（?error= を .notice-state で描く）だけでなく、
 // POST ハンドラの振り分け自体を検証する。成功側が ?message= の
 // ままであることもあわせて確かめる。
 func TestFailureRedirectsUseErrorParam(t *testing.T) {

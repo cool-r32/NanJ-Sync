@@ -11,14 +11,14 @@ import (
 	"github.com/romtenma/monasync/pkg/config"
 )
 
-// 表示モードはちょうど1つだけや。default-view 設定に保持されとる
-// （設定やん → 既定の表示や）。明示的な ?view= なしで開いたスレは
-// 保存済み設定に従うで。スレページの「通常表示やで / ツリー表示やで」トグルは
-// ビューごとの切り替えやないんや：設定そのものを書き換えるから、他の
-// 全スレが同じ開き方になるんや。設定やんのフォームも同じ値を
-// 編集するで。デフォルトは通常表示やでやから、
-// 設定が保存されとらん時は
-// 何も変わらへんのや。
+// 表示モードはちょうど1つだけ。default-view 設定に保持されている
+// （設定画面 → 既定の表示）。明示的な ?view= なしで開いたスレは
+// 保存済み設定に従う。スレページの「通常表示やで / ツリー表示やで」トグルは
+// ビューごとの切り替えではない：設定そのものを書き換えるため、他の
+// 全スレも同じ開き方になる。設定画面のフォームも同じ値を
+// 編集する。デフォルトは「通常表示やで」なので、
+// 設定が保存されていない時は
+// 何も変わらない。
 func TestHandleThreadViewDefaultViewSetting(t *testing.T) {
 	newSrv := func(t *testing.T, setDefault bool, defaultTree bool) *Server {
 		t.Helper()
@@ -26,7 +26,7 @@ func TestHandleThreadViewDefaultViewSetting(t *testing.T) {
 		t.Cleanup(func() { _ = st.Close() })
 		srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 		srv.dat = stubDatFetcher{result: treeDatResult()}
-		seedViewerThread(t, srv) // 既読2 / レス5件や
+		seedViewerThread(t, srv) // 既読2 / レス5件
 		if setDefault {
 			if err := st.SetDefaultViewTree(context.Background(), "user", defaultTree); err != nil {
 				t.Fatalf("SetDefaultViewTree: %v", err)
@@ -52,10 +52,10 @@ func TestHandleThreadViewDefaultViewSetting(t *testing.T) {
 	}
 	assertTree := func(t *testing.T, body string) {
 		t.Helper()
-		// 既読2やとツリー表示やでは、既読部分がツリーで出るで
-		// （res2 が res1 の下にネスト）し、そのあとの新着は自前のブロックに
-		// 出るんや。せやから id の並びは res1..res5 になって、
-		// ツリーマーカーは既読部分の深さになるんや。
+		// 既読2だと「ツリー表示やで」では、既読部分がツリーで表示され
+		// （res2 が res1 の下にネスト）、そのあとの新着は独立したブロックに
+		// 出る。そのため id の並びは res1..res5 になり、
+		// ツリーマーカーは既読部分の深さになる。
 		resOrder(t, body, "res1", "res2", "res3", "res4", "res5")
 		if !strings.Contains(body, `id="res2" data-depth="1"`) {
 			t.Fatal("expected the tree view (res2 nested at data-depth=1 in the read tree)")
@@ -69,27 +69,27 @@ func TestHandleThreadViewDefaultViewSetting(t *testing.T) {
 		}
 	}
 
-	// 設定が保存されとらへん時や：素で開いたら通常表示やでや。v1 の
-	// 書き戻し付きで、設定が存在する前と全く一緒やで。
+	// 設定が保存されていない時：素で開くと「通常表示やで」。v1 の
+	// 書き戻し付きで、設定が存在する前と全く同じ。
 	srv := newSrv(t, false, false)
 	assertNormal(t, getThreadView(t, srv, "/thread?url="+viewerThreadURL))
 	if read, now, count := readState(t, srv); read != 5 || now != 5 || count != 5 {
 		t.Fatalf("no setting, plain open: read/now/count = %d/%d/%d, want 5/5/5", read, now, count)
 	}
 
-	// デフォルト = ツリー や：素で開いたらツリー表示やでや。ツリーの
-	// 書き戻し範囲が効くで（読み位置は保持、Count は更新）。
-	// ?view= が与えられとらんくても一緒やで。
+	// デフォルト = ツリー：素で開くと「ツリー表示やで」。ツリーの
+	// 書き戻し範囲が効く（読み位置は保持、Count は更新）。
+	// ?view= が与えられていなくても同じ。
 	srv = newSrv(t, true, true)
 	assertTree(t, getThreadView(t, srv, "/thread?url="+viewerThreadURL))
 	if read, now, count := readState(t, srv); read != 2 || now != 2 || count != 5 {
 		t.Fatalf("default tree, plain open: read/now/count = %d/%d/%d, want 2/2/5", read, now, count)
 	}
 
-	// デフォルト = ツリー + 明示的な ?view=normal や：このビューは
-	// 通常表示やでや（通常の順序、フル書き戻し）。それとトグルが
-	// 保存済み設定を通常に書き換えるんや — モードは全体であって、
-	// ビューごとやないで。
+	// デフォルト = ツリー + 明示的な ?view=normal：このビューは
+	// 「通常表示やで」（通常の順序、フル書き戻し）。さらにトグルが
+	// 保存済み設定を通常に書き換える — モードは全体であって、
+	// ビューごとではない。
 	srv = newSrv(t, true, true)
 	assertNormal(t, getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&view=normal"))
 	if read, now, count := readState(t, srv); read != 5 || now != 5 || count != 5 {
@@ -99,25 +99,25 @@ func TestHandleThreadViewDefaultViewSetting(t *testing.T) {
 		t.Fatal("explicit ?view=normal must store normal as the global mode")
 	}
 
-	// デフォルト = ツリー + 明示的な ?view=tree や：前と一緒でツリーやし、
-	// 設定はツリーのままやで。
+	// デフォルト = ツリー + 明示的な ?view=tree：前と同じくツリーであり、
+	// 設定はツリーのまま。
 	srv = newSrv(t, true, true)
 	assertTree(t, getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&view=tree"))
 	if !storedTree(t, srv) {
 		t.Fatal("explicit ?view=tree must keep the global mode at tree")
 	}
 
-	// デフォルト = 通常（保存済み）+ 明示的な ?view=tree や：ビューは
-	// ツリーになって、トグルがツリーを全体モードとして保存するんや。
+	// デフォルト = 通常（保存済み）+ 明示的な ?view=tree：ビューは
+	// ツリーになり、トグルがツリーを全体モードとして保存する。
 	srv = newSrv(t, true, false)
 	assertTree(t, getThreadView(t, srv, "/thread?url="+viewerThreadURL+"&view=tree"))
 	if !storedTree(t, srv) {
 		t.Fatal("explicit ?view=tree must store tree as the global mode")
 	}
 
-	// デフォルト = ツリー や：通常表示やでへのトグルには明示的な
-	// view=normal が付くで。それを辿ったら通常表示やでが描かれるんや
-	// （トグルのルールで、全体には通常が保存されるで）。
+	// デフォルト = ツリー：「通常表示やで」へのトグルには明示的な
+	// view=normal が付く。それを辿ると「通常表示やで」が描画される
+	// （トグルのルールにより、全体には通常が保存される）。
 	srv = newSrv(t, true, true)
 	body := getThreadView(t, srv, "/thread?url="+viewerThreadURL)
 	if !strings.Contains(body, "&view=normal") {
@@ -129,18 +129,18 @@ func TestHandleThreadViewDefaultViewSetting(t *testing.T) {
 	}
 }
 
-// あるスレでビューをトグルしたら、モードは全体に保存されるんや：
-// そのあと ?view= なしで開いた別のスレもそれに従うで。トグルした
-// モードの書き戻し範囲付きや。戻したら通常表示やでが
-// 全体に戻るんや。設定やんのページには
-// 同じ保存値が出るで。
+// あるスレでビューをトグルすると、モードは全体に保存される：
+// そのあと ?view= なしで開いた別のスレもそれに従う。トグルした
+// モードの書き戻し範囲付き。戻すと「通常表示やで」が
+// 全体に戻る。設定画面には
+// 同じ保存値が出る。
 func TestHandleThreadViewToggleStoresGlobalMode(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
 
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 	srv.dat = stubDatFetcher{result: sampleDatResult()}
-	seedNeighborThreads(t, srv) // B: 既読1 / 4件、C: 既読0 / 3件 や
+	seedNeighborThreads(t, srv) // B: 既読1 / 4件、C: 既読0 / 3件
 
 	storedTree := func() bool {
 		t.Helper()
@@ -167,15 +167,15 @@ func TestHandleThreadViewToggleStoresGlobalMode(t *testing.T) {
 		t.Fatal("the global mode must start as normal (no setting stored)")
 	}
 
-	// スレ B でツリーへトグルするで。
+	// スレ B でツリーへトグルする。
 	assertTreePage(t, getThreadView(t, srv, "/thread?url="+url.QueryEscape(neighborThreadB)+"&view=tree"))
 	if !storedTree() {
 		t.Fatal("toggling to tree on B must store tree as the global mode")
 	}
 
-	// ?view= なしで開いたスレ C は保存済みモードに従うんや：
-	// ツリー表示やでになって、ツリーの書き戻し範囲が効くで（読み位置は
-	// 保持されて、Count だけ取ってきた総数に更新されるんや）。
+	// ?view= なしで開いたスレ C は保存済みモードに従う：
+	// 「ツリー表示やで」になり、ツリーの書き戻し範囲が効く（読み位置は
+	// 保持され、Count だけ取得した総数に更新される）。
 	assertTreePage(t, openThread(t, srv, neighborThreadC))
 	record, found, err := st.GetThread(context.Background(), "user", neighborThreadC)
 	if err != nil || !found {
@@ -185,7 +185,7 @@ func TestHandleThreadViewToggleStoresGlobalMode(t *testing.T) {
 		t.Fatalf("C after tree open: read/now/count = %d/%d/%d, want 0/0/5", record.Read, record.Now, record.Count)
 	}
 
-	// 設定やんのページには同じ保存値が出るで。
+	// 設定画面には同じ保存値が出る。
 	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
 	attachDefaultSession(t, srv, req)
 	rec := httptest.NewRecorder()
@@ -197,8 +197,8 @@ func TestHandleThreadViewToggleStoresGlobalMode(t *testing.T) {
 		t.Fatal("settings page should render ツリー表示 as the checked default view after the toggle")
 	}
 
-	// B で通常へ戻すで：全体モードもそれに従って、C は
-	// また通常表示やでで開くんや。
+	// B で通常へ戻す：全体モードもそれに従い、C は
+	// 再び「通常表示やで」で開く。
 	assertNormalPage(t, getThreadView(t, srv, "/thread?url="+url.QueryEscape(neighborThreadB)+"&view=normal"))
 	if storedTree() {
 		t.Fatal("toggling to normal on B must store normal as the global mode")
@@ -207,10 +207,10 @@ func TestHandleThreadViewToggleStoresGlobalMode(t *testing.T) {
 }
 
 // トグルのリンクが出す正確な "tree" / "normal" 以外の ?view= 値は
-// トグルやないで：このビューを切り替えたらあかんし、全体モードを
-// 書き換えてもあかんのや。（回帰や：関係ない view パラメータが、
+// トグルではない：このビューを切り替えてはならず、全体モードを
+// 書き換えてもならない。（回帰：関係ない view パラメータが、
 // 保存済みモードを
-// 通常にリセットしてしもとったんや。）
+// 通常にリセットしてしまっていた。）
 func TestHandleThreadViewIgnoresUnknownViewValue(t *testing.T) {
 	for _, v := range []string{"garbage", "", "Tree", "TREE"} {
 		st := openAppTestStore(t)
@@ -233,11 +233,11 @@ func TestHandleThreadViewIgnoresUnknownViewValue(t *testing.T) {
 	}
 }
 
-// 隣の未読スレへ移っても、効いとる表示モードは保持されるで。
-// prev/next リンク自身には ?view= は付かへんのや：モードは全体で
-// 1つだけの設定やから、行き先のスレもそれに従うんや — 設定が
-// 設定やんのフォームから来たもんでも、前のページのトグルから
-// 来たもんでも一緒やで。
+// 隣の未読スレへ移っても、有効な表示モードは保持される。
+// prev/next リンク自身には ?view= は付かない：モードは全体で
+// 1つだけの設定なので、行き先のスレもそれに従う — 設定が
+// 設定画面のフォームから来たものでも、前のページのトグルから
+// 来たものでも同じ。
 func TestHandleThreadViewDefaultViewKeepsModeAcrossNeighbors(t *testing.T) {
 	newSrv := func(t *testing.T, defaultTree bool) *Server {
 		t.Helper()
@@ -253,9 +253,9 @@ func TestHandleThreadViewDefaultViewKeepsModeAcrossNeighbors(t *testing.T) {
 	}
 	nextLink := "/thread?url=" + url.QueryEscape(neighborThreadC)
 
-	// デフォルト = ツリー や：B の次の未読リンク（C へ）は素のスレ
-	// リンクで、それ経由で C を開いたら、保存済み設定でツリー表示やでに
-	// なるんや。
+	// デフォルト = ツリー：B の次の未読リンク（C へ）は素のスレ
+	// リンクで、それ経由で C を開くと、保存済み設定で「ツリー表示やで」に
+	// なる。
 	srv := newSrv(t, true)
 	body := openThread(t, srv, neighborThreadB)
 	if !strings.Contains(body, nextLink+`"`) && !strings.Contains(body, nextLink+`&`) {
@@ -268,7 +268,7 @@ func TestHandleThreadViewDefaultViewKeepsModeAcrossNeighbors(t *testing.T) {
 		t.Fatal("default tree: thread C should open in the tree view via the stored setting")
 	}
 
-	// デフォルト = 通常 や：同じ経路で通常表示やでが描かれるんや。
+	// デフォルト = 通常：同じ経路で「通常表示やで」が描画される。
 	srv = newSrv(t, false)
 	openThread(t, srv, neighborThreadB)
 	if body := openThread(t, srv, neighborThreadC); strings.Contains(body, `<main class="shell tree">`) {
@@ -276,8 +276,8 @@ func TestHandleThreadViewDefaultViewKeepsModeAcrossNeighbors(t *testing.T) {
 	}
 }
 
-// 設定やんのフォームはデフォルトビューを保存するで。設定やんのページには
-// 保存した選択がチェック済みラジオとして戻って描かれるんや。
+// 設定画面のフォームはデフォルトビューを保存する。設定画面には
+// 保存した選択がチェック済みラジオとして再描画される。
 func TestHandleSettingsStoresDefaultView(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })

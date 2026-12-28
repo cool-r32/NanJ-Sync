@@ -15,9 +15,9 @@ import (
 )
 
 // donguri_test.go はどんぐり警備員●セッションを、モックのログイン
-// エンドポイントとモックの bbs.cgi に対して試すんやで（WishList 12）。
-// テストは決して実際のどんぐりや 5ch には届かへんのや。ログイン URL は
-// モックのやつで、板ホストもモックのやつやで。
+// エンドポイントとモックの bbs.cgi に対して試す（WishList 12）。
+// テストは決して実際のどんぐりや 5ch には届かない。ログイン URL も
+// 板ホストもモック。
 
 const (
 	mockDonguriEmail    = "mock-guard@example.com"
@@ -25,11 +25,11 @@ const (
 )
 
 // mockDonguriLogin はどんぐりログインエンドポイントの代わりを
-// 務めるんやで。JDim ソースで確認したやり取りをモデルにしとるんや。
-// フォームフィールドは email/pass の2つだけや。成功は HTTP 302 ＋
-// Set-Cookie の acorn や。間違った認証情報は 302 以外（200 で
-// フォーム再表示を想定）や。fail は全試行を 403 にするんや。
-// noAcorn は 302 やのに acorn が無い答えにするんやで。
+// 務める。JDim ソースで確認したやり取りをモデルにしている。
+// フォームフィールドは email/pass の2つだけ。成功は HTTP 302 ＋
+// Set-Cookie の acorn。間違った認証情報は 302 以外（200 で
+// フォーム再表示を想定）。fail は全試行を 403 にする。
+// noAcorn は 302 なのに acorn が無い応答にする。
 type mockDonguriLogin struct {
 	mu       sync.Mutex
 	attempts int
@@ -62,8 +62,8 @@ func (m *mockDonguriLogin) handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if form.Get("email") != mockDonguriEmail || form.Get("pass") != mockDonguriPassword {
-		// 実際の失敗レスポンス形式は未確認や。302 以外であること
-		// だけが判定材料やから、200 でフォームを返す形にするで。
+		// 実際の失敗レスポンス形式は未確認。302 以外であること
+		// だけが判定材料のため、200 でフォームを返す形にする。
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<html><body><form method="POST" action="/login">ログイン</form></body></html>`))
 		return
@@ -87,17 +87,17 @@ func (m *mockDonguriLogin) captured() []loginRequest {
 	return append([]loginRequest{}, m.requests...)
 }
 
-// mockDonguriBBS はどんぐりテスト向けの bbs.cgi モックやで。
-// 全リクエストの Cookie ヘッダを記録するんや。メッセージ "broken"
-// には [broken_acorn] 拒否で答えて、"confirm-donguri" には確認
-// ページで答えて、それ以外は全部成功するんやで。確認の再送信
-// （ticket フィールド付き）は成功するんや。
+// mockDonguriBBS はどんぐりテスト向けの bbs.cgi モック。
+// 全リクエストの Cookie ヘッダを記録する。メッセージ "broken"
+// には [broken_acorn] 拒否で答え、"confirm-donguri" には確認
+// ページで答え、それ以外はすべて成功する。確認の再送信
+// （ticket フィールド付き）は成功する。
 type mockDonguriBBS struct {
 	mu       sync.Mutex
 	requests []capturedRequest
-	// respondAcorn が空やなかったら、全応答に Set-Cookie: acorn=…
-	// を付けるんやで。●提示への応答で acorn が返ってきても jar の
-	// 警備員○が上書きされへんことの確認用や。
+	// respondAcorn が空でなければ、全応答に Set-Cookie: acorn=…
+	// を付ける。●提示への応答で acorn が返ってきても jar の
+	// 警備員○が上書きされないことの確認用。
 	respondAcorn string
 }
 
@@ -207,14 +207,14 @@ func TestDonguriSessionAgingTriggersRelogin(t *testing.T) {
 		}
 	}
 	post()
-	// TTL（6時間）内はキャッシュが効くんやで。
+	// TTL（6時間）内はキャッシュが効く。
 	clock.advance(donguriSessionTTL - time.Minute)
 	post()
 	if got := login.attemptCount(); got != 1 {
 		t.Fatalf("login attempts = %d, want 1 within the TTL", got)
 	}
-	// TTL を過ぎたらログインし直すんやで（約24時間の期限を
-	// 踏む前や）。
+	// TTL を過ぎたらログインし直す（約24時間の期限を
+	// 踏む前）。
 	clock.advance(2 * time.Minute)
 	post()
 	if got := login.attemptCount(); got != 2 {
@@ -250,7 +250,7 @@ func TestDonguriLoginFailureDegradesAndBacksOff(t *testing.T) {
 			t.Errorf("request %d cookie = %q, want no acorn after a failed login", i, req.cookie)
 		}
 	}
-	// バックオフを過ぎたら再試行するんやで。
+	// バックオフを過ぎたら再試行する。
 	clock.advance(donguriLoginBackoff + time.Minute)
 	if _, err := service.Post(context.Background(), threadURL, "", "sage", "テスト書き込みです"); err != nil {
 		t.Fatalf("Post after backoff: %v", err)
@@ -305,7 +305,7 @@ func TestDonguriStaticAcornSkipsLogin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	// 手動ログインや: acorn 値だけ渡して、ログインは試行せんのやで。
+	// 手動ログイン: acorn 値だけ渡して、ログインは試行しない。
 	service.SetDonguri(NewDonguri(DonguriConfig{Acorn: "manual-acorn-value"}))
 	threadURL := bbsServer.URL + "/test/read.cgi/board/" + mockThreadKey + "/"
 
@@ -328,7 +328,7 @@ func TestDonguriBrokenAcornInvalidatesAndRelogins(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)}
 	donguri.now = clock.now
 
-	// 枯れた acorn で拒否されるんやで。
+	// 枯れた acorn で拒否される。
 	result, err := service.Post(context.Background(), threadURL, "", "sage", "broken")
 	if err != nil {
 		t.Fatalf("Post: %v", err)
@@ -339,8 +339,8 @@ func TestDonguriBrokenAcornInvalidatesAndRelogins(t *testing.T) {
 	if !strings.Contains(result.Message, "枯れ") {
 		t.Errorf("message = %q, want the broken-acorn wording", result.Message)
 	}
-	// 発行されたばっかりの acorn が枯れた場合は、再ログインが
-	// バックオフでペーシングされるんやで。
+	// 発行されたばかりの acorn が枯れた場合は、再ログインが
+	// バックオフでペーシングされる。
 	clock.advance(donguriLoginBackoff + time.Minute)
 	result, err = service.Post(context.Background(), threadURL, "", "sage", "テスト書き込みです")
 	if err != nil {
@@ -376,9 +376,9 @@ func TestDonguriBrokenStaticAcornStopsPresenting(t *testing.T) {
 	if result.Kind != KindError {
 		t.Fatalf("kind = %v, want error for the broken acorn", result.Kind)
 	}
-	// 手動 acorn は再ログインできへんから、提示を止めて警備員○で
-	// 書けるようにするんやで。枯れた cookie を送り続けたら
-	// エラーが続くからな。
+	// 手動 acorn は再ログインできないため、提示を止めて警備員○で
+	// 書けるようにする。枯れた cookie を送り続けると
+	// エラーが続くため。
 	result, err = service.Post(context.Background(), threadURL, "", "sage", "テスト書き込みです")
 	if err != nil {
 		t.Fatalf("Post after broken: %v", err)
@@ -507,8 +507,8 @@ func TestDonguriLoginRequestShape(t *testing.T) {
 }
 
 func TestDonguriLoginErrorsHideCredentials(t *testing.T) {
-	// 平文の非ループバック宛先へは認証情報を送らへんのやで
-	// (DONGURI_LOGIN_URL のタイプミス対策や)。
+	// 平文の非ループバック宛先へは認証情報を送らない
+	// (DONGURI_LOGIN_URL のタイプミス対策)。
 	donguri := NewDonguri(DonguriConfig{
 		Email:    mockDonguriEmail,
 		Password: mockDonguriPassword,
@@ -550,7 +550,7 @@ func TestNewDonguriIncompleteConfig(t *testing.T) {
 	if _, ok := nilDonguri.session(context.Background()); ok {
 		t.Error("nil provider must not yield a session")
 	}
-	nilDonguri.invalidate("") // panic したらあかんで
+	nilDonguri.invalidate("") // panic してはならない
 }
 
 func TestDonguriNotAppliedToJBBS(t *testing.T) {
@@ -574,8 +574,8 @@ func TestDonguriNotAppliedToJBBS(t *testing.T) {
 }
 
 // プロバイダ未設定のときは、jar の acorn（サーバー自身の警備員○の
-// 識別や）を触らへんのやで。取り下げたらレベルがリセットされて
-// まうからな。
+// 識別）を触らない。取り下げるとレベルがリセットされて
+// しまうため。
 func TestDonguriUnconfiguredKeepsGuardCookie(t *testing.T) {
 	bbs := &mockDonguriBBS{}
 	bbsServer := httptest.NewServer(http.HandlerFunc(bbs.handler))
@@ -600,10 +600,10 @@ func TestDonguriUnconfiguredKeepsGuardCookie(t *testing.T) {
 	}
 }
 
-// プロバイダ設定済みでも、ログインが失敗しとる間は jar の警備員○
-// acorn を取り下げたらあかんのやで。毎回新しい警備員○になって、
-// レベルが育たへんようになってまうからな。オプトアウト投稿でも
-// 同じや（仕込んだ警備員● acorn だけが取り下げ対象や）。
+// プロバイダ設定済みでも、ログインが失敗している間は jar の警備員○
+// acorn を取り下げてはならない。毎回新しい警備員○になり、
+// レベルが育たなくなってしまうため。オプトアウト投稿でも
+// 同じ（仕込んだ警備員● acorn だけが取り下げ対象）。
 func TestDonguriLoginFailureKeepsGuardCookie(t *testing.T) {
 	login := &mockDonguriLogin{fail: true}
 	bbs := &mockDonguriBBS{}
@@ -630,12 +630,12 @@ func TestDonguriLoginFailureKeepsGuardCookie(t *testing.T) {
 	}
 }
 
-// --- acorn 注入方式の回帰テストやで（WishList 12 二周目レビュー） ---
+// --- acorn 注入方式の回帰テスト（WishList 12 二周目レビュー） ---
 //
-// 旧方式は警備員●の acorn を jar へ仕込んどったから、再起動後の
+// 旧方式は警備員●の acorn を jar へ仕込んでいたため、再起動後の
 // オプトアウト投稿でも●が送られ、オプトイン1回で jar の警備員○の
-// 識別が消えとったんや。今はリクエストごとに Cookie ヘッダへ注入
-// するだけやから、jar の○は無傷で、オプトアウトは○のままやで。
+// 識別が消えていた。現在はリクエストごとに Cookie ヘッダへ注入
+// するだけなので、jar の○は無傷で、オプトアウトは○のまま。
 
 func seedGuardAcorn(t *testing.T, service *Service, threadURL string) {
 	t.Helper()
@@ -670,8 +670,8 @@ func assertSingleAcorn(t *testing.T, cookie, want string) {
 	}
 }
 
-// オプトイン投稿でも jar の警備員○ acorn は消えへんし、
-// オプトアウトはその○のままで出ていくんやで。二重送信もあらへん。
+// オプトイン投稿でも jar の警備員○ acorn は消えず、
+// オプトアウトはその○のままで出ていく。二重送信もない。
 func TestDonguriOptInPreservesGuardAcornInJar(t *testing.T) {
 	login := &mockDonguriLogin{}
 	bbs := &mockDonguriBBS{}
@@ -707,9 +707,9 @@ func TestDonguriOptInPreservesGuardAcornInJar(t *testing.T) {
 	}
 }
 
-// 再起動相当や: 同じ jar ファイルでサービスを作り直しても、
-// オプトアウト投稿で警備員●は送られへんのやで。●は jar に
-// 入っとらんからな。
+// 再起動相当: 同じ jar ファイルでサービスを作り直しても、
+// オプトアウト投稿で警備員●は送られない。●は jar に
+// 入っていないため。
 func TestDonguriOptOutAfterRestartSendsGuardAcorn(t *testing.T) {
 	login := &mockDonguriLogin{}
 	bbs := &mockDonguriBBS{}
@@ -740,7 +740,7 @@ func TestDonguriOptOutAfterRestartSendsGuardAcorn(t *testing.T) {
 		t.Fatalf("Post before restart: %v", err)
 	}
 
-	// 再起動や: jar ファイルはそのままで、プロバイダのキャッシュは空や。
+	// 再起動: jar ファイルはそのままで、プロバイダのキャッシュは空。
 	second := newService()
 	result, err := second.PostWithOptions(context.Background(), threadURL, "", "sage", "テスト書き込みです", PostOptions{NoDonguri: true})
 	if err != nil {
@@ -758,7 +758,7 @@ func TestDonguriOptOutAfterRestartSendsGuardAcorn(t *testing.T) {
 }
 
 // ログイン失敗時は古い●を送り続けず、jar の警備員○へ
-// フォールバックするんやで。
+// フォールバックする。
 func TestDonguriLoginFailureFallsBackToGuardAcorn(t *testing.T) {
 	login := &mockDonguriLogin{}
 	bbs := &mockDonguriBBS{}
@@ -770,7 +770,7 @@ func TestDonguriLoginFailureFallsBackToGuardAcorn(t *testing.T) {
 	if _, err := service.Post(context.Background(), threadURL, "", "sage", "テスト書き込みです"); err != nil {
 		t.Fatalf("Post: %v", err)
 	}
-	// セッションが古くなって、再ログインも失敗する状況やで。
+	// セッションが古くなって、再ログインも失敗する状況。
 	login.mu.Lock()
 	login.fail = true
 	login.mu.Unlock()
@@ -788,8 +788,8 @@ func TestDonguriLoginFailureFallsBackToGuardAcorn(t *testing.T) {
 }
 
 // ●提示への応答で Set-Cookie: acorn が返ってきても、jar の
-// 警備員○は上書きされへんのやで。次のオプトアウトが●に
-// 化けたらあかんからな。
+// 警備員○は上書きされない。次のオプトアウトが●に
+// 化けてはならないため。
 func TestDonguriResponseAcornDoesNotOverwriteGuardJar(t *testing.T) {
 	login := &mockDonguriLogin{}
 	bbs := &mockDonguriBBS{respondAcorn: "response-acorn"}
@@ -809,8 +809,8 @@ func TestDonguriResponseAcornDoesNotOverwriteGuardJar(t *testing.T) {
 	assertSingleAcorn(t, requests[1].cookie, "guard-zero-acorn")
 }
 
-// 警備員●が枯れても jar の警備員○は無傷やで。無効化されるのは
-// プロバイダ側だけや。
+// 警備員●が枯れても jar の警備員○は無傷。無効化されるのは
+// プロバイダ側だけ。
 func TestDonguriBrokenOptInKeepsGuardJar(t *testing.T) {
 	login := &mockDonguriLogin{}
 	bbs := &mockDonguriBBS{}
@@ -827,7 +827,7 @@ func TestDonguriBrokenOptInKeepsGuardJar(t *testing.T) {
 	if got := jarAcorn(t, service, threadURL); got != "guard-zero-acorn" {
 		t.Errorf("jar acorn = %q, want guard-zero-acorn untouched", got)
 	}
-	// オプトアウトはそのまま○で書けるんやで。
+	// オプトアウトはそのまま○で書ける。
 	result, err = service.PostWithOptions(context.Background(), threadURL, "", "sage", "テスト書き込みです", PostOptions{NoDonguri: true})
 	if err != nil {
 		t.Fatalf("PostWithOptions: %v", err)
@@ -838,9 +838,9 @@ func TestDonguriBrokenOptInKeepsGuardJar(t *testing.T) {
 	assertSingleAcorn(t, bbs.captured()[1].cookie, "guard-zero-acorn")
 }
 
-// 警備員○が枯れたら jar から取り下げるんやで。プロバイダの
-// キャッシュは失われへんから、次のオプトインは再ログインなしで
-// ●を注入するんや。
+// 警備員○が枯れたら jar から取り下げる。プロバイダの
+// キャッシュは失われないため、次のオプトインは再ログインなしで
+// ●を注入する。
 func TestDonguriBrokenOptOutScrubsGuardJarOnly(t *testing.T) {
 	login := &mockDonguriLogin{}
 	bbs := &mockDonguriBBS{}
@@ -869,9 +869,9 @@ func TestDonguriBrokenOptOutScrubsGuardJarOnly(t *testing.T) {
 	assertSingleAcorn(t, bbs.captured()[2].cookie, "mock-acorn-1")
 }
 
-// 旧方式の時代に jar へ仕込まれた● acorn は、今分かっとる●の値と
-// 一致したら掃除されるんやで。手動ログインやったら再起動直後の
-// オプトアウトでも●は送られへんのや。
+// 旧方式の時代に jar へ仕込まれた● acorn は、現在分かっている●の値と
+// 一致すれば掃除される。手動ログインなら再起動直後の
+// オプトアウトでも●は送られない。
 func TestDonguriLegacyPlantedAcornScrubbedOnOptOut(t *testing.T) {
 	bbs := &mockDonguriBBS{}
 	bbsServer := httptest.NewServer(http.HandlerFunc(bbs.handler))
@@ -882,7 +882,7 @@ func TestDonguriLegacyPlantedAcornScrubbedOnOptOut(t *testing.T) {
 	}
 	service.SetDonguri(NewDonguri(DonguriConfig{Acorn: "manual-acorn-value"}))
 	threadURL := bbsServer.URL + "/test/read.cgi/board/" + mockThreadKey + "/"
-	// 旧方式が jar へ仕込んだ● acorn が残っとる状況やで。
+	// 旧方式が jar へ仕込んだ● acorn が残っている状況。
 	bbsURL, _ := url.Parse(threadURL)
 	service.Jar.SetCookies(bbsURL, []*http.Cookie{{Name: "acorn", Value: "manual-acorn-value", Path: "/"}})
 
@@ -902,7 +902,7 @@ func TestDonguriLegacyPlantedAcornScrubbedOnOptOut(t *testing.T) {
 }
 
 // 手動＋自動を両方設定したら手動が優先で、手動が枯れたら
-// 自動ログインへ落ちるんやで。
+// 自動ログインへ落ちる。
 func TestDonguriManualDeadFallsBackToAutoLogin(t *testing.T) {
 	login := &mockDonguriLogin{}
 	bbs := &mockDonguriBBS{}
@@ -923,7 +923,7 @@ func TestDonguriManualDeadFallsBackToAutoLogin(t *testing.T) {
 	threadURL := bbsServer.URL + "/test/read.cgi/board/" + mockThreadKey + "/"
 	seedGuardAcorn(t, service, threadURL)
 
-	// 1回目は手動 acorn が優先されて、枯れたと返ってくるんやで。
+	// 1回目は手動 acorn が優先されて、枯れたと返ってくる。
 	result, err := service.Post(context.Background(), threadURL, "", "sage", "broken")
 	if err != nil {
 		t.Fatalf("Post: %v", err)
@@ -934,7 +934,7 @@ func TestDonguriManualDeadFallsBackToAutoLogin(t *testing.T) {
 	if got := login.attemptCount(); got != 0 {
 		t.Errorf("login attempts = %d, want 0 while the manual acorn lives", got)
 	}
-	// 次は自動ログインへ落ちるんやで。
+	// 次は自動ログインへ落ちる。
 	result, err = service.Post(context.Background(), threadURL, "", "sage", "テスト書き込みです")
 	if err != nil {
 		t.Fatalf("Post after manual broke: %v", err)
@@ -953,8 +953,8 @@ func TestDonguriManualDeadFallsBackToAutoLogin(t *testing.T) {
 	}
 }
 
-// 確認画面経由でも注入は同じやで。初回も再送信も●が1つだけ
-// 付いて、jar の警備員○は無傷や。
+// 確認画面経由でも注入は同じ。初回も再送信も●が1つだけ
+// 付いて、jar の警備員○は無傷。
 func TestDonguriConfirmationInjectionPreservesGuardJar(t *testing.T) {
 	login := &mockDonguriLogin{}
 	bbs := &mockDonguriBBS{}
@@ -987,8 +987,8 @@ func TestDonguriConfirmationInjectionPreservesGuardJar(t *testing.T) {
 	}
 }
 
-// 注入は acorn だけ差し替えるんやで。UPLIFT の sid や MonaTicket
-// みたいな他の cookie はそのまま運ばれるんや（UPLIFT 併用や）。
+// 注入は acorn だけ差し替える。UPLIFT の sid や MonaTicket
+// のような他の cookie はそのまま運ばれる（UPLIFT 併用）。
 func TestDonguriInjectionPreservesOtherCookies(t *testing.T) {
 	donguriLogin := &mockDonguriLogin{}
 	upliftLogin := &mockUpliftLogin{}

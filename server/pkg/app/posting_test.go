@@ -15,9 +15,9 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// stubPoster はハンドラテストで post.Service の代役やで。
-// 送信を頼まれた内容を記録して、設定された結果を
-// 返すんや。
+// stubPoster はハンドラテストで post.Service の代役。
+// 送信を依頼された内容を記録し、設定された結果を
+// 返す。
 type stubPoster struct {
 	postResult     *post.Result
 	postErr        error
@@ -59,8 +59,8 @@ func (s *stubPoster) DonguriEnabled() bool { return s.donguriEnabled }
 func (s *stubPoster) Invalidate() { s.invalidated = true }
 
 // setPosterForTest はテスト用に「user」の書き込みサービスを
-// 差し替えるやつや (WishList 06: poster はユーザー別になった)。
-// nil やったら書き込み無効やで。
+// 差し替えるヘルパー (WishList 06: poster はユーザー別になった)。
+// nil の場合は書き込み無効。
 func (s *Server) setPosterForTest(poster threadPoster) {
 	if poster == nil {
 		s.poster.byUser = nil
@@ -102,10 +102,10 @@ func newPostingServer(t *testing.T, poster threadPoster) (*Server, *store.Store)
 	return srv, st
 }
 
-// postableThreadURL は 5ch 書き込みフォームのお気に入りや（タイムスタンプ
-// スレキーや）。共有 viewer フィクスチャのキー（"100"）は書き込みフォーム
-// チェックより前からあるやつで書き込みできんから、書き込みテストは
-// 自分用のスレを seed するんや。
+// postableThreadURL は 5ch 書き込みフォームのお気に入り（タイムスタンプ
+// スレキー）。共有 viewer フィクスチャのキー（"100"）は書き込みフォーム
+// チェックより前からあるもので書き込みできないため、書き込みテストは
+// 自分用のスレを seed する。
 const postableThreadURL = "https://example.com/test/read.cgi/board/1234567890/"
 
 func seedPostingThread(t *testing.T, srv *Server) {
@@ -157,14 +157,14 @@ func TestHandlePostFormRenders(t *testing.T) {
 func TestHandlePostFormGuards(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
 
-	// 保存済みお気に入りやない → 404 や（書き込みプロキシはあらへん）。
+	// 保存済みお気に入りでない → 404（書き込みプロキシは無い）。
 	rec := httptest.NewRecorder()
 	srv.handlePost(rec, authedRequest(t, srv, http.MethodGet, "/threads/post?url="+url.QueryEscape("https://example.com/test/read.cgi/board/999/"), nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown thread status = %d, want 404", rec.Code)
 	}
 
-	// 書き込み無効 → 503 のページや。
+	// 書き込み無効 → 503 のページ。
 	srv.setPosterForTest(nil)
 	rec = httptest.NewRecorder()
 	srv.handlePost(rec, authedRequest(t, srv, http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil))
@@ -175,7 +175,7 @@ func TestHandlePostFormGuards(t *testing.T) {
 		t.Errorf("disabled page should say posting is off: %s", rec.Body.String())
 	}
 
-	// 未認証 → 401 や。
+	// 未認証 → 401。
 	srv.setPosterForTest(&stubPoster{})
 	req := httptest.NewRequest(http.MethodGet, "/threads/post?url="+url.QueryEscape(postableThreadURL), nil)
 	rec = httptest.NewRecorder()
@@ -346,10 +346,10 @@ func TestThreadViewShowsPostLinkOnlyWhenEnabled(t *testing.T) {
 }
 
 // URL の形が 5ch の書き込みフォームでも、したらばのフォームでも
-// ない板のお気に入り（ここではキーがタイムスタンプやない read.cgi URL）は
-// 書き込みリンクが付かへんのや。書き込みエンドポイントは、
+// ない板のお気に入り（ここではキーがタイムスタンプでない read.cgi URL）には
+// 書き込みリンクが付かない。書き込みエンドポイントは、
 // 間違った bbs.cgi/write.cgi ターゲットを導出する代わりに、
-// 理由付きで止まるんや。
+// 理由付きで拒否する。
 func TestHandlePostUnsupportedBoardForm(t *testing.T) {
 	const unsupportedURL = "https://example.com/test/read.cgi/board/100/"
 	poster := &stubPoster{}
@@ -395,10 +395,10 @@ func TestHandlePostUnsupportedBoardForm(t *testing.T) {
 	}
 }
 
-// したらばのお気に入りは 5ch のやつと同じく書き込みゲートを通るで：
-// フォームは描かれるし、送信したら保存済みの、したらば URL が
-// そのまま poster に渡るんや（書き込みモジュールが write.cgi
-// ターゲットをそこから導出するんや）。
+// したらばのお気に入りは 5ch のものと同じく書き込みゲートを通る：
+// フォームは描画され、送信すると保存済みのしたらば URL が
+// そのまま poster に渡る（書き込みモジュールが write.cgi
+// ターゲットをそこから導出する）。
 func TestHandlePostShitarabaFormAndSubmit(t *testing.T) {
 	const shitarabaURL = "https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/1504256668/"
 	poster := &stubPoster{postResult: &post.Result{Kind: post.KindSuccess, ThreadURL: shitarabaURL, Message: "書き込みました。"}}

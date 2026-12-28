@@ -26,16 +26,16 @@ const (
 )
 
 var (
-	// ErrCodeRateLimited は同一メールアドレスへの 60 秒以内の再発行制限エラーや。
+	// ErrCodeRateLimited は同一メールアドレスへの 60 秒以内の再発行制限エラー。
 	ErrCodeRateLimited = errors.New("email code rate limited")
-	// ErrCodeInvalid は入力されたコードが一致せえへんときのエラーや。
+	// ErrCodeInvalid は入力されたコードが一致しないときのエラー。
 	ErrCodeInvalid = errors.New("email code invalid")
-	// ErrCodeExpired はコードの期限切れ・試行上限超過・無効化済み・使用済みのエラーや。
+	// ErrCodeExpired はコードの期限切れ・試行上限超過・無効化済み・使用済みのエラー。
 	ErrCodeExpired = errors.New("email code expired or invalidated")
 )
 
-// EmailCode は email_codes テーブルの 1 行分や。
-// コードの平文・ハッシュ自体は外へ出さへん。
+// EmailCode は email_codes テーブルの 1 行分。
+// コードの平文・ハッシュ自体は外へ出さない。
 type EmailCode struct {
 	ID         int64
 	Email      string
@@ -71,9 +71,9 @@ func generateSixDigitCode() (string, error) {
 	return fmt.Sprintf("%06d", n.Int64()), nil
 }
 
-// IssueEmailCode は 6 桁の確認コードを発行して SHA-256 ハッシュを保存するで。
+// IssueEmailCode は 6 桁の確認コードを発行して SHA-256 ハッシュを保存する。
 // 同一メールアドレス・同一用途で 60 秒以内に発行済みなら ErrCodeRateLimited を返す。
-// 再発行時は同一メール・同一用途の未使用コードを無効化してから新しい行を作るで。
+// 再発行時は同一メール・同一用途の未使用コードを無効化してから新しい行を作る。
 func (s *Store) IssueEmailCode(ctx context.Context, email, username, purpose, ip string) (string, error) {
 	normEmail, err := NormalizeEmail(email)
 	if err != nil {
@@ -109,7 +109,7 @@ func (s *Store) IssueEmailCode(ctx context.Context, email, username, purpose, ip
 			return fmt.Errorf("check email code rate limit: %w", err)
 		}
 
-		// 再発行時は同一メール・同一用途の未使用コードを無効化するで。
+		// 再発行時は同一メール・同一用途の未使用コードを無効化する。
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE email_codes SET expires_at = ?
 			WHERE email = ? AND purpose = ? AND used_at IS NULL
@@ -117,7 +117,7 @@ func (s *Store) IssueEmailCode(ctx context.Context, email, username, purpose, ip
 			return fmt.Errorf("invalidate previous email codes: %w", err)
 		}
 		// メールアドレス変更は同一ユーザーの別アドレス宛て未完了コードも無効化して
-		// 最新の変更請求だけを有効に保つで。
+		// 最新の変更請求だけを有効に保つ。
 		if purpose == EmailCodePurposeChange && username != "" {
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE email_codes SET expires_at = ?
@@ -141,13 +141,13 @@ func (s *Store) IssueEmailCode(ctx context.Context, email, username, purpose, ip
 	return rawCode, nil
 }
 
-// VerifyEmailCode は最新コードと照合し、試行回数を数えて 5 回で無効化するで。
+// VerifyEmailCode は最新コードと照合し、試行回数を数えて 5 回で無効化する。
 // 一致したら verified_at を記録して該当行を返す。
 func (s *Store) VerifyEmailCode(ctx context.Context, email, purpose, code string) (EmailCode, error) {
 	return s.verifyEmailCode(ctx, "", email, purpose, code)
 }
 
-// VerifyEmailCodeForUser は指定ユーザーに紐づく最新コード（change 用途など）と照合するで。
+// VerifyEmailCodeForUser は指定ユーザーに紐づく最新コード（change 用途など）と照合する。
 func (s *Store) VerifyEmailCodeForUser(ctx context.Context, username, email, purpose, code string) (EmailCode, error) {
 	return s.verifyEmailCode(ctx, username, email, purpose, code)
 }
@@ -217,7 +217,7 @@ func (s *Store) verifyEmailCode(ctx context.Context, username, email, purpose, c
 	})
 }
 
-// ConsumeEmailCode は指定コードに used_at を打って再利用不可にするで。
+// ConsumeEmailCode は指定コードに used_at を打って再利用不可にする。
 func (s *Store) ConsumeEmailCode(ctx context.Context, id int64) error {
 	nowRaw := nowFunc().UTC().Format(time.RFC3339Nano)
 	return s.withWriteTx(ctx, func(tx *sql.Tx) error {
@@ -239,7 +239,7 @@ func (s *Store) ConsumeEmailCode(ctx context.Context, id int64) error {
 }
 
 // LatestActiveSignupCodeByIP は指定 IP に紐づく最新の有効な（期限内・未使用・試行上限未満）
-// signup コード行を返すで（GET /signup/verify 用）。
+// signup コード行を返す（GET /signup/verify 用）。
 func (s *Store) LatestActiveSignupCodeByIP(ctx context.Context, ip string) (EmailCode, bool, error) {
 	if ip == "" {
 		return EmailCode{}, false, nil
@@ -268,7 +268,7 @@ func (s *Store) LatestActiveSignupCodeByIP(ctx context.Context, ip string) (Emai
 }
 
 // LatestVerifiedSignupCode は verified_at から 10 分以内で未使用、かつ email/username/ip が
-// 一致する最新の signup コード行を返すで（POST /signup/password 用）。
+// 一致する最新の signup コード行を返す（POST /signup/password 用）。
 func (s *Store) LatestVerifiedSignupCode(ctx context.Context, email, username, ip string) (EmailCode, bool, error) {
 	normEmail, err := NormalizeEmail(email)
 	if err != nil || username == "" || ip == "" {
@@ -302,7 +302,7 @@ func (s *Store) LatestVerifiedSignupCode(ctx context.Context, email, username, i
 }
 
 // LatestActiveEmailChangeCode はログイン中ユーザーに紐づく最新の有効な（期限内・未使用）
-// メールアドレス変更コード行を返すで（設定画面での入力欄表示判定用）。
+// メールアドレス変更コード行を返す（設定画面での入力欄表示判定用）。
 func (s *Store) LatestActiveEmailChangeCode(ctx context.Context, username string) (EmailCode, bool, error) {
 	if username == "" {
 		return EmailCode{}, false, nil
@@ -331,7 +331,7 @@ func (s *Store) LatestActiveEmailChangeCode(ctx context.Context, username string
 }
 
 // CompleteSignup は検証済み招待コードの使用済み化とメールアドレス付き一般ユーザーの
-// 作成を同一トランザクションで原子的に実行するで。
+// 作成を同一トランザクションで原子的に実行する。
 func (s *Store) CompleteSignup(ctx context.Context, codeID int64, username, password, email, ip string) error {
 	if !ValidUsername(username) {
 		return ErrInvalidUsername
@@ -404,7 +404,7 @@ func (s *Store) CompleteSignup(ctx context.Context, codeID int64, username, pass
 }
 
 // CompletePasswordReset は検証済み再設定コードの使用済み化・パスワード更新・
-// 全セッション破棄を同一トランザクションで原子的に実行するで。
+// 全セッション破棄を同一トランザクションで原子的に実行する。
 func (s *Store) CompletePasswordReset(ctx context.Context, codeID int64, username, password string) error {
 	if password == "" {
 		return fmt.Errorf("password is required")
@@ -460,7 +460,7 @@ func (s *Store) CompletePasswordReset(ctx context.Context, codeID int64, usernam
 }
 
 // CompleteEmailChange は検証済み変更コードの使用済み化と users.email の書き換えを
-// 同一トランザクションで原子的に実行するで（セッションは維持する）。
+// 同一トランザクションで原子的に実行する（セッションは維持する）。
 func (s *Store) CompleteEmailChange(ctx context.Context, codeID int64, username, email string) error {
 	normEmail, err := NormalizeEmail(email)
 	if err != nil {

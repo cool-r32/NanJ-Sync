@@ -16,7 +16,7 @@ func TestSettingsCheckFreshOnOpenSavedPerUser(t *testing.T) {
 	srv := multiUserServer(t)
 	ctx := context.Background()
 
-	// alice は ON で保存するんや。
+	// alice は ON で保存する。
 	form := url.Values{
 		"default_view":        {"normal"},
 		"font_size":           {"100"},
@@ -32,12 +32,12 @@ func TestSettingsCheckFreshOnOpenSavedPerUser(t *testing.T) {
 	if enabled, _ := srv.store.CheckFreshOnOpen(ctx, "alice"); !enabled {
 		t.Fatal("alice check fresh on open = false, want true")
 	}
-	// bob は既定のままや。
+	// bob は既定のまま。
 	if enabled, _ := srv.store.CheckFreshOnOpen(ctx, "bob"); enabled {
 		t.Fatal("bob check fresh on open = true, want default false")
 	}
 
-	// 設定画面にもチェック状態が出るんや。
+	// 設定画面にもチェック状態が出る。
 	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings", "alice", "alice-pass", nil)
 	rec = httptest.NewRecorder()
 	srv.handleSettings(rec, req)
@@ -46,7 +46,7 @@ func TestSettingsCheckFreshOnOpenSavedPerUser(t *testing.T) {
 		t.Fatal("settings page should show check_fresh_on_open checked for alice")
 	}
 
-	// 欄無しで保存したら OFF に戻るんや。
+	// 欄無しで保存したら OFF に戻る。
 	form = url.Values{
 		"default_view": {"normal"},
 		"font_size":    {"100"},
@@ -64,10 +64,10 @@ func TestSettingsCheckFreshOnOpenSavedPerUser(t *testing.T) {
 }
 
 // cachedDatResult は seedViewerThread の Count=5 と揃った
-// キャッシュや (最終レス番号 5)。seed の Count がキャッシュの
+// キャッシュである (最終レス番号 5)。seed の Count がキャッシュの
 // 最終番号を追い越すと、ズレ検出時の取得 (§10.12) で OFF でも
-// Fetch に落ちるから、「OFF はキャッシュだけ出す」の検証には
-// 揃った状態が要るんや。
+// Fetch に落ちるため、「OFF はキャッシュだけ出す」の検証には
+// 揃った状態が要る。
 func cachedDatResult() *dat.Result {
 	posts := []dat.Post{
 		{Number: 1, Name: "名無しさん", Mail: "sage", Date: "2026/12/03(木) 20:15:30 ID:xxxxxxxx", Body: "キャッシュの本文"},

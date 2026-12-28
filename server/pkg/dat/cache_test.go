@@ -13,9 +13,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// openBusyTestCache は busy_timeout を指定して Cache を作るんや。
-// BUSY を強制するテスト用や：既定の 10s だと 1 回の Exec が最大 10s
-// 待ってまうから、busy_timeout=0 にして即 BUSY を返させるで。
+// openBusyTestCache は busy_timeout を指定して Cache を作る。
+// BUSY を強制するテスト用：既定の 10s だと 1 回の Exec が最大 10s
+// 待ってしまうため、busy_timeout=0 にして即 BUSY を返させる。
 func openBusyTestCache(t *testing.T, busyTimeoutMs int) *Cache {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test_cache.db")
@@ -38,8 +38,8 @@ func openBusyTestCache(t *testing.T, busyTimeoutMs int) *Cache {
 	return &Cache{db: db}
 }
 
-// holdExclusiveLock は別コネクションで書き込みロックを掴んだままにするんや。
-// 返す関数を呼ぶまでロックは離れへんで。
+// holdExclusiveLock は別コネクションで書き込みロックを掴んだままにする。
+// 返す関数を呼ぶまでロックは離れない。
 func holdExclusiveLock(t *testing.T, path string) func() {
 	t.Helper()
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(0)")
@@ -50,7 +50,7 @@ func holdExclusiveLock(t *testing.T, path string) func() {
 		_ = db.Close()
 		t.Fatalf("begin exclusive: %v", err)
 	}
-	// ロックを掴むには 1 回書く必要があるんや。
+	// ロックを掴むには 1 回書く必要がある。
 	if _, err := db.ExecContext(context.Background(), `
 		INSERT OR IGNORE INTO dat_cache (url, body, last_modified, source, updated_at)
 		VALUES ('__lock__', x'', '', 'dat', '')
@@ -70,8 +70,8 @@ func cacheTestPath(t *testing.T) string {
 }
 
 // TestCachePutRetriesOnLocked は、書き込みロックを掴んだまま Put すると
-// リトライが走ることのテストや。busy_timeout=0 やから BUSY は即返るで、
-// リトライ 3 回 × 500ms 分の時間は必ずかかるんや。
+// リトライが走ることのテスト。busy_timeout=0 のため BUSY は即返り、
+// リトライ 3 回 × 500ms 分の時間は必ずかかる。
 func TestCachePutRetriesOnLocked(t *testing.T) {
 	path := cacheTestPath(t)
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(0)")
@@ -103,15 +103,15 @@ func TestCachePutRetriesOnLocked(t *testing.T) {
 	if !strings.Contains(err.Error(), "database is locked") && !strings.Contains(err.Error(), "SQLITE_BUSY") {
 		t.Fatalf("Put error = %v, want a locked error", err)
 	}
-	// リトライ 3 回 × 500ms = 1.5s 分はかかるはずや。かかってへんかったら
-	// リトライしてへんことになるで。
+	// リトライ 3 回 × 500ms = 1.5s 分はかかるはず。かかっていなければ
+	// リトライしていないことになる。
 	if elapsed < 1400*time.Millisecond {
 		t.Fatalf("Put returned after %v, want at least ~1.5s of retries", elapsed)
 	}
 }
 
 // TestCachePutRecoversAfterLockReleased は、ロックが途中で離れたら
-// リトライで Put が成功することのテストや。
+// リトライで Put が成功することのテスト。
 func TestCachePutRecoversAfterLockReleased(t *testing.T) {
 	path := cacheTestPath(t)
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(0)")
@@ -151,8 +151,8 @@ func TestCachePutRecoversAfterLockReleased(t *testing.T) {
 }
 
 // TestCachePutNoRetryOnOtherError は、ロック以外のエラーでは
-// リトライせえへんことのテストや。閉じたキャッシュへの Put は
-// すぐ返ってこなあかん。
+// リトライしないことのテスト。閉じたキャッシュへの Put は
+// すぐ返ってくる必要がある。
 func TestCachePutNoRetryOnOtherError(t *testing.T) {
 	cache := openBusyTestCache(t, 0)
 	if err := cache.Close(); err != nil {
@@ -172,8 +172,8 @@ func TestCachePutNoRetryOnOtherError(t *testing.T) {
 	}
 }
 
-// TestCachePutConcurrent は、並行 Put が全部成功することのテストや。
-// 既定の busy_timeout(10s) の素のキャッシュでやるで。
+// TestCachePutConcurrent は、並行 Put が全部成功することのテスト。
+// 既定の busy_timeout(10s) の素のキャッシュで行う。
 func TestCachePutConcurrent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "concurrent_cache.db")
 	cache, err := OpenCache(path)

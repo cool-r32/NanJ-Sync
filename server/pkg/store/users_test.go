@@ -1,6 +1,6 @@
 package store
 
-// WishList 06: ユーザーテーブル・認証・移行のテストや。
+// WishList 06: ユーザーテーブル・認証・移行のテスト。
 
 import (
 	"context"
@@ -45,7 +45,7 @@ func TestCreateAndVerifyUser(t *testing.T) {
 	if err := st.CreateUser(ctx, "alice", "other", true); !errors.Is(err, ErrUserExists) {
 		t.Fatalf("CreateUser(duplicate) err = %v, want ErrUserExists", err)
 	}
-	// 同じパスワードでもソルトはユーザーごとに違うんや。
+	// 同じパスワードでもソルトはユーザーごとに異なる。
 	if err := st.CreateUser(ctx, "bob", "alice-pass", false); err != nil {
 		t.Fatalf("CreateUser(bob): %v", err)
 	}
@@ -91,7 +91,7 @@ func TestDeleteUserAllowsRemovingAllDBUsers(t *testing.T) {
 	if err := st.CreateUser(ctx, "alice", "pass", false); err != nil {
 		t.Fatalf("CreateUser(alice): %v", err)
 	}
-	// 特権判定は環境変数側へ移ったため、is_admin=1 の最後の DB ユーザーも削除できるで。
+	// 特権判定は環境変数側へ移ったため、is_admin=1 の最後の DB ユーザーも削除できる。
 	if err := st.DeleteUser(ctx, "user1"); err != nil {
 		t.Fatalf("DeleteUser(user1) = %v, want nil", err)
 	}
@@ -140,7 +140,7 @@ func TestDeleteUserCascadesData(t *testing.T) {
 	}
 }
 
-// 設定はユーザー別や: 片方の変更がもう片方に漏れたらあかん。
+// 設定はユーザー別: 片方の変更がもう片方に漏れてはならない。
 func TestSettingsIsolatedPerUser(t *testing.T) {
 	st := openUsersTestStore(t)
 	ctx := context.Background()
@@ -171,9 +171,9 @@ func TestSettingsIsolatedPerUser(t *testing.T) {
 	}
 }
 
-// 旧形式 (全体で1つ) の settings を持つ DB を開いたら、現在の
-// ユーザーへ割り当てられて、削除同期 ON が消えへんことや。
-// 2回開いても (冪等) 壊れへんことも見るで。
+// 旧形式 (全体で 1 つ) の settings を持つ DB を開いた際、現在の
+// ユーザーへ割り当てられ、削除同期 ON が消えないことを確認する。
+// 2 回開いても (冪等) 壊れないことも確認する。
 func TestMigrationFromLegacySettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	db, err := sql.Open("sqlite", path)
@@ -213,11 +213,11 @@ func TestMigrationFromLegacySettings(t *testing.T) {
 		if urls, err := st.BBSMenuURLs(ctx, "legacyuser"); err != nil || urls != "https://menu.example/bbsmenu.html" {
 			t.Fatalf("round %d legacyuser menu urls = %q, %v; want preserved", round, urls, err)
 		}
-		// 他のユーザーには旧設定が漏れへんのや。
+		// 他のユーザーには旧設定が漏れない。
 		if enabled, err := st.DeletionSyncEnabled(ctx, "alice"); err != nil || enabled {
 			t.Fatalf("round %d alice deletion sync = %v, %v; want OFF", round, enabled, err)
 		}
-		// BootstrapLegacyAdmin は旧設定の移行だけを行い、DB にユーザー行は作らへん。
+		// BootstrapLegacyAdmin は旧設定の移行だけを行い、DB にユーザー行は作らない。
 		if _, found, err := st.GetUser(ctx, "legacyuser"); err != nil || found {
 			t.Fatalf("round %d GetUser = found:%v err:%v; want not created in DB", round, found, err)
 		}
@@ -227,7 +227,7 @@ func TestMigrationFromLegacySettings(t *testing.T) {
 	}
 }
 
-// BootstrapLegacyAdmin は既存 DB ユーザーのパスワードを触らず、新規ユーザーも自動作成せえへん。
+// BootstrapLegacyAdmin は既存 DB ユーザーのパスワードを触らず、新規ユーザーも自動作成しない。
 func TestBootstrapDoesNotOverwrite(t *testing.T) {
 	st := openUsersTestStore(t)
 	ctx := context.Background()
@@ -253,8 +253,8 @@ func TestBootstrapDoesNotOverwrite(t *testing.T) {
 }
 
 // WishList 06 二周目レビュー指摘2: 正規化 (大文字化 + "-"→"_")
-// でぶつかるユーザー名は作れへんのや。接尾辞付き環境変数と
-// jar ファイル名の衝突を両方防ぐためやで。
+// で衝突するユーザー名は作れない。接尾辞付き環境変数と
+// jar ファイル名の衝突を両方防ぐためである。
 func TestCreateUserRejectsNormalizedCollision(t *testing.T) {
 	st := openUsersTestStore(t)
 	ctx := context.Background()
@@ -273,7 +273,7 @@ func TestCreateUserRejectsNormalizedCollision(t *testing.T) {
 	if err := st.CreateUser(ctx, "Alice", "pass", false); !errors.Is(err, ErrUsernameCollision) {
 		t.Fatalf("CreateUser(Alice) err = %v, want ErrUsernameCollision", err)
 	}
-	// ぶつからん名前は普通に作れるんや。
+	// 衝突しない名前は問題なく作れる。
 	if err := st.CreateUser(ctx, "a-c", "pass", false); err != nil {
 		t.Fatalf("CreateUser(a-c): %v", err)
 	}

@@ -7,8 +7,8 @@ import (
 )
 
 // エラー画面だけ * { box-sizing: border-box; } が無くて、900px 未満で
-// 10px 横にはみ出す問題の回帰テストや。板のエラー画面も同じ形やったから
-// 両方見るで。
+// 10px 横にはみ出す問題の回帰テスト。板のエラー画面も同じ形だったため
+// 両方確認する。
 func TestViewerErrorTemplateHasBoxSizing(t *testing.T) {
 	var buf bytes.Buffer
 	if err := viewerErrorTmpl.Execute(&buf, viewerErrorData{

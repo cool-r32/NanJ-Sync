@@ -12,14 +12,14 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// posting_donguri_test.go が見とるのは、書き込みフォームのレスごとの
-// どんぐりチェックボックスや（WishList 12）：出るのは警備員●設定済みの
-// 5ch スレだけ、初期状態はチェックありで、読んだ人の選択が
-// そのまま poster に届く、ちゅうやつやで。UPLIFT チェックボックス
-// （WishList 08）と同型や。
+// posting_donguri_test.go が検証するのは、書き込みフォームのレスごとの
+// どんぐりチェックボックス（WishList 12）：出るのは警備員●設定済みの
+// 5ch スレだけで、初期状態はチェックあり、読んだ人の選択が
+// そのまま poster に届く仕様。UPLIFT チェックボックス
+// （WishList 08）と同型。
 
 func TestPostFormDonguriCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
-	// 設定済みや：チェックボックスが出るし、デフォルトでチェック入っとるで。
+	// 設定済み：チェックボックスが出て、デフォルトでチェックが入っている。
 	poster := &stubPoster{donguriEnabled: true}
 	srv, _ := newPostingServer(t, poster)
 	rec := httptest.NewRecorder()
@@ -35,7 +35,7 @@ func TestPostFormDonguriCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
 		t.Errorf("the checkbox should start checked: %s", body)
 	}
 
-	// 未設定や：チェックボックスの痕跡はあらへん。前と一緒や。
+	// 未設定：チェックボックスは出力されない。従来と同じ。
 	poster2 := &stubPoster{}
 	srv2, _ := newPostingServer(t, poster2)
 	rec = httptest.NewRecorder()
@@ -48,8 +48,8 @@ func TestPostFormDonguriCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
 	}
 }
 
-// したらばスレにはチェックボックスは絶対に出えへん — どんぐりは 5ch の
-// システムやからな — 警備員●設定済みでも一緒やで。
+// したらばスレにはチェックボックスは絶対に出ない — どんぐりは 5ch の
+// システムのため — 警備員●設定済みでも同じ。
 func TestPostFormDonguriCheckboxNotOfferedForShitaraba(t *testing.T) {
 	const shitarabaURL = "https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/1504256668/"
 	poster := &stubPoster{donguriEnabled: true}
@@ -89,7 +89,7 @@ func TestPostSubmitDonguriChoiceReachesPoster(t *testing.T) {
 		}
 	}
 
-	// 出とってチェックありや：警備員●で書き込みが出ていくで。
+	// 表示されていてチェックあり：警備員●で書き込みが送信される。
 	poster := &stubPoster{postResult: success, donguriEnabled: true}
 	submit(t, poster, url.Values{
 		"url": {postableThreadURL}, "message": {"テスト"}, "donguri": {"1"},
@@ -98,8 +98,8 @@ func TestPostSubmitDonguriChoiceReachesPoster(t *testing.T) {
 		t.Error("checked box: NoDonguri = true, want false")
 	}
 
-	// 出とるけどチェックなしや（チェックなしのチェックボックスは何も送らんから、
-	// フィールド自体がおらんのや）：書き込みは opt out になるで。
+	// 表示されていてチェックなし（チェックなしのチェックボックスは何も送らないため、
+	// フィールド自体が存在しない）：書き込みは opt out になる。
 	poster = &stubPoster{postResult: success, donguriEnabled: true}
 	submit(t, poster, url.Values{
 		"url": {postableThreadURL}, "message": {"テスト"},
@@ -108,8 +108,8 @@ func TestPostSubmitDonguriChoiceReachesPoster(t *testing.T) {
 		t.Error("unchecked box: NoDonguri = false, want true")
 	}
 
-	// 一回も出とらん（警備員●未設定）やつは：リクエストが何を運んできても
-	// 昔ながらの挙動が適用されるんや。
+	// 一度も表示されていない（警備員●未設定）場合：リクエストが何を運んできても
+	// 従来の挙動が適用される。
 	poster = &stubPoster{postResult: success}
 	submit(t, poster, url.Values{
 		"url": {postableThreadURL}, "message": {"テスト"},
@@ -119,9 +119,9 @@ func TestPostSubmitDonguriChoiceReachesPoster(t *testing.T) {
 	}
 }
 
-// エラー再表示でも読んだ人の選択は保持されるで：チェックなしで
-// 出ていったフォームはチェックなしで戻ってくる。せやからリトライも
-// 1回目と同じ送り方になるんや。
+// エラー再表示でも読んだ人の選択は保持される：チェックなしで
+// 送信されたフォームはチェックなしで戻ってくる。そのためリトライも
+// 1回目と同じ送り方になる。
 func TestPostSubmitErrorRedisplayKeepsDonguriChoice(t *testing.T) {
 	poster := &stubPoster{
 		donguriEnabled: true,

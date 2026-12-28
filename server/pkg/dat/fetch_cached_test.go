@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// failRoundTripper は呼ばれたら即テストを落とすやつや:
-// FetchCached がネットワークに触れてへんことの証明に使うで。
+// failRoundTripper は呼ばれたら即テストを落とす:
+// FetchCached がネットワークに触れていないことの証明に使う。
 type failRoundTripper struct{ t *testing.T }
 
 func (f failRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
@@ -50,13 +50,13 @@ func TestFetchCached(t *testing.T) {
 		t.Fatalf("post 1 body = %q, want キャッシュの本文", got)
 	}
 
-	// キャッシュが無かったら未ヒットや (Fetch に落とす合図や)。
+	// キャッシュが無ければ未ヒット (Fetch に落とす合図)。
 	result, found, err = svc.FetchCached(ctx, "https://example.com/test/read.cgi/board/999/")
 	if err != nil || found || result != nil {
 		t.Fatalf("FetchCached (miss) = %+v, %v, %v; want nil, false, nil", result, found, err)
 	}
 
-	// キャッシュ自体が無かったら未ヒットや。
+	// キャッシュ自体が無ければ未ヒット。
 	bare := &Fetcher{}
 	if _, found, err := bare.FetchCached(ctx, threadURL); err != nil || found {
 		t.Fatalf("FetchCached (no cache) = %v, %v; want false, nil", found, err)

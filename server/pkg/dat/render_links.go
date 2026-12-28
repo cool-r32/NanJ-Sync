@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// readcgiPostNumber は read.cgi リンクが特定のレス番号を指しとるときだけ
-// そのレス番号を返すんや。スレッド自体を指す URL (read.cgi/board/key/) の
-// スレキーをレス番号と誤認せんよう、board/key の後ろのセグメントだけを見るで。
+// readcgiPostNumber は read.cgi リンクが特定のレス番号を指しているときだけ
+// そのレス番号を返す。スレッド自体を指す URL (read.cgi/board/key/) の
+// スレキーをレス番号と誤認しないよう、board/key の後ろのセグメントだけを見る。
 func readcgiPostNumber(href string) (string, int, bool) {
 	if !strings.Contains(href, "read.cgi") {
 		return "", 0, false
@@ -72,8 +72,8 @@ func resolveInternalAbsoluteURL(rawHref string, opts RenderOptions) (string, boo
 	if !opts.InternalLinks {
 		return "", false
 	}
-	// したらばは板 URL の形式が異なるため内部リンク化の対象外や。
-	// ただし自スレの特定レスを指す read.cgi リンクだけはスレ内ジャンプにするで。
+	// したらばは板 URL の形式が異なるため内部リンク化の対象外。
+	// ただし自スレの特定レスを指す read.cgi リンクだけはスレ内ジャンプにする。
 	if IsShitarabaHost(rawHref) {
 		if sloc, ok := ParseShitarabaURL(rawHref); ok && isSameShitarabaLocation(sloc, opts.CurrentShitaraba) {
 			if numStr, _, hasNum := readcgiPostNumber(rawHref); hasNum {
@@ -182,7 +182,7 @@ func renderAnchor(href, inner string, opts RenderOptions) string {
 			return `<a href="#res` + numStr + `">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
 		}
 		// 入れ子 <a> を防ぐため内側テキストはプレーンエスケープにし、
-		// サムネイルは外側リンクの直後に1つだけ出すで (WishList 13)。
+		// サムネイルは外側リンクの直後に1つだけ出す (WishList 13)。
 		link := `<a href="` + html.EscapeString(href) + `" rel="noopener noreferrer" target="_blank">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
 		if opts.Thumbs && IsImageURL(href) {
 			link += thumbHTML(href, opts.Mosaic)

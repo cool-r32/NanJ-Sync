@@ -7,9 +7,9 @@ import (
 	"github.com/romtenma/monasync/pkg/syncxml"
 )
 
-// DAT落ちの印や (スレ一覧の表示フィルタ用)。開いたときか新着
-// チェックのときに現行 DAT が無くて過去ログ倉庫から取れたら立つ、
-// 現行 DAT が取れたら外れる。既定は false (DAT落ちやない・不明) や。
+// DAT落ちの印 (スレ一覧の表示フィルタ用)。開いたときか新着
+// チェックのときに現行 DAT が無くて過去ログ倉庫から取れたら立ち、
+// 現行 DAT が取れたら外れる。既定は false (DAT落ちではない・不明)。
 func TestSetThreadArchived(t *testing.T) {
 	st := openTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -20,13 +20,13 @@ func TestSetThreadArchived(t *testing.T) {
 		t.Fatalf("AddThread A: %v", err)
 	}
 
-	// 新しく追加したスレは DAT落ちやない (不明も含めて false) や。
+	// 新しく追加したスレは DAT落ちではない (不明も含めて false)。
 	record, found, err := st.GetThread(ctx, "user", urlA)
 	if err != nil || !found || record.Archived {
 		t.Fatalf("new thread archived = %v, want false (found=%v err=%v)", record.Archived, found, err)
 	}
 
-	// 印を付ける・外すで。
+	// 印を付ける・外す。
 	if err := st.SetThreadArchived(ctx, "user", urlA, true); err != nil {
 		t.Fatalf("SetThreadArchived true: %v", err)
 	}
@@ -46,14 +46,14 @@ func TestSetThreadArchived(t *testing.T) {
 		t.Fatal("after set false: archived = true, want false")
 	}
 
-	// 知らんスレに付けてもエラーにはならへん (0行更新や)。
+	// 存在しないスレに付けてもエラーにはならない (0行更新)。
 	if err := st.SetThreadArchived(ctx, "user", "https://example.com/test/read.cgi/board/999/", true); err != nil {
 		t.Fatalf("SetThreadArchived unknown: %v", err)
 	}
 }
 
-// DAT落ちの表示設定や (スレ一覧用)。既定 (未保存) は true
-// (表示する = 今まで通り) や。
+// DAT落ちの表示設定 (スレ一覧用)。既定 (未保存) は true
+// (表示する = 従来通り)。
 func TestShowArchivedThreads(t *testing.T) {
 	st := openTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -79,9 +79,9 @@ func TestShowArchivedThreads(t *testing.T) {
 	}
 }
 
-// 同期は threads を全消しして入れ直す方式やけど、archived は
-// クライアントが送ってこへん WebUI だけの値やから、Folder と
-// 同じく既存の値を引き継ぐで。
+// 同期は threads を全消しして入れ直す方式だが、archived は
+// クライアントが送ってこない WebUI だけの値のため、Folder と
+// 同じく既存の値を引き継ぐ。
 func TestReplaceSnapshotPreservesArchived(t *testing.T) {
 	st := openTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -102,13 +102,13 @@ func TestReplaceSnapshotPreservesArchived(t *testing.T) {
 	if _, _, err := st.ReplaceSnapshot(ctx, "user", seedReq, 30); err != nil {
 		t.Fatalf("seed ReplaceSnapshot: %v", err)
 	}
-	// A だけ DAT落ちの印を付ける。B・D は付けへん。
+	// A だけ DAT落ちの印を付ける。B・D は付けない。
 	if err := st.SetThreadArchived(ctx, "user", urlA, true); err != nil {
 		t.Fatalf("SetThreadArchived A: %v", err)
 	}
 
-	// 同期：A・B・C (新規) を送る。D は送らへん (削除同期は
-	// 既定 OFF やから残るはずや)。
+	// 同期：A・B・C (新規) を送る。D は送らない (削除同期は
+	// 既定 OFF のため残る)。
 	syncReq := syncxml.Request{
 		Entities: syncxml.RequestItems{Threads: []syncxml.RequestThread{
 			{ID: "1", URL: urlA, Title: "スレA", Read: 5, Now: 5, Count: 12},
@@ -128,11 +128,11 @@ func TestReplaceSnapshotPreservesArchived(t *testing.T) {
 	for _, record := range records {
 		byURL[record.URL] = record
 	}
-	// リクエストに入っとった A は印が残るで。
+	// リクエストに入っていた A は印が残る。
 	if !byURL[urlA].Archived {
 		t.Fatal("A in-request: archived = false, want true (preserved)")
 	}
-	// B・C・D は付いとらん。
+	// B・C・D は付いていない。
 	for _, url := range []string{urlB, urlC, urlD} {
 		if byURL[url].Archived {
 			t.Fatalf("%s: archived = true, want false", url)
@@ -140,8 +140,8 @@ func TestReplaceSnapshotPreservesArchived(t *testing.T) {
 	}
 }
 
-// 1000件いったスレも DAT落ち扱いや: 印が無くても Count が 1000
-// なら死んだスレや。999件はまだ生きとるで。
+// 1000件に到達したスレも DAT落ち扱い: 印が無くても Count が 1000
+// なら死んだスレ。999件はまだ生きている。
 func TestThreadRecordIsDead(t *testing.T) {
 	cases := []struct {
 		name     string

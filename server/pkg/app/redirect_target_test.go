@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// フォーム送信のあとの行き先 (return_to) のテストや。
-// 未読表示から送ったら未読表示に留まり、変な行き先は "/" に落ちるで。
+// フォーム送信のあとの行き先 (return_to) のテスト。
+// 未読表示から送ったら未読表示に留まり、不正な行き先は "/" に落ちる。
 
 func TestRedirectTarget(t *testing.T) {
 	cases := []struct {
@@ -42,7 +42,7 @@ func TestRedirectTarget(t *testing.T) {
 
 // 4つのハンドラ（DAT落ち表示の切り替え、フォルダ移動、
 // フォルダ削除、新着チェックの開始）は、return_to を受け取って
-// 未読表示へ戻るで。
+// 未読表示へ戻る。
 func TestHandlersReturnToUnreadMode(t *testing.T) {
 	srv := newTabBarTestServer(t)
 	post := func(handler func(http.ResponseWriter, *http.Request), target, form string) *httptest.ResponseRecorder {
@@ -77,7 +77,7 @@ func TestHandlersReturnToUnreadMode(t *testing.T) {
 	check("folder move to unread", rec, "/?unread=1&message="+url.QueryEscape("未分類に戻したで"))
 
 	// フォルダ削除：Beta をフォルダ「あとで読む」へ移してから消す。
-	// 移動は未読表示へ、削除も未読表示へ戻るで。
+	// 移動は未読表示へ、削除も未読表示へ戻る。
 	form = "url=" + url.QueryEscape(beta) + "&new_folder=" + url.QueryEscape("あとで読む") + "&return_to=%2F%3Funread%3D1"
 	rec = post(srv.handleFolderMove, "/threads/folder/move", form)
 	check("folder move to named folder", rec, "/?unread=1&message="+url.QueryEscape("フォルダ「あとで読む」へ移したで"))
@@ -89,8 +89,8 @@ func TestHandlersReturnToUnreadMode(t *testing.T) {
 		t.Errorf("folder delete: Location = %q, want /?unread=1&message=...", got)
 	}
 
-	// 新着チェックの開始：テストサーバーは dat が無いから
-	// 「使えんのや」のメッセージで未読表示へ戻るで。
+	// 新着チェックの開始：テストサーバーは dat が無いため
+	// 「使えんのや」のメッセージで未読表示へ戻る。
 	rec = post(srv.handleFreshCheckStart, "/threads/check-fresh", "return_to=%2F%3Funread%3D1")
 	if rec.Code != http.StatusSeeOther {
 		t.Errorf("fresh check start: status = %d, want 303", rec.Code)
@@ -99,7 +99,7 @@ func TestHandlersReturnToUnreadMode(t *testing.T) {
 		t.Errorf("fresh check start: Location = %q, want the unread mode with the message", got)
 	}
 
-	// return_to が無いときは今まで通りスレ一覧へ戻るで。
+	// return_to が無いときは今まで通りスレ一覧へ戻る。
 	rec = post(srv.handleShowArchived, "/threads/show-archived", "show_archived=1")
 	check("show-archived without return_to", rec, "/")
 }

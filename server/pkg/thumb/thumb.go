@@ -1,36 +1,36 @@
-// Package thumb は画像サムネイルの中継とキャッシュや
+// Package thumb は画像サムネイルの中継とキャッシュ
 // (WishList 13)。
 //
 // スレ本文の画像 URL は、閲覧者ブラウザが画像ホストへ直接
-// 接続するんやなく、サーバーが取得して原寸のまま中継するんや
-// (縮小は CSS 側や)。閲覧者の IP・Referer が画像ホストに
-// 漏れへんし、ホットリンク拒否で弾かれる画像も通る場合が
-// あるで。代わりに「外部 URL をサーバーが取得する」機能は
-// SSRF の入口になるから、防御は全部入りや:
+// 接続するのではなく、サーバーが取得して原寸のまま中継する
+// (縮小は CSS 側)。閲覧者の IP・Referer が画像ホストに
+// 漏れず、ホットリンク拒否で弾かれる画像も通る場合が
+// ある。代わりに「外部 URL をサーバーが取得する」機能は
+// SSRF の入口になるため、防御はすべて組み込む:
 //
 //   - http/https のみ、ユーザー情報付き URL は拒否
 //   - 接続先 IP を Dialer の Control フックで検証して、
 //     ループバック・プライベート・リンクローカル等への接続を
 //     拒否する (DNS リバインディングでも、実際に繋ぐ IP を
-//     見るからすり抜けられへん。自宅 LAN 内サーバーやから
-//     LAN 内機器への到達を防ぐのが特に重要や)
+//     見るためすり抜けられない。自宅 LAN 内サーバーのため
+//     LAN 内機器への到達を防ぐのが特に重要)
 //   - リダイレクトは最大3回で、各ホップも同じ検証を通る
-//     (接続のたびに Control が走るからな)
+//     (接続のたびに Control が走るため)
 //   - サイズ上限 10MB、全体タイムアウト 10 秒、同時取得は
-//     最大4件まで (画像の多いスレで外部取得が並びすぎへん
-//     ようにや)
+//     最大4件まで (画像の多いスレで外部取得が並びすぎない
+//     ようにする)
 //   - レスポンスは Content-Type が画像系の許可リスト
 //     (jpeg/png/gif/webp) で、実バイト列のマジックも一致する
-//     ときだけ中継する。SVG はスクリプトを含みうるから除外や
+//     ときだけ中継する。SVG はスクリプトを含みうるため除外
 //
-// キャッシュは専用の SQLite ファイルにユーザー別行で持つんや:
-// 同じ URL でもユーザーごとに別行で、二重に容量を食う代わりに
-// 容量計算と追い出しがユーザー単位で単純に閉じるし、他人の
+// キャッシュは専用の SQLite ファイルにユーザー別行で持つ:
+// 同じ URL でもユーザーごとに別行で、二重に容量を消費する代わりに
+// 容量計算と追い出しがユーザー単位で単純に閉じ、他人の
 // キャッシュ有無 (何を見たか) がタイミングで漏れることも
-// あらへんで。上限はユーザーあたり 100MB (決定済み) で、
-// 超えたら最終使用が古いもんから追い出すんや。使い捨て
-// データやからバックアップ対象やあらへん (DAT キャッシュと
-// 同じ扱いや)。
+// ない。上限はユーザーあたり 100MB (決定済み) で、
+// 超えたら最終使用が古いものから追い出す。使い捨て
+// データのためバックアップ対象外 (DAT キャッシュと
+// 同じ扱い)。
 package thumb
 
 import (
@@ -57,67 +57,67 @@ import (
 )
 
 const (
-	// MaxImageBytes は中継する画像1件のサイズ上限や。
+	// MaxImageBytes は中継する画像1件のサイズ上限。
 	MaxImageBytes = 10 << 20
-	// CacheLimitBytesPerUser はユーザーあたりのキャッシュ上限や
+	// CacheLimitBytesPerUser はユーザーあたりのキャッシュ上限
 	// (WishList 13 決定事項: 100MB)。
 	CacheLimitBytesPerUser = 100 << 20
-	// fetchTimeout は外部取得全体 (リダイレクト込み) の上限や。
-	// HTTP サーバーの WriteTimeout (15秒) より短くしとるで。
+	// fetchTimeout は外部取得全体 (リダイレクト込み) の上限。
+	// HTTP サーバーの WriteTimeout (15秒) より短くしている。
 	fetchTimeout = 10 * time.Second
-	// maxRedirects はリダイレクト追跡の上限や。
+	// maxRedirects はリダイレクト追跡の上限。
 	maxRedirects = 3
-	// maxConcurrentFetches は外部取得の同時実行上限や。
+	// maxConcurrentFetches は外部取得の同時実行上限。
 	maxConcurrentFetches = 4
 	// thumbTimeFormat は SQLite の文字列ソート (ORDER BY last_used_at ASC)
-	// が常に時系列順になる固定幅 UTC 形式や。RFC3339Nano は秒ちょうどで
-	// 小数部が消えて '.' (0x2E) < 'Z' (0x5A) で逆転するから使わへんで。
+	// が常に時系列順になる固定幅 UTC 形式。RFC3339Nano は秒ちょうどで
+	// 小数部が消えて '.' (0x2E) < 'Z' (0x5A) で逆転するため使わない。
 	thumbTimeFormat = "2006-01-02T15:04:05.000000000Z"
 )
 
-// ErrNotImage は取得先が画像やなかった (Content-Type や
-// マジック不一致、SVG 等) ときのエラーや。
+// ErrNotImage は取得先が画像ではなかった (Content-Type や
+// マジック不一致、SVG 等) ときのエラー。
 var ErrNotImage = errors.New("thumb: not an image")
 
-// ErrBlocked は SSRF 防御で接続を拒否したときのエラーや
+// ErrBlocked は SSRF 防御で接続を拒否したときのエラー
 // (プライベート IP 等への接続、http/https 以外のスキーム)。
 var ErrBlocked = errors.New("thumb: blocked destination")
 
 // errCacheSkipped はユーザー削除で世代が進んだためキャッシュ
-// 保存を見送った印や。画像自体は返せるから、Fetch はエラーに
-// せえへんで (呼び出し側のログも汚さへん)。
+// 保存を見送った印。画像自体は返せるため、Fetch はエラーに
+// しない (呼び出し側のログも汚さない)。
 var errCacheSkipped = errors.New("thumb: cache skipped (user deleted)")
 
-// Service はサムネイル中継の入口や: キャッシュ確認 → 外部取得
-// → キャッシュ保存 (上限追い出し込み) の順でやるで。
+// Service はサムネイル中継の入口: キャッシュ確認 → 外部取得
+// → キャッシュ保存 (上限追い出し込み) の順で処理する。
 type Service struct {
 	db    *sql.DB
 	limit int64
 	sem   chan struct{}
 
-	// mu は世代管理とキャッシュ書き込み・ユーザー削除の直列化や。
+	// mu は世代管理とキャッシュ書き込み・ユーザー削除の直列化。
 	// ユーザー削除前に始まった取得が削除後に完了して、消した
-	// はずのキャッシュ行を復活させたら、同名再作成ユーザーが
-	// 前任者のキャッシュ (何を見たか) を引き継いでまうからな
-	// (poster の世代無効化と同型や)。Fetch は開始時の世代を
-	// 覚えといて、cachePut は世代が進んどったら保存を見送る。
-	// dead は削除済みでまだ再作成されとらんユーザーの印や:
-	// 削除後に始まった取得も保存せえへん。再作成が成功したら
-	// ReviveUserThumbs で外すんや (世代も進めるから、削除前に
-	// 始まった取得は再作成後でも保存できへんで)。
+	// はずのキャッシュ行を復活させると、同名再作成ユーザーが
+	// 前任者のキャッシュ (何を見たか) を引き継いでしまうため
+	// (poster の世代無効化と同型)。Fetch は開始時の世代を
+	// 覚えておき、cachePut は世代が進んでいれば保存を見送る。
+	// dead は削除済みでまだ再作成されていないユーザーの印:
+	// 削除後に始まった取得も保存しない。再作成が成功したら
+	// ReviveUserThumbs で外す (世代も進めるため、削除前に
+	// 始まった取得は再作成後でも保存できない)。
 	mu   sync.Mutex
 	gen  map[string]uint64
 	dead map[string]bool
 
-	// client は外部取得用 HTTP クライアントや。テストは
-	// allowPrivate を立ててループバックのモックへ繋ぐで
-	// (本番では絶対に立てへん)。
+	// client は外部取得用 HTTP クライアント。テストは
+	// allowPrivate を立ててループバックのモックへ繋ぐ
+	// (本番では絶対に立てない)。
 	client       *http.Client
 	allowPrivate atomic.Bool
 }
 
-// Open はキャッシュ DB を開いて Service を作るんや。ファイルが
-// 無かったら作るで (DAT キャッシュと同じ扱いや)。
+// Open はキャッシュ DB を開いて Service を作る。ファイルが
+// 無ければ作る (DAT キャッシュと同じ扱い)。
 func Open(path string) (*Service, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("create thumb cache dir: %w", err)
@@ -142,8 +142,8 @@ func Open(path string) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open thumb cache: %w", err)
 	}
-	// 同時書き込みの競合を避けるため接続は1本に絞るんや
-	// (キャッシュの読み書きは軽いし、外部取得は DB の外や)。
+	// 同時書き込みの競合を避けるため接続は1本に絞る
+	// (キャッシュの読み書きは軽く、外部取得は DB の外)。
 	db.SetMaxOpenConns(1)
 	if _, err := db.ExecContext(context.Background(), `
 		CREATE TABLE IF NOT EXISTS thumb_cache (
@@ -177,23 +177,23 @@ func (s *Service) Close() error {
 	return s.db.Close()
 }
 
-// Image は中継する画像1件分や。
+// Image は中継する画像1件分。
 type Image struct {
 	Body        []byte
 	ContentType string
 }
 
-// Fetch は username のサムネイルとして rawURL の画像を返すんや。
-// キャッシュにあったらそれを返して最終使用時刻を更新する。
-// 無かったら SSRF 防御付きで取得して、キャッシュへ入れてから
-// 返すで (上限を超えたら古いもんから追い出す)。
+// Fetch は username のサムネイルとして rawURL の画像を返す。
+// キャッシュにあればそれを返して最終使用時刻を更新する。
+// 無ければ SSRF 防御付きで取得して、キャッシュへ入れてから
+// 返す (上限を超えたら古いものから追い出す)。
 func (s *Service) Fetch(ctx context.Context, username, rawURL string) (Image, error) {
 	// フラグメント違いの重複キャッシュを防ぐため、先に #fragment を落とした
-	// 正規化 URL をキャッシュキーにも使うで。
+	// 正規化 URL をキャッシュキーにも使う。
 	cacheURL := stripURLFragment(rawURL)
 
-	// 開始時の世代を覚えとくんや。取得中にユーザーが削除されたら
-	// 世代が進んで、完了後の cachePut が保存を見送るで。
+	// 開始時の世代を覚えておく。取得中にユーザーが削除されたら
+	// 世代が進んで、完了後の cachePut が保存を見送る。
 	s.mu.Lock()
 	gen := s.gen[username]
 	s.mu.Unlock()
@@ -204,8 +204,8 @@ func (s *Service) Fetch(ctx context.Context, username, rawURL string) (Image, er
 		return img, nil
 	}
 
-	// 同時取得の上限や。待ち行列で ctx が切れたら諦めるで
-	// (ブラウザがページを離れた場合とかや)。
+	// 同時取得の上限。待ち行列で ctx が切れたら諦める
+	// (ブラウザがページを離れた場合など)。
 	select {
 	case s.sem <- struct{}{}:
 		defer func() { <-s.sem }()
@@ -213,9 +213,9 @@ func (s *Service) Fetch(ctx context.Context, username, rawURL string) (Image, er
 		return Image{}, ctx.Err()
 	}
 
-	// 待ちの間に別リクエストが同じ画像を入れとるかもしれへん
-	// から、取得前にキャッシュをもう1回見るんや (同じ画像の
-	// 同時表示で外部取得が重ならへんようにや)。
+	// 待ちの間に別リクエストが同じ画像を入れている可能性がある
+	// ため、取得前にキャッシュをもう1回見る (同じ画像の
+	// 同時表示で外部取得が重ならないようにする)。
 	if img, ok, err := s.cacheGet(ctx, username, cacheURL); err != nil {
 		return Image{}, err
 	} else if ok {
@@ -228,25 +228,25 @@ func (s *Service) Fetch(ctx context.Context, username, rawURL string) (Image, er
 	}
 	if err := s.cachePut(ctx, username, cacheURL, img, gen); err != nil {
 		if errors.Is(err, errCacheSkipped) {
-			// 取得中にユーザーが消えた形や。画像は返すけど
-			// キャッシュには残さへんのや (復活防止やで)。
+			// 取得中にユーザーが消えたケース。画像は返すが
+			// キャッシュには残さない (復活防止)。
 			return img, nil
 		}
-		// キャッシュ保存に失敗しても画像自体は返せるんや。
-		// 呼び出し側がログできるようエラーは添えるけど、
-		// 画像は捨てへんで。
+		// キャッシュ保存に失敗しても画像自体は返せる。
+		// 呼び出し側がログできるようエラーは添えるが、
+		// 画像は捨てない。
 		return img, fmt.Errorf("cache thumb: %w", err)
 	}
 	return img, nil
 }
 
-// DeleteUserThumbs はユーザーのキャッシュを全部消すんや
-// (ユーザー削除時と同名再作成前の掃除で使うで。前任者が
-// 何を見たかを引き継いだらあかんからな)。世代を進めて dead
-// 印も付けるから、削除前に始まった取得が削除後に完了しても
-// キャッシュ行は復活せえへんし、削除後に始まった取得も保存
-// せえへんのや。DB 削除が失敗しても無効化は先に効かせるで
-// (同名再作成前の掃除でもう1回消しにいくからな)。
+// DeleteUserThumbs はユーザーのキャッシュを全部消す
+// (ユーザー削除時と同名再作成前の掃除で使う。前任者が
+// 何を見たかを引き継がせないため)。世代を進めて dead
+// 印も付けるため、削除前に始まった取得が削除後に完了しても
+// キャッシュ行は復活せず、削除後に始まった取得も保存
+// しない。DB 削除が失敗しても無効化は先に効かせる
+// (同名再作成前の掃除でもう1回消しにいくため)。
 func (s *Service) DeleteUserThumbs(ctx context.Context, username string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -260,9 +260,9 @@ func (s *Service) DeleteUserThumbs(ctx context.Context, username string) error {
 }
 
 // ReviveUserThumbs は同名再作成が成功したユーザーの dead 印を
-// 外すんや。世代も進めるから、削除前に始まった取得 (古い世代)
-// は再作成後でも保存できへんで。再作成した本人の新しい取得
-// だけがキャッシュに入る形や。
+// 外す。世代も進めるため、削除前に始まった取得 (古い世代)
+// は再作成後でも保存できない。再作成した本人の新しい取得
+// だけがキャッシュに入る。
 func (s *Service) ReviveUserThumbs(username string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -282,8 +282,8 @@ func (s *Service) cacheGet(ctx context.Context, username, rawURL string) (Image,
 	if err != nil {
 		return Image{}, false, fmt.Errorf("get thumb cache: %w", err)
 	}
-	// 最終使用時刻の更新は追い出し順のためだけやから、
-	// 失敗しても画像は返すで。
+	// 最終使用時刻の更新は追い出し順のためだけなので、
+	// 失敗しても画像は返す。
 	_, _ = s.db.ExecContext(ctx, `
 		UPDATE thumb_cache SET last_used_at = ?
 		WHERE username = ? AND url = ?
@@ -292,15 +292,15 @@ func (s *Service) cacheGet(ctx context.Context, username, rawURL string) (Image,
 }
 
 // cachePut は画像をキャッシュへ入れて、ユーザーの合計が上限を
-// 超えたら最終使用が古いもんから追い出すんや。入れた直後の
-// 行自身は追い出し対象から外すで (1件で上限を超える画像は
-// MaxImageBytes の方が小さいから起きへんけどな)。
+// 超えたら最終使用が古いものから追い出す。入れた直後の
+// 行自身は追い出し対象から外す (1件で上限を超える画像は
+// MaxImageBytes の方が小さいため起きない)。
 //
-// gen は Fetch 開始時の世代や。取得中にユーザーが削除・再作成
-// されて世代が進んどったり、dead 印が付いとったりしたら保存を
-// 見送るんや (errCacheSkipped)。mu をトランザクション中ずっと
-// 持つから、DeleteUserThumbs の無効化＋行削除と競合して
-// 「確認後に削除、削除後に挿入」にはならへんで。
+// gen は Fetch 開始時の世代。取得中にユーザーが削除・再作成
+// されて世代が進んでいたり、dead 印が付いていたりしたら保存を
+// 見送る (errCacheSkipped)。mu をトランザクション中ずっと
+// 持つため、DeleteUserThumbs の無効化＋行削除と競合して
+// 「確認後に削除、削除後に挿入」にはならない。
 func (s *Service) cachePut(ctx context.Context, username, rawURL string, img Image, gen uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -361,7 +361,7 @@ func (s *Service) cachePut(ctx context.Context, username, rawURL string, img Ima
 	return nil
 }
 
-// newClient は共通の safehttp を使って SSRF 防御付きの HTTP クライアントを作るんや。
+// newClient は共通の safehttp を使って SSRF 防御付きの HTTP クライアントを作る。
 func (s *Service) newClient() *http.Client {
 	return safehttp.NewClient(safehttp.Options{
 		DialTimeout:           5 * time.Second,
@@ -393,9 +393,9 @@ func stripURLFragment(rawURL string) string {
 	return u.String()
 }
 
-// fetchRemote は外部画像を取得して検証するんや。返せるのは
+// fetchRemote は外部画像を取得して検証する。返せるのは
 // Content-Type が許可リストにあって実バイト列のマジックも
-// 一致した画像だけやで。
+// 一致した画像だけ。
 func (s *Service) fetchRemote(ctx context.Context, rawURL string) (Image, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -413,8 +413,8 @@ func (s *Service) fetchRemote(ctx context.Context, rawURL string) (Image, error)
 	}
 	req.Header.Set("User-Agent", dat.DefaultUserAgent)
 	req.Header.Set("Accept", "image/jpeg,image/png,image/gif,image/webp")
-	// Referer も Cookie も付けへんのや: 閲覧者の情報も
-	// サーバーのセッションも画像ホストへ渡したらあかんで。
+	// Referer も Cookie も付けない: 閲覧者の情報も
+	// サーバーのセッションも画像ホストへ渡さない。
 
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -442,9 +442,9 @@ func (s *Service) fetchRemote(ctx context.Context, rawURL string) (Image, error)
 }
 
 // allowedImageContentType は Content-Type ヘッダを検証して
-// 正規化した値を返すんや。許可するのは jpeg/png/gif/webp
-// だけで、SVG (image/svg+xml) はスクリプトを含みうるから
-// 除外や。image/jpg のような非標準表記は jpeg に寄せるで。
+// 正規化した値を返す。許可するのは jpeg/png/gif/webp
+// だけで、SVG (image/svg+xml) はスクリプトを含みうるため
+// 除外。image/jpg のような非標準表記は jpeg に寄せる。
 func allowedImageContentType(header string) (string, bool) {
 	mediaType, _, err := mime.ParseMediaType(header)
 	if err != nil {
@@ -464,8 +464,8 @@ func allowedImageContentType(header string) (string, bool) {
 }
 
 // imageMagicMatches は実バイト列の先頭が Content-Type の画像
-// 形式と一致するかを見るんや。Content-Type を偽った HTML 等を
-// 中継せえへんための二重確認やで。
+// 形式と一致するかを見る。Content-Type を偽った HTML 等を
+// 中継しないための二重確認。
 func imageMagicMatches(contentType string, body []byte) bool {
 	switch contentType {
 	case "image/jpeg":

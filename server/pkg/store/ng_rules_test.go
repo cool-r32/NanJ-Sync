@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// NGルールの CRUD と上限、連鎖あぼーん設定や (WishList 22)。
+// NGルールの CRUD と上限、連鎖あぼーん設定 (WishList 22)。
 func TestNGRules(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()
@@ -29,7 +29,7 @@ func TestNGRules(t *testing.T) {
 		t.Fatalf("AddNGRule watchoi: %v", err)
 	}
 
-	// 同じルールをもう1回入れても増えへん (重複は無視)。
+	// 同じルールをもう1回入れても増えない (重複は無視)。
 	if err := st.AddNGRule(ctx, "alice", NGRuleKindWord, "荒らし"); err != nil {
 		t.Fatalf("AddNGRule duplicate: %v", err)
 	}
@@ -37,12 +37,12 @@ func TestNGRules(t *testing.T) {
 	if len(rules) != 4 {
 		t.Fatalf("after duplicate add: %d rules, want 4", len(rules))
 	}
-	// 一覧は種類・値の順や。
+	// 一覧は種類・値の順。
 	if rules[0].Kind != NGRuleKindID || rules[1].Kind != NGRuleKindName || rules[2].Kind != NGRuleKindWatchoi || rules[3].Kind != NGRuleKindWord {
 		t.Fatalf("list order = %v, want id, name, watchoi, word", rules)
 	}
 
-	// 空の値と知らん種類は断られる。
+	// 空の値と未知の種類は拒否される。
 	if err := st.AddNGRule(ctx, "alice", NGRuleKindWord, "  "); err == nil {
 		t.Fatal("empty value should be rejected")
 	}
@@ -50,7 +50,7 @@ func TestNGRules(t *testing.T) {
 		t.Fatal("unknown kind should be rejected")
 	}
 
-	// ユーザー別や：bob には alice のルールは見えへん。
+	// ユーザー別：bob には alice のルールは見えない。
 	rules, _ = st.ListNGRules(ctx, "bob")
 	if len(rules) != 0 {
 		t.Fatalf("bob ListNGRules = %v, want empty", rules)
@@ -97,7 +97,7 @@ func TestNGChainAboon(t *testing.T) {
 		t.Fatal("after ON: enabled = false, want true")
 	}
 
-	// bob には影響せえへんのや (ユーザー別設定や)。
+	// bob には影響しない (ユーザー別設定)。
 	enabled, _ = st.NGChainAboon(ctx, "bob")
 	if enabled {
 		t.Fatal("bob NGChainAboon = true, want default false")

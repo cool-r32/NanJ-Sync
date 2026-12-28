@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// 書き込み履歴 (WishList 18) の抜粋用や: 成功した投稿の結果に
-// 送った本文そのものが乗ることの確認や。直接成功と確認経由の
-// 両方で、抜粋の元が取れるで
+// 書き込み履歴 (WishList 18) の抜粋用: 成功した投稿の結果に
+// 送った本文そのものが含まれることの確認である。直接成功と確認経由の
+// 両方で、抜粋の元が取れる。
 func TestPostedBodyOnImmediateSuccess(t *testing.T) {
 	service, _, threadURL := newMockService(t)
 

@@ -13,9 +13,9 @@ import (
 	"github.com/romtenma/monasync/pkg/store"
 )
 
-// 返信ポップアップからの NG 追加 (WishList 25) のテストや：
+// 返信ポップアップからの NG 追加 (WishList 25) のテスト：
 // ワッチョイ種別の判定、ポップアップの NG フォームと data 属性、
-// 追加後のスレへのリダイレクト (return_to) を確かめるで。
+// 追加後のスレへのリダイレクト (return_to) を確認する。
 
 func TestPostMatchesNGWatchoi(t *testing.T) {
 	withWatchoi := dat.Post{
@@ -53,8 +53,8 @@ func TestPostMatchesNGWatchoi(t *testing.T) {
 	}
 }
 
-// popupNGDatResult は NG ポップアップ用の2レスや：1件目は名前+
-// トリップ・ID・ワッチョイ全部持ち、2件目は ID もワッチョイも無し。
+// popupNGDatResult は NG ポップアップ用の2レス：1件目は名前+
+// トリップ・ID・ワッチョイをすべて持ち、2件目は ID もワッチョイも無し。
 func popupNGDatResult() *dat.Result {
 	posts := []dat.Post{
 		{Number: 1, Name: "テスト太郎◆trip123", Mail: "sage", Date: "2026/12/04(金) 12:00:00 ID:abcd1234 ﾜｯﾁｮｲW 1234-abcd", Body: "first"},
@@ -89,7 +89,7 @@ func TestReplyPopupNGForm(t *testing.T) {
 			t.Errorf("reply popup NG form missing %q", want)
 		}
 	}
-	// CSRF トークンがフォームに埋まっとるで。
+	// CSRF トークンがフォームに埋め込まれている。
 	if !strings.Contains(body, `name="csrf" value="`) {
 		t.Error("reply popup NG form should embed the CSRF token")
 	}
@@ -109,14 +109,14 @@ func TestReplyPopupNGDataAttributes(t *testing.T) {
 	seedPostingThread(t, srv)
 
 	body := getThreadView(t, srv, "/thread?url="+postableThreadURL)
-	// 1件目：名前はトリップ除き、ID・ワッチョイは日付欄からや。
+	// 1件目：名前はトリップ除き、ID・ワッチョイは日付欄から取得する。
 	// 期待値はフィクスチャ自身の日付欄から計算する (ずれ防止)。
 	res1 := popupNGDatResult().Thread.Posts[0]
 	want1 := `<button type="button" class="num" data-res="1" data-ng-name="` + dat.NameKey(res1.Name) + `" data-ng-id="` + dat.SplitHeader(res1.Date).ID + `" data-ng-watchoi="` + dat.SplitHeader(res1.Date).Watchoi + `">1</button>`
 	if !strings.Contains(body, want1) {
 		t.Errorf("res 1 button should carry NG data: want %q", want1)
 	}
-	// 2件目：ID もワッチョイも無し → 空文字や。
+	// 2件目：ID もワッチョイも無し → 空文字。
 	want2 := `<button type="button" class="num" data-res="2" data-ng-name="名無しさん" data-ng-id="" data-ng-watchoi="">2</button>`
 	if !strings.Contains(body, want2) {
 		t.Errorf("res 2 button should have empty NG data: want %q", want2)
@@ -129,7 +129,7 @@ func TestHandleNGAddReturnTo(t *testing.T) {
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 	ctx := context.Background()
 
-	// return_to がスレ URL なら、そっちに 303 で戻るで。
+	// return_to がスレ URL なら、そちらに 303 で戻る。
 	returnTo := "/thread?url=https%3A%2F%2Fexample.com%2Ftest%2Fread.cgi%2Fboard%2F100%2F#res3"
 	form := strings.NewReader("kind=name&value=%E8%8D%92%E3%82%89%E3%81%97&return_to=" + returnTo)
 	req := httptest.NewRequest(http.MethodPost, "/settings/ng/add", form)
@@ -141,7 +141,7 @@ func TestHandleNGAddReturnTo(t *testing.T) {
 		t.Fatalf("POST add with return_to: status = %d, want 303", rec.Code)
 	}
 	// http.Redirect は Location のクエリを正規化する (URL エスケープが
-	// ほどける) から、スレ URL とフラグメントで確かめるで。
+	// ほどける) ため、スレ URL とフラグメントで確認する。
 	loc := rec.Header().Get("Location")
 	parsedLoc, perr := neturl.Parse(loc)
 	if perr != nil || parsedLoc.Path != "/thread" || parsedLoc.Query().Get("url") != "https://example.com/test/read.cgi/board/100/" || parsedLoc.Fragment != "res3" {
@@ -152,7 +152,7 @@ func TestHandleNGAddReturnTo(t *testing.T) {
 		t.Fatalf("after add: rules = %v, want 1 name rule", rules)
 	}
 
-	// 他サイトへの return_to は無視して、設定画面に戻るで。
+	// 他サイトへの return_to は無視して、設定画面に戻る。
 	form = strings.NewReader("kind=id&value=abcdefgh&return_to=https://evil.example/")
 	req = httptest.NewRequest(http.MethodPost, "/settings/ng/add", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -166,7 +166,7 @@ func TestHandleNGAddReturnTo(t *testing.T) {
 		t.Fatalf("POST add with evil return_to: Location = %q, want /settings", loc)
 	}
 
-	// return_to 無しは今まで通り設定画面に戻るで。
+	// return_to 無しは従来どおり設定画面に戻る。
 	form = strings.NewReader("kind=watchoi&value=W1234-abcd")
 	req = httptest.NewRequest(http.MethodPost, "/settings/ng/add", form)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -185,11 +185,11 @@ func TestHandleNGAddReturnTo(t *testing.T) {
 	}
 }
 
-// 追加に失敗したときも、return_to がスレ URL ならスレに戻るで —
-// ただし無言やのうて、失敗メッセージ付きや。200件上限や空値・
-// 不正 kind のとき、メッセージ無しで戻ったら NG にしたつもりが
-// 入ってへんことに気づかへんからな。フラグメント (#resN) は
-// メッセージの後ろに残るで。
+// 追加に失敗したときも、return_to がスレ URL ならスレに戻る —
+// ただし無言ではなく、失敗メッセージ付きで戻る。200件上限や空値・
+// 不正 kind のとき、メッセージ無しで戻ると NG にしたつもりが
+// 入っていないことに気づかないため。フラグメント (#resN) は
+// メッセージの後ろに残る。
 func TestHandleNGAddReturnToFailure(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })

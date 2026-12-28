@@ -15,16 +15,16 @@ import (
 // WishList 16: 新規スレ立て (5ch)。
 //
 // スレ立ては返信と違って、まず板ページを読んで板が出した
-// 新規スレッド作成フォーム (site/bbs/time/cert) を取らなあかん
+// 新規スレッド作成フォーム (site/bbs/time/cert) を取る必要がある
 // (2026-12-17 のスパイクで生の板ページから確認済み)。フォーム
 // の欄は配信された順序のまま、タイトル/名前/メール/本文だけ
-// 読み手の値で差し替えて bbs.cgi へ送るんや。成功の答えは
+// 読み手の値で差し替えて bbs.cgi へ送る。成功の応答は
 // 返信と同じ「書きこみました」かスレへのリダイレクトで、新しい
 // スレの URL はその応答 (リダイレクト先かページ内のリンク)
-// から抜く。抜けへんかったら subject.txt でタイトル一致の
-// 最新スレを探すんや。UPLIFT・どんぐりの選択は返信と同じ
-// PostOptions で運ぶで。したらばは対象外や (16 は 5ch だけ)。
-// newThreadInfo は classify/storePending/Confirm へ新規スレ立て送信を伝える構造体や。
+// から抜く。抜けなければ subject.txt でタイトル一致の
+// 最新スレを探す。UPLIFT・どんぐりの選択は返信と同じ
+// PostOptions で運ぶ。したらばは対象外 (16 は 5ch だけ)。
+// newThreadInfo は classify/storePending/Confirm へ新規スレ立て送信を伝える構造体。
 type newThreadInfo struct {
 	boardURL string // 板トップ URL (https://<host>/<board>/)
 	board    string // 板ディレクトリ
@@ -33,7 +33,7 @@ type newThreadInfo struct {
 
 var newThreadLinkRegexp = regexp.MustCompile(`(?i)/test/read\.cgi/([a-zA-Z0-9_-]+)/(\d{9,})/`)
 
-// CreateThread は板に新しいスレッドを立てるやつや。
+// CreateThread は板に新しいスレッドを立てる。
 func (s *Service) CreateThread(ctx context.Context, boardURL, subject, name, mail, message string, opts PostOptions) (*Result, error) {
 	loc, ok := dat.ParseBoardURL(boardURL)
 	if !ok || dat.IsShitarabaURL(boardURL) || dat.IsShitarabaHost(boardURL) {
@@ -45,8 +45,8 @@ func (s *Service) CreateThread(ctx context.Context, boardURL, subject, name, mai
 	if strings.TrimSpace(message) == "" {
 		return nil, fmt.Errorf("thread message must not be empty")
 	}
-	// 3段階の外部通信が http.Server.WriteTimeout (15s) を大きく超過せんよう
-	// CreateThread 全体で共通のデッドラインを共有するで。
+	// 3段階の外部通信が http.Server.WriteTimeout (15s) を大きく超過しないよう
+	// CreateThread 全体で共通のデッドラインを共有する。
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 
@@ -63,10 +63,10 @@ func (s *Service) CreateThread(ctx context.Context, boardURL, subject, name, mai
 }
 
 // resolveNewThreadResult は、新規スレ立ての成功結果で新しいスレの
-// URL がまだ板 URL のままやったら、subject.txt でタイトル一致の
-// 最新スレを探して埋めるやつや (WishList 16)。見つからへんかったら
-// 立てたはずやのに場所が分からん旨のエラーにするんや — 黙って
-// 重複投稿するより、板の一覧で確認してもらう方がええからな。
+// URL がまだ板 URL のままなら、subject.txt でタイトル一致の
+// 最新スレを探して埋める (WishList 16)。見つからなければ
+// 立てたはずなのに場所が分からない旨のエラーにする — 黙って
+// 重複投稿するより、板の一覧で確認してもらう方がよいため。
 func (s *Service) resolveNewThreadResult(ctx context.Context, nt *newThreadInfo, result *Result) *Result {
 	if result.Kind != KindSuccess || result.ThreadURL != nt.boardURL {
 		return result
@@ -151,9 +151,9 @@ func extractNewThreadLink(page, target, board string) string {
 }
 
 // resolveNewThreadSubject は、立てたはずのスレの URL が応答から
-// 取れへんかったとき、subject.txt でタイトル一致の最新スレを
-// 探すやつや。キーは unix タイムスタンプやから、最大のキーが
-// 一番新しいスレやで。
+// 取れなかったとき、subject.txt でタイトル一致の最新スレを
+// 探す。キーは unix タイムスタンプのため、最大のキーが
+// 一番新しいスレ。
 func (s *Service) resolveNewThreadSubject(ctx context.Context, nt *newThreadInfo) (string, error) {
 	loc, ok := dat.ParseBoardURL(nt.boardURL)
 	if !ok {
@@ -166,7 +166,7 @@ func (s *Service) resolveNewThreadSubject(ctx context.Context, nt *newThreadInfo
 		return "", err
 	}
 	// 5ch は送信時に SJIS 変換（〜→～、非対応文字→&#...;）と前後空白の正規化を
-	// 行うため、比較側も同じラウンドトリップ正規化で照合するで。
+	// 行うため、比較側も同じラウンドトリップ正規化で照合する。
 	wantSubject := strings.TrimSpace(nt.subject)
 	wantNormalized := wantSubject
 	if enc, err := EncodeSJIS(wantSubject); err == nil {

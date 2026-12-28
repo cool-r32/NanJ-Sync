@@ -21,8 +21,8 @@ func TestPerUserTablesCoversAllUsernameTables(t *testing.T) {
 		listed[tbl] = true
 	}
 	// users テーブル自体は DeleteUser が条件付き DELETE で個別に消すため対象外。
-	// email_codes は createUser 時の事前掃除でサインアップ完了直前の行を消したら
-	// あかんため perUserTables から外し、DeleteUser 側で明示的に掃除するで。
+	// email_codes は createUser 時の事前掃除でサインアップ完了直前の行を消しては
+	// いけないため perUserTables から外し、DeleteUser 側で明示的に掃除する。
 	excluded := map[string]bool{
 		"users":       true,
 		"email_codes": true,

@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// スレを開いたときの新着チェック設定や。既定は OFF で、ユーザー別に
-// 保存されるんやで。
+// スレを開いたときの新着チェック設定。既定は OFF で、ユーザー別に
+// 保存される。
 func TestCheckFreshOnOpen(t *testing.T) {
 	st := openTestStore(t)
 	ctx := context.Background()
@@ -24,13 +24,13 @@ func TestCheckFreshOnOpen(t *testing.T) {
 		t.Fatal("after ON: enabled = false, want true")
 	}
 
-	// bob には影響せえへんのや (ユーザー別設定や)。
+	// bob には影響しない (ユーザー別設定)。
 	enabled, _ = st.CheckFreshOnOpen(ctx, "bob")
 	if enabled {
 		t.Fatal("bob CheckFreshOnOpen = true, want default false")
 	}
 
-	// OFF に戻せるんや。
+	// OFF に戻せる。
 	if err := st.SetCheckFreshOnOpen(ctx, "alice", false); err != nil {
 		t.Fatalf("SetCheckFreshOnOpen false: %v", err)
 	}

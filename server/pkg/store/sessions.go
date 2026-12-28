@@ -9,10 +9,10 @@ import (
 	"time"
 )
 
-// SessionTTL は WebUI セッションの絶対有効期限（30日・延長なし）や。
+// SessionTTL は WebUI セッションの絶対有効期限（30日・延長なし）。
 const SessionTTL = 30 * 24 * time.Hour
 
-// Session は sessions テーブルの有効な 1 行分や。
+// Session は sessions テーブルの有効な 1 行分。
 type Session struct {
 	Username  string
 	CreatedAt time.Time
@@ -24,7 +24,7 @@ func hashSessionToken(rawToken string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// CreateSession はトークンの SHA-256 ハッシュだけを sessions テーブルへ保存するで。
+// CreateSession はトークンの SHA-256 ハッシュだけを sessions テーブルへ保存する。
 // 同一ユーザーの複数セッション（複数端末）を許可する。
 func (s *Store) CreateSession(ctx context.Context, rawToken, username string, ttl time.Duration) error {
 	if rawToken == "" {
@@ -55,7 +55,7 @@ func (s *Store) CreateSession(ctx context.Context, rawToken, username string, tt
 	return nil
 }
 
-// GetSession はトークンに対応する有効なセッションを返すで。
+// GetSession はトークンに対応する有効なセッションを返す。
 // 期限切れまたは時刻形式が不正な行はアクセス時に削除し、found=false を返す。
 // 有効期限は絶対期限のため、取得しても延長しない。
 func (s *Store) GetSession(ctx context.Context, rawToken string) (Session, bool, error) {
@@ -90,7 +90,7 @@ func (s *Store) GetSession(ctx context.Context, rawToken string) (Session, bool,
 	}, true, nil
 }
 
-// DeleteSession は指定トークンのセッション行を 1 件削除するで。
+// DeleteSession は指定トークンのセッション行を 1 件削除する。
 func (s *Store) DeleteSession(ctx context.Context, rawToken string) error {
 	if rawToken == "" {
 		return nil
@@ -111,7 +111,7 @@ func (s *Store) deleteSessionByHash(ctx context.Context, tokenHash string) error
 	return nil
 }
 
-// DeleteSessionsByUser は指定ユーザーの全セッションを削除するで。
+// DeleteSessionsByUser は指定ユーザーの全セッションを削除する。
 func (s *Store) DeleteSessionsByUser(ctx context.Context, username string) error {
 	if username == "" {
 		return nil

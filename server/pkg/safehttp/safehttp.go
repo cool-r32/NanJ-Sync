@@ -1,8 +1,8 @@
-// Package safehttp は外部サーバー向け HTTP クライアントの共通 SSRF 防御や。
+// Package safehttp は外部サーバー向け HTTP クライアントの共通 SSRF 防御。
 //
 // 自宅 LAN 内運用サーバーからループバック・プライベート IP・リンクローカル・
-// クラウドメタデータ等へ到達させへんよう、Dialer.Control フックで DNS 解決後の
-// 実接続先 IP を検証するで。Proxy 環境変数も無効化して迂回経路を塞ぐんや。
+// クラウドメタデータ等へ到達させないよう、Dialer.Control フックで DNS 解決後の
+// 実接続先 IP を検証する。Proxy 環境変数も無効化して迂回経路を塞ぐ。
 package safehttp
 
 import (
@@ -16,38 +16,38 @@ import (
 	"time"
 )
 
-// ErrBlocked は SSRF 防御で接続・リダイレクトを拒否したときのエラーや。
+// ErrBlocked は SSRF 防御で接続・リダイレクトを拒否したときのエラー。
 var ErrBlocked = errors.New("safehttp: blocked destination")
 
-// Options は NewClient の設定や。ゼロ値は安全な既定値になるで。
+// Options は NewClient の設定。ゼロ値は安全な既定値になる。
 type Options struct {
-	// Timeout は Client.Timeout や。0 のときは無制限（呼び出し側の ctx で制御）。
+	// Timeout は Client.Timeout。0 のときは無制限（呼び出し側の ctx で制御）。
 	Timeout time.Duration
-	// DialTimeout は TCP 接続タイムアウトや（既定 5 秒）。
+	// DialTimeout は TCP 接続タイムアウト（既定 5 秒）。
 	DialTimeout time.Duration
-	// TLSHandshakeTimeout は TLS ハンドシェイク上限や（既定 5 秒）。
+	// TLSHandshakeTimeout は TLS ハンドシェイク上限（既定 5 秒）。
 	TLSHandshakeTimeout time.Duration
-	// ResponseHeaderTimeout は応答ヘッダ待ち上限や（既定 10 秒）。
+	// ResponseHeaderTimeout は応答ヘッダ待ち上限（既定 10 秒）。
 	ResponseHeaderTimeout time.Duration
-	// MaxRedirects は許可するリダイレクト回数上限や（既定 5、負値ならリダイレクト禁止）。
+	// MaxRedirects は許可するリダイレクト回数上限（既定 5、負値ならリダイレクト禁止）。
 	MaxRedirects int
-	// RequireHTTPSRedirect はリダイレクト先を https に限定する設定や。
-	// AllowPrivate が true のときだけ http のループバックを許すで。
+	// RequireHTTPSRedirect はリダイレクト先を https に限定する設定。
+	// AllowPrivate が true のときだけ http のループバックを許す。
 	RequireHTTPSRedirect bool
-	// RequireSameHostRedirect はリダイレクト先を初回リクエストと同一ホストに限定する設定や。
-	// 認証情報を含む POST (UPLIFT ログイン等) が 307/308 で他ホストへ転送されるのを防ぐで。
+	// RequireSameHostRedirect はリダイレクト先を初回リクエストと同一ホストに限定する設定。
+	// 認証情報を含む POST (UPLIFT ログイン等) が 307/308 で他ホストへ転送されるのを防ぐ。
 	RequireSameHostRedirect bool
-	// Transport が非 nil のときは新規生成せずその RoundTripper を再利用するで。
+	// Transport が非 nil のときは新規生成せずその RoundTripper を再利用する。
 	Transport http.RoundTripper
-	// Jar は任意の CookieJar や。
+	// Jar は任意の CookieJar。
 	Jar http.CookieJar
 	// AllowPrivate は単体テストで httptest (127.0.0.1) へ繋ぐための
-	// フックや。本番コードでは絶対に true にしたらあかんで。
+	// フック。本番コードでは絶対に true にしてはならない。
 	AllowPrivate bool
-	// AllowPrivateFunc が非 nil のときは接続ごとに呼ばれるで
-	// (thumb.Service.allowPrivate のような後から切り替えるテスト向けや)。
+	// AllowPrivateFunc が非 nil のときは接続ごとに呼ばれる
+	// (thumb.Service.allowPrivate のような後から切り替えるテスト向け)。
 	AllowPrivateFunc func() bool
-	// WrapBlocked が非 nil のときはブロックエラーをこのセンチネルで包むで。
+	// WrapBlocked が非 nil のときはブロックエラーをこのセンチネルで包む。
 	WrapBlocked error
 }
 
@@ -66,7 +66,7 @@ func (t *validatingRoundTripper) RoundTrip(req *http.Request) (*http.Response, e
 	return t.base.RoundTrip(req)
 }
 
-// SameHostPort は 2 つの URL が同じホスト・実効ポート（http=80, https=443）を指すか判定するで。
+// SameHostPort は 2 つの URL が同じホスト・実効ポート（http=80, https=443）を指すか判定する。
 func SameHostPort(a, b *url.URL) bool {
 	if a == nil || b == nil {
 		return false
@@ -92,7 +92,7 @@ func effectivePort(u *url.URL) string {
 	}
 }
 
-// NewClient は SSRF 防御付きの *http.Client を返すんや。
+// NewClient は SSRF 防御付きの *http.Client を返す。
 func NewClient(opts Options) *http.Client {
 	transport := opts.Transport
 	if transport == nil {
@@ -133,7 +133,7 @@ func NewClient(opts Options) *http.Client {
 	}
 }
 
-// NewTransport は SSRF 防御付きの *http.Transport を返すんや。
+// NewTransport は SSRF 防御付きの *http.Transport を返す。
 func NewTransport(opts Options) *http.Transport {
 	dialTimeout := opts.DialTimeout
 	if dialTimeout <= 0 {
@@ -173,7 +173,7 @@ func NewTransport(opts Options) *http.Transport {
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   tlsTimeout,
 		ResponseHeaderTimeout: hdrTimeout,
-		// プロキシ環境変数は使わへん: 接続先検証の迂回経路を塞ぐためや。
+		// プロキシ環境変数は使わない: 接続先検証の迂回経路を塞ぐため。
 		Proxy: nil,
 	}
 }
@@ -185,9 +185,9 @@ func wrapBlocked(sentinel error, err error) error {
 	return fmt.Errorf("%w: %w", sentinel, err)
 }
 
-// IsLoopbackHost はホストがループバック（localhost または 127.0.0.0/8 / ::1）かどうかを返すんや。
+// IsLoopbackHost はホストがループバック（localhost または 127.0.0.0/8 / ::1）かどうかを返す。
 // このマシン上に留まるホストなら平文のやり取りが認証情報をネットワークへ漏らすことは
-// あらへんのや（テストがローカルモックへ正当に向ける場所でもあるんやで）。
+// ない（テストがローカルモックへ正当に向ける場所でもある）。
 func IsLoopbackHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
@@ -200,8 +200,8 @@ func isLoopbackHost(host string) bool {
 	return IsLoopbackHost(host)
 }
 
-// ValidateURL は外部取得先 URL の基本形を検証するんや:
-// http/https のみ、ホスト必須、ユーザー情報は拒否や。
+// ValidateURL は外部取得先 URL の基本形を検証する:
+// http/https のみ、ホスト必須、ユーザー情報は拒否。
 func ValidateURL(u *url.URL) error {
 	if u == nil {
 		return fmt.Errorf("%w: nil url", ErrBlocked)
@@ -219,7 +219,7 @@ func ValidateURL(u *url.URL) error {
 	return nil
 }
 
-// blockedCIDRs は接続を拒否する IP 範囲や。
+// blockedCIDRs は接続を拒否する IP 範囲。
 var blockedCIDRs = func() []*net.IPNet {
 	cidrs := []string{
 		"0.0.0.0/8",       // "this host" / ソフトウェア範囲
@@ -269,8 +269,8 @@ var blockedCIDRs = func() []*net.IPNet {
 	return nets
 }()
 
-// IsPublicIP は接続してええ公開 IP かどうかを返すんや。
-// IPv4-mapped IPv6 は IPv4 に落としてから見るで。
+// IsPublicIP は接続してよい公開 IP かどうかを返す。
+// IPv4-mapped IPv6 は IPv4 に落としてから判定する。
 func IsPublicIP(ip net.IP) bool {
 	if ip == nil {
 		return false

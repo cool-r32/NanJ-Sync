@@ -53,50 +53,50 @@ type SyncLog struct {
 }
 
 // ReplaceSnapshot はクライアントの同期リクエストを保存済みスナップショットへ
-// マージして、マージ後の保存済みスナップショット全部を返すんや。
+// マージし、マージ後の保存済みスナップショット全体を返す。
 //
-// フォークの意味論や (上流 MonaSync から変えとるで): 上流はリクエストを
-// 完全なスナップショットとして扱うて、そこにおらん保存済みスレを全部
-// 消しとったんや。けど ChMate は差分スタイルのクライアントやねん —
-// 変更なし同期は空のお気に入りグループを送ってくるんや — せやから
-// "absent from the request" が "deleted" を意味したら絶対あかんのや。
-// このフォークはせやからマージだけしかせえへんのや:
+// フォークの意味論 (上流 MonaSync から変更): 上流はリクエストを
+// 完全なスナップショットとして扱い、そこに含まれない保存済みスレをすべて
+// 削除していた。しかし ChMate は差分スタイルのクライアントであり、
+// 変更なし同期では空のお気に入りグループを送ってくる。そのため
+// "absent from the request" を "deleted" とみなしてはならない。
+// よってこのフォークはマージのみを行う:
 //
-//   - リクエストにおるスレはアップサートされるんや (read/now/count は
-//     最大値でマージや)。その URL の墓石はアップサートをブロックせえへん:
+//   - リクエストに含まれるスレはアップサートされる (read/now/count は
+//     最大値でマージ)。その URL の墓石はアップサートをブロックしない:
 //     バックアップから復元されたクライアントは、管理者の削除が墓石に
-//     したスレを正当に再送信するんやし、そいつらを拒否したらその
-//     クライアントを消し飛ばしてまうんや。DeleteThread は帳簿付けの
-//     ために今も墓石を記録するけど、もう削除をクライアントへ伝播せえへん。
-//   - リクエストにおらんスレはそのまま保持されて、返されるレコードに
-//     含まれるんや (クライアントの sync_number の後に変わっとったら
-//     state "a"、そうやなかったら "n" や)。
+//     したスレを正当に再送信するため、それらを拒否するとその
+//     クライアントのデータを消してしまう。DeleteThread は帳簿付けの
+//     ために今も墓石を記録するが、削除をクライアントへ伝播することはない。
+//   - リクエストに含まれないスレはそのまま保持され、返されるレコードに
+//     含まれる (クライアントの sync_number の後に変更されていれば
+//     state "a"、そうでなければ "n")。
 //
-// トレードオフや: あるデバイスで消されたお気に入りは他では消えへんし、
-// 戻ってくることもあるんや。保存データの安全が削除伝播より優先やで。
+// トレードオフ: あるデバイスで消されたお気に入りは他では消えず、
+// 戻ってくることもある。保存データの安全を削除伝播より優先している。
 //
-// 削除同期 (Phase 4) は厳しいガードの下でだけこれを緩めるんや: 管理者
-// 設定 deletion_sync_enabled が ON でなあかんし (デフォルトは OFF や)、
-// リクエストの sync_number は非ゼロでなあかんし、リクエストはお気に入り
-// スレを最低一つ運んできてなあかんのや。そのとき — そのときに限るんや —
-// リクエストにおらん保存済みスレは、保持される代わりにゴミ箱へ移されるんや
-// (deleted_threads や、復元のためにデータは保持しとるで)。設定が
-// OFF やったら上記のコードパスは変わらへんのや。
+// 削除同期 (Phase 4) は厳しいガードの下でのみこれを緩和する: 管理者
+// 設定 deletion_sync_enabled が ON であること (デフォルトは OFF)、
+// リクエストの sync_number が非ゼロであること、リクエストがお気に入り
+// スレを最低 1 つ含んでいること。そのとき — そのときに限り —
+// リクエストに含まれない保存済みスレは、保持される代わりにゴミ箱へ移される
+// (deleted_threads に復元のためのデータを保持する)。設定が
+// OFF であれば上記のコードパスは変わらない。
 //
-// ガードが成立しとっても例外が一つ適用されるんや: ServerAdded のフラグが
-// 立ったスレ (サーバー自身がお気に入りに入れたもんや — 板ページからの
-// 追加かゴミ箱からの復元や — まだどのクライアントも送り返してへん
-// やつや) は決して削除解釈されへんのや。クライアントはそのスレが
-// 存在すること自体まだ知らんのやから、そいつがおらんことに削除の
-// 意図はあらへんねん; 解釈したらクライアントが受け取る前にそのスレを
-// ゴミ箱行きにしてまうんや。フラグはそのスレがタイトル付きでリクエストに
-// 初めて現れたときに消えて、それ以降は他のどのスレとも同じように
-// 解釈されるんやで。
+// ガードが成立していても例外が 1 つ適用される: ServerAdded フラグが
+// 立ったスレ (サーバー自身がお気に入りに入れたもの — 板ページからの
+// 追加またはゴミ箱からの復元 — で、まだどのクライアントも送り返していない
+// スレ) は決して削除解釈されない。クライアントはそのスレが
+// 存在すること自体まだ知らないため、欠けていることに削除の
+// 意図はなく、削除解釈するとクライアントが受け取る前に
+// ゴミ箱行きにしてしまう。フラグはそのスレがタイトル付きでリクエストに
+// 初めて現れたときに消え、それ以降は他のどのスレとも同じように
+// 解釈される。
 func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxml.Request, dailyLimit int64) ([]ThreadRecord, ClientState, error) {
 	if req.SyncNumber < 0 || req.SyncNumber == math.MaxInt64 {
 		return nil, ClientState{}, ErrInvalidSyncNumber
 	}
-	// dirByID はリクエストだけから作る純粋な計算やから、tx の外で作っとくで。
+	// dirByID はリクエストだけから作る純粋な計算なので、tx の外で作成する。
 	dirByID := make(map[string]string, len(req.Entities.Threads))
 	collectDirIDs(req.ThreadGroup.Dirs, "", dirByID)
 
@@ -209,8 +209,8 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 		}
 
 		if prevInReq, dupInReq := recordsByURL[record.URL]; dupInReq {
-			// 同一リクエスト内に同じ URL が重複しとる場合は、先のエントリの進捗と
-			// サーバー由来の属性を落とさんようマージするで。
+			// 同一リクエスト内に同じ URL が重複している場合は、先のエントリの進捗と
+			// サーバー由来の属性を落とさないようマージする。
 			record = mergeThreadRecord(prevInReq, record)
 			record.Dir = normalizeDirName(record.Dir)
 			record.Folder = prevInReq.Folder
@@ -231,21 +231,21 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 			record = mergeThreadRecord(prev, record)
 			record.Dir = normalizeDirName(record.Dir)
 			record.UpdatedAt = prev.UpdatedAt
-			// folder はクライアントが送ってこへん WebUI だけの値や。
-			// merge は current (folder は空) を土台にするから、
-			// ここで既存の値を引き継がへんと、同期の全消し＋
-			// 入れ直しでフォルダが消えてしまうで。
+			// folder はクライアントが送ってこない WebUI 専用の値である。
+			// merge は current (folder は空) を土台にするため、
+			// ここで既存の値を引き継がないと、同期の全消し＋
+			// 入れ直しでフォルダが消えてしまう。
 			record.Folder = prev.Folder
-			// archived も同じく WebUI だけの値や: クライアントは
-			// 送ってこへんから、ここで引き継がへんと同期のたびに
-			// 消えてしまうで。
+			// archived も同じく WebUI 専用の値である。クライアントは
+			// 送ってこないため、ここで引き継がないと同期のたびに
+			// 消えてしまう。
 			record.Archived = prev.Archived
 			serverChanged := prev.Sync > requestSyncNumber
 			if serverChanged {
 				// サーバー側にクライアント未見の変更があるときは、WebUI 等で
-				// 変えた星 (Dir) をクライアントの古い値で上書きさせへん。
+				// 変えた星 (Dir) をクライアントの古い値で上書きさせない。
 				// サーバー値を正として後ろの recordChanged / State="u" 判定へ渡し、
-				// 応答の新しい Dir グループで端末へ押し戻すで。
+				// 応答の新しい Dir グループで端末へ押し戻す。
 				record.Dir = normalizeDirName(prev.Dir)
 			}
 			recordChanged := threadPayloadChanged(prev, record)
@@ -262,7 +262,7 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 				record.State = "u"
 			}
 		} else {
-			// 新しいスレか、墓石がまだファイルに残っとるスレや。
+			// 新しいスレか、墓石がまだファイルに残っているスレ。
 			record.Dir = normalizeDirName(record.Dir)
 			record.UpdatedAt = now
 		}
@@ -270,17 +270,17 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 		if record.Title == "" {
 			continue
 		}
-		// 受理したスレについてのみ墓石を消すで (空タイトルで弾かれた
-		// エントリが墓石を消してまわんようにや)。
+		// 受理したスレについてのみ墓石を消す (空タイトルで弾かれた
+		// エントリが墓石を消してしまわないようにするため)。
 		delete(deletedByURL, record.URL)
 
-		// クライアントがこのスレをタイトル付きで送ってきたんやから、そいつは
-		// これを保持しとるんや: サーバー追加の保護は役目を終えて
-		// 消えるんやで。タイトルなしの送信は採用の証拠やあらへん —
-		// 上のマージは空のタイトルを保存済みレコードから埋めるんやから、
-		// 数えるのは生のリクエストタイトルやねん — その場合は
-		// 保護は残るんや。(クライアントが初めて送るスレについては
-		// フラグは一度も立っとらんかったんやから、これは no-op やで。)
+		// クライアントがこのスレをタイトル付きで送ってきたので、クライアントは
+		// これを保持している。サーバー追加の保護は役目を終えて
+		// 消える。タイトルなしの送信は採用の証拠ではない —
+		// 上のマージは空のタイトルを保存済みレコードから埋めるため、
+		// 判定に使うのは生のリクエストタイトルである — その場合は
+		// 保護が残る。(クライアントが初めて送るスレについては
+		// フラグはそもそも立っていないため、これは no-op。)
 		if strings.TrimSpace(thread.Title) != "" {
 			record.ServerAdded = false
 		} else if prevInReq, dupInReq := recordsByURL[record.URL]; dupInReq {
@@ -297,13 +297,13 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 	if err != nil {
 		return nil, ClientState{}, err
 	}
-	// 削除解釈はオプトインや (設定 deletion_sync_enabled、
-	// デフォルトは OFF や) ガード付きやねん、ChMate は差分を送るからや:
-	// おらんことが "deleted on this device" を意味するのはリクエストが
-	// 本物のスナップショットのときだけや — sync_number > 0 かつ
-	// 実際に受理されたお気に入りスレが最低1件あることや。さらに複数端末運用で
+	// 削除解釈はオプトイン (設定 deletion_sync_enabled、
+	// デフォルトは OFF) かつガード付きである。ChMate は差分を送るため、
+	// 欠けていることが "deleted on this device" を意味するのはリクエストが
+	// 本物のスナップショットのときだけ — sync_number > 0 かつ
+	// 実際に受理されたお気に入りスレが最低 1 件あること。さらに複数端末運用で
 	// 古い sync_number の端末が他端末で後から追加・更新されたスレを誤削除
-	// せんよう、record.Sync <= requestSyncNumber のスレだけを削除解釈するで。
+	// しないよう、record.Sync <= requestSyncNumber のスレだけを削除解釈する。
 	interpretDeletions := deletionEnabled && requestSyncNumber > 0 && len(seen) >= 1
 
 	for url, record := range existing {
@@ -334,14 +334,14 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 	}
 
 	// ChMate は返されたエンティティからお気に入りリストを再構築して同期
-	// 応答を適用するんや。"n" と印されたエンティティは title/read/now/
-	// count のペイロードを運ばへんのや (buildResponse を見えや)、せやから
-	// 再構築スタイルのクライアントはそいつを再構築できずに落としてまうんや —
-	// このサーバー相手の完全な往復で、全部のスレが保存されて返されとったのに
-	// ChMate のお気に入りが消し飛んだんや (2026-12-03 に実験で確認済みや)。
-	// ペイロードなしのエンティティは決して返したらあかん: 全部のレコードを
-	// "a" として報告するんや (マージが既にそう決めとる場合は "u" や)、
-	// ほしたらペイロードは常についてくるんやで。
+	// 応答を適用する。"n" と印されたエンティティは title/read/now/
+	// count のペイロードを運ばないため (buildResponse を参照)、
+	// 再構築スタイルのクライアントはそれを再構築できずに落としてしまう —
+	// このサーバー相手の完全な往復で、全スレが保存・返却されていたのに
+	// ChMate のお気に入りが消し飛んだ (2026-12-03 に実験で確認済み)。
+	// ペイロードなしのエンティティは決して返してはならない: 全レコードを
+	// "a" として報告する (マージが既にそう決めている場合は "u")。
+	// そうすればペイロードは常に含まれる。
 	for url, record := range recordsByURL {
 		if record.State == "n" {
 			record.State = "a"
@@ -534,8 +534,8 @@ func (s *Store) GetRecentSyncLogs(ctx context.Context, username string, limit in
 	return logs, nil
 }
 
-// SaveExtraGroups はクライアントのお気に入りやない thread_groups の
-// 生 XML を保存するんや (例: ChMate の category="label" グループや)。
+// SaveExtraGroups はクライアントのお気に入りではない thread_groups の
+// 生 XML を保存する (例: ChMate の category="label" グループ)。
 func (s *Store) SaveExtraGroups(ctx context.Context, username, xmlText string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -552,8 +552,8 @@ func (s *Store) SaveExtraGroups(ctx context.Context, username, xmlText string) e
 	return nil
 }
 
-// LoadExtraGroups はユーザー向けに保存されたお気に入りやない
-// thread_groups XML を返すんや、一度も受け取ってへんかったら "" やで。
+// LoadExtraGroups はユーザー向けに保存されたお気に入りではない
+// thread_groups XML を返す。一度も受け取っていない場合は "" を返す。
 func (s *Store) LoadExtraGroups(ctx context.Context, username string) (string, error) {
 	var xmlText string
 	err := retryOnLockedErr(ctx, func() error {
@@ -634,8 +634,8 @@ func mergeThreadRecord(prev ThreadRecord, current ThreadRecord) ThreadRecord {
 	if merged.Dir == "" {
 		merged.Dir = prev.Dir
 	}
-	// rt/pt は素通しや: そいつらを省略したリクエストは、前に保存された
-	// 値を消す代わりに保持するんやで。
+	// rt/pt は素通しである。それらを省略したリクエストは、前に保存された
+	// 値を消す代わりに保持する。
 	if merged.RT == nil {
 		merged.RT = prev.RT
 	}

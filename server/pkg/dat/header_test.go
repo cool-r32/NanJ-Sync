@@ -2,9 +2,9 @@ package dat
 
 import "testing"
 
-// H4 / WishList 03 や：投稿者抽出の裏にあるヘッダ分解やで。
-// 保存されたフィールドは絶対に変わらへん；SplitHeader は
-// そこから識別子を読み出すだけや。
+// H4 / WishList 03：投稿者抽出の裏にあるヘッダ分解。
+// 保存されたフィールドは絶対に変わらない；SplitHeader は
+// そこから識別子を読み出すだけである。
 func TestSplitHeader(t *testing.T) {
 	cases := []struct {
 		date    string
@@ -28,20 +28,20 @@ func TestSplitHeader(t *testing.T) {
 			watchoi: "ab12-cd34",
 		},
 		{
-			// 識別子が全く無いんや：フィールド全体が Main や。
+			// 識別子が全く無い：フィールド全体が Main。
 			date: "2026/12/03(木) 20:15:30.12",
 			main: "2026/12/03(木) 20:15:30.12",
 		},
 		{
-			// 他のトークン（BE 値）はその場で Main に残るで。
+			// 他のトークン（BE 値）はその場で Main に残る。
 			date: "2026/12/03(木) 20:15:30.12 ID:AbCdEf12 BE:12345678-aBcD",
 			main: "2026/12/03(木) 20:15:30.12 BE:12345678-aBcD",
 			id:   "AbCdEf12",
 		},
 		{
-			// したらば 形式のフィールドや：ParseShitaraba は ID
-			// スロットを " ID:xxx" として折り込むんや、それは
-			// 同じ方法で分解されるで。
+			// したらば 形式のフィールド：ParseShitaraba は ID
+			// スロットを " ID:xxx" として折り込み、それは
+			// 同じ方法で分解される。
 			date: "2026/12/03(木) 20:15:30 ID:host.example.jp",
 			main: "2026/12/03(木) 20:15:30",
 			id:   "host.example.jp",
@@ -57,9 +57,9 @@ func TestSplitHeader(t *testing.T) {
 }
 
 // NameKey は名前フィールドの名前部分を、名前フィルタが
-// マッチさせるプレーンテキストに落とすやつや (WishList 11)：
-// 装飾マークアップは剥がして、エンティティはアンエスケープ
-// して、トリップコードは含まへんで。どんぐり装飾は剥がさへん。
+// マッチさせるプレーンテキストに落とす (WishList 11)：
+// 装飾マークアップは剥がし、エンティティはアンエスケープ
+// し、トリップコードは含まない。どんぐり装飾は剥がさない。
 func TestNameKey(t *testing.T) {
 	cases := map[string]string{
 		"名無しさん":                                  "",
@@ -70,8 +70,8 @@ func TestNameKey(t *testing.T) {
 		"警備員[Lv.1][新][苗]":                        "警備員[Lv.1][新][苗]",
 		"◆AbCdEfGh12":                            "",
 	}
-	// 最初のケースは別にチェックするで：プレーンな名前は
-	// 自分自身にマップされるんや。
+	// 最初のケースは別にチェックする：プレーンな名前は
+	// 自分自身にマップされる。
 	if got := NameKey("名無しさん"); got != "名無しさん" {
 		t.Errorf("NameKey(plain) = %q", got)
 	}
@@ -85,10 +85,10 @@ func TestNameKey(t *testing.T) {
 	}
 }
 
-// WishList 11 や：名前とトリップは別項目や。SplitNameField は
+// WishList 11：名前とトリップは別項目。SplitNameField は
 // タグの外の最後の ◆ で分け、TripKey はトリップ単体のキーを
-// 返すで。途中からコテハンを付けた投稿者は、名前抽出では
-// 前後両方、トリップ抽出では付けた後だけが拾えるんや。
+// 返す。途中からコテハンを付けた投稿者は、名前抽出では
+// 前後両方、トリップ抽出では付けた後だけが拾える。
 func TestSplitNameFieldAndTripKey(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -100,14 +100,14 @@ func TestSplitNameFieldAndTripKey(t *testing.T) {
 		{"<b>コテハン</b> ◆AbCdEfGh12", "コテハン", "◆AbCdEfGh12"},
 		{"コテハン◆AbCdEfGh12", "コテハン", "◆AbCdEfGh12"},
 		{"◆AbCdEfGh12", "", "◆AbCdEfGh12"},
-		// ◆ の後ろが空っぽや：トリップやあらへん、名前の一部や。
+		// ◆ の後ろが空：トリップではなく、名前の一部。
 		{"名前◆", "名前◆", ""},
 		{"名前 ◆ ", "名前 ◆", ""},
-		// 名前の中の ◆ は最後の1つだけがトリップの境目や。
+		// 名前の中の ◆ は最後の1つだけがトリップの境目。
 		{"◆好き ◆AbCdEfGh12", "◆好き", "◆AbCdEfGh12"},
-		// タグの中の ◆ は境目にせえへんで。
+		// タグの中の ◆ は境目にしない。
 		{`<span title="◆x">赤い人</span>`, "赤い人", ""},
-		// どんぐり装飾は剥がさへん (運用者判断)。
+		// どんぐり装飾は剥がさない (運用者判断)。
 		{"警備員[Lv.1][新][苗]", "警備員[Lv.1][新][苗]", ""},
 		{"警備員[Lv.2][苗]", "警備員[Lv.2][苗]", ""},
 	}
@@ -119,7 +119,7 @@ func TestSplitNameFieldAndTripKey(t *testing.T) {
 			t.Errorf("TripKey(%q) = %q, want %q", tc.name, got, tc.tripKey)
 		}
 	}
-	// レベルが変わったら名前キーは別物や (許容済みの分裂)。
+	// レベルが変わったら名前キーは別物 (許容済みの分裂)。
 	if NameKey("警備員[Lv.1][新][苗]") == NameKey("警備員[Lv.2][苗]") {
 		t.Errorf("donguri decoration must not be stripped from the name key")
 	}

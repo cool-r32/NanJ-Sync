@@ -3,8 +3,8 @@ package dat
 import "testing"
 
 // PlainBodyText は引用返信 (WishList 14) 用に、生の DAT 本文を
-// プレーンテキストに戻すやつや：<br> は改行に、アンカーは
-// 内側テキストだけに、実体参照はほどかれるで。
+// プレーンテキストに戻す：<br> は改行に、アンカーは
+// 内側テキストだけに、実体参照はほどかれる。
 func TestPlainBodyText(t *testing.T) {
 	cases := []struct {
 		in   string

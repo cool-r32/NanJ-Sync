@@ -61,7 +61,7 @@ func TestMigrationAddsUsersEmailAndEmailCodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	// users.email 列と email_codes テーブルが無い旧スキーマを模擬するで。
+	// users.email 列と email_codes テーブルが無い旧スキーマを模擬する。
 	if _, err := db.Exec(`
 		CREATE TABLE users (
 			username TEXT PRIMARY KEY,
@@ -103,7 +103,7 @@ func TestMigrationAddsUsersEmailAndEmailCodes(t *testing.T) {
 		t.Fatalf("legacy1 email = %+v, want NULL", rawEmail)
 	}
 
-	// email_codes テーブルが作られとること。
+	// email_codes テーブルが作られていること。
 	exists, err := tableExists(ctx, st.db, "email_codes")
 	if err != nil || !exists {
 		t.Fatalf("email_codes exists = %v, err = %v; want true", exists, err)

@@ -101,7 +101,7 @@ func TestHandleNewThreadSubmitSuccess(t *testing.T) {
 	if poster.lastOpts.NoUplift || poster.lastOpts.NoDonguri {
 		t.Fatalf("CreateThread opts = %+v, want both checked (NoUplift/NoDonguri false)", poster.lastOpts)
 	}
-	// 書き込み履歴に新しいスレの行が残るんや (WishList 18)。
+	// 書き込み履歴に新しいスレの行が残る (WishList 18)。
 	entries, err := st.ListPostHistory(context.Background(), "user", 10, 0)
 	if err != nil {
 		t.Fatalf("ListPostHistory: %v", err)
@@ -109,9 +109,9 @@ func TestHandleNewThreadSubmitSuccess(t *testing.T) {
 	if len(entries) != 1 || entries[0].URL != newThreadURL || entries[0].Title != "タイトル" || entries[0].Excerpt != ">>1 です" {
 		t.Fatalf("post history = %+v, want one row for the new thread", entries)
 	}
-	// 立てたスレはお気に入りに登録されとらんと、リダイレクト先の
-	// viewer が 404 を返すんや (立てたては未登録やからな)。
-	// 成功したらその場で ★組に 1 レスで登録されるで。
+	// 立てたスレがお気に入りに登録されていないと、リダイレクト先の
+	// viewer が 404 を返す (立てたては未登録のため)。
+	// 成功するとその場で ★組に 1 レスで登録される。
 	record, found, err := st.GetThread(context.Background(), "user", newThreadURL)
 	if err != nil {
 		t.Fatalf("GetThread: %v", err)
@@ -131,7 +131,7 @@ func TestHandleNewThreadSubmitUpliftOff(t *testing.T) {
 	}
 	srv, _ := newPostingServer(t, poster)
 
-	// チェックボックスを出したのに欄が無い = 外した、やで
+	// チェックボックスを出したのに欄が無い = 外した、という扱い
 	form := url.Values{
 		"board": {newThreadBoardURL}, "subject": {"タイトル"}, "message": {"hello"},
 	}
@@ -151,7 +151,7 @@ func TestHandleNewThreadSubmitKeepsHistoricalBehaviorWhenNotOffered(t *testing.T
 	}
 	srv, _ := newPostingServer(t, poster)
 
-	// チェックボックス自体が出てへんときは、欄が無くても既定通りやで
+	// チェックボックス自体が出ていないときは、欄が無くても既定通り
 	form := url.Values{
 		"board": {newThreadBoardURL}, "subject": {"タイトル"}, "message": {"hello"},
 	}
@@ -216,8 +216,8 @@ func TestHandleNewThreadConfirmSuccessRedirects(t *testing.T) {
 	if loc := rec.Header().Get("Location"); loc != "/thread?url="+url.QueryEscape(newThreadURL) {
 		t.Fatalf("Location = %q, want the new thread page", loc)
 	}
-	// 確認経由の成功でも書き込み履歴に残るんや — タイトルは
-	// Result.Subject から取る (保存済みスレがあらへんからな)。
+	// 確認経由の成功でも書き込み履歴に残る — タイトルは
+	// Result.Subject から取る (保存済みスレが無いため)。
 	entries, err := st.ListPostHistory(context.Background(), "user", 10, 0)
 	if err != nil {
 		t.Fatalf("ListPostHistory: %v", err)
@@ -225,8 +225,8 @@ func TestHandleNewThreadConfirmSuccessRedirects(t *testing.T) {
 	if len(entries) != 1 || entries[0].URL != newThreadURL || entries[0].Title != "タイトル" {
 		t.Fatalf("post history = %+v, want one row for the new thread", entries)
 	}
-	// 確認経由でも立てたスレはお気に入りに登録されるんや
-	// (せえへんとリダイレクト先の viewer が 404 を返すで)。
+	// 確認経由でも立てたスレはお気に入りに登録される
+	// (そうしないとリダイレクト先の viewer が 404 を返す)。
 	record, found, err := st.GetThread(context.Background(), "user", newThreadURL)
 	if err != nil {
 		t.Fatalf("GetThread: %v", err)
@@ -275,7 +275,7 @@ func TestHandleBoardPageOffersNewThreadLink(t *testing.T) {
 		t.Errorf("board page missing the new-thread link")
 	}
 
-	// 書き込み無効やとリンクは出えへん。
+	// 書き込み無効だとリンクは出ない。
 	srv.setPosterForTest(nil)
 	rec = httptest.NewRecorder()
 	srv.handleBoardPage(rec, authedRequest(t, srv, http.MethodGet, "/board?boardurl="+url.QueryEscape(newThreadBoardURL), nil))

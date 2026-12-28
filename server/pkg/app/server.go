@@ -16,30 +16,30 @@ import (
 	"github.com/romtenma/monasync/pkg/store"
 )
 
-// threadSummarizer は AI 要約機能が使う llm.Client の部分や。
-// テストでスタブに差し替えられるようインターフェースにしとるで。
+// threadSummarizer は AI 要約機能が使う llm.Client の部分。
+// テストでスタブに差し替えられるようインターフェースにしている。
 type threadSummarizer interface {
 	Summarize(ctx context.Context, input llm.SummarizeInput) (string, error)
 }
 
-// datFetcher は viewer が使う dat.Service の部分や。テストが
-// スタブに差し替えられるようインターフェースにしとるで
+// datFetcher は viewer が使う dat.Service の部分。テストが
+// スタブに差し替えられるようインターフェースにしている。
 type datFetcher interface {
 	Fetch(ctx context.Context, threadURL string) (*dat.Result, error)
 	FetchCached(ctx context.Context, threadURL string) (*dat.Result, bool, error)
 }
 
-// subjectFetcher は板ページが使う dat.Service の部分や:
-// 板の subject.txt (ライブなスレ一覧) の取得やで
+// subjectFetcher は板ページが使う dat.Service の部分:
+// 板の subject.txt (ライブなスレ一覧) の取得。
 type subjectFetcher interface {
 	FetchSubject(ctx context.Context, threadURL string) ([]dat.SubjectThread, error)
 	FetchSubjectForBoard(ctx context.Context, loc dat.Location) ([]dat.SubjectThread, error)
 }
 
-// menuFetcher はメニューブラウザが使う dat.Service の部分や:
+// menuFetcher はメニューブラウザが使う dat.Service の部分:
 // 設定済み BBS メニューをブラウズ形式で、メニューごとに
-// 1セクションや (WishList 05; メニューごとのセクションは
-// WishList 10 からや)
+// 1セクション (WishList 05; メニューごとのセクションは
+// WishList 10 から)。
 type menuFetcher interface {
 	FetchMenus(ctx context.Context, configuredRaw string) []dat.MenuSource
 }
@@ -47,50 +47,50 @@ type menuFetcher interface {
 type posterFactory func(username string) (threadPoster, error)
 
 // threadPoster は WebUI が書き込み機能に使う post.Service の
-// 部分や。テストがスタブに差し替えられるようインターフェース
-// にしとる。書き込みモジュールは設計上、読み取りと同期から
-// 独立しとる: poster が nil やと書き込みだけが無効になって、
-// 他には何も影響あらへんで
+// 部分。テストでスタブに差し替えられるようインターフェース
+// にしている。書き込みモジュールは設計上、読み取りと同期から
+// 独立している: poster が nil の場合は書き込みだけが無効になり、
+// 他には何も影響しない。
 type threadPoster interface {
 	Post(ctx context.Context, threadURL, name, mail, message string) (*post.Result, error)
 	PostWithOptions(ctx context.Context, threadURL, name, mail, message string, opts post.PostOptions) (*post.Result, error)
 	Confirm(ctx context.Context, token string) (*post.Result, error)
 	CreateThread(ctx context.Context, boardURL, subject, name, mail, message string, opts post.PostOptions) (*post.Result, error)
-	// UpliftEnabled は UPLIFT 会員が設定済みかどうかを返す
-	// やつや。それが書き込みフォームにレスごとのチェック
-	// ボックスを出す条件や (WishList 08)
+	// UpliftEnabled は UPLIFT 会員が設定済みかどうかを返す。
+	// それが書き込みフォームにレスごとのチェック
+	// ボックスを出す条件になる (WishList 08)。
 	UpliftEnabled() bool
 	// DonguriEnabled はどんぐり警備員●が設定済みかどうかを
-	// 返すやつや。それが書き込みフォームにレスごとのチェック
-	// ボックスを出す条件や (WishList 12)
+	// 返す。それが書き込みフォームにレスごとのチェック
+	// ボックスを出す条件になる (WishList 12)。
 	DonguriEnabled() bool
-	// Invalidate はユーザー削除時にサービスを止めるやつや。
-	// 削除前に始まった投稿が jar を書き戻して復活させへん
-	// ようにするんやで (post.Service.Invalidate を見てや)。
+	// Invalidate はユーザー削除時にサービスを止める。
+	// 削除前に始まった投稿が jar を書き戻して復活させない
+	// ようにする (post.Service.Invalidate を参照)。
 	Invalidate()
 }
 
-// serverDeps は setter 経由で差される無状態な依存インターフェースの束や。
-// mutex で守る実行時状態はここへ混ぜず、専用の状態構造体に置くんやで。
+// serverDeps は setter 経由で差される無状態な依存インターフェースの束。
+// mutex で守る実行時状態はここへ混ぜず、専用の状態構造体に置く。
 type serverDeps struct {
 	dat datFetcher
 
-	// subject は板ページ (/board) の裏側や; nil → 板ページ
-	// 無効。dat と同じ dat.Service からセットするで
+	// subject は板ページ (/board) の裏側; nil → 板ページ
+	// 無効。dat と同じ dat.Service からセットする。
 	subject subjectFetcher
-	// menu は BBS メニューブラウザ (/boards/menu) の裏側や;
+	// menu は BBS メニューブラウザ (/boards/menu) の裏側;
 	// nil → メニューブラウザ無効。同じ dat.Service から
-	// セットするで
+	// セットする。
 	menu menuFetcher
-	// thumbs は画像サムネイル中継 (/thumb) の裏側や
+	// thumbs は画像サムネイル中継 (/thumb) の裏側
 	// (WishList 13); nil → サムネイル無効。SetThumbService
-	// 経由でセットするで
+	// 経由でセットする。
 	thumbs thumbService
-	// llm は AI 要約（未読分）の裏側や; nil → 機能無効（導線なし）。
-	// SetLLMService 経由でセットするで。
+	// llm は AI 要約（未読分）の裏側; nil → 機能無効（導線なし）。
+	// SetLLMService 経由でセットする。
 	llm threadSummarizer
-	// mail はサインアップ・パスワード再設定・メールアドレス変更のメール送信基盤や。
-	// nil → これら 3 機能を無効化するで。SetMailSender 経由でセットする。
+	// mail はサインアップ・パスワード再設定・メールアドレス変更のメール送信基盤。
+	// nil → これら 3 機能を無効化する。SetMailSender 経由でセットする。
 	mail mailer.Sender
 }
 
@@ -100,30 +100,30 @@ type summarizeState struct {
 	epoch map[string]int64
 }
 
-// posterState はユーザーごとの書き込みサービスを守る状態や (WishList 06)。
-// factory が nil やったら書き込み全体が無効や。SetPosterFactory 経由でセットするで
+// posterState はユーザーごとの書き込みサービスを守る状態 (WishList 06)。
+// factory が nil の場合は書き込み全体が無効。SetPosterFactory 経由でセットする。
 type posterState struct {
 	mu      sync.Mutex
 	byUser  map[string]threadPoster
 	factory posterFactory
 }
 
-// freshCheckState はオンデマンドの新着チェックジョブの状態を守るやつや
-// (freshcheck.go)。状態はユーザー別や (WishList 06):
-// 同時実行は全体で1つやけど、ステータスは自分のもんだけ見えるんやで
+// freshCheckState はオンデマンドの新着チェックジョブの状態を守る
+// (freshcheck.go)。状態はユーザー別 (WishList 06):
+// 同時実行は全体で1つだが、ステータスは自分のものだけ見える。
 type freshCheckState struct {
 	mu      sync.Mutex
 	status  map[string]freshCheckStatus
 	running bool
-	// epoch はユーザー削除で進む世代番号や。削除前に始まった
-	// ジョブが、削除後に状態を書き戻して復活させへんようにする
-	// んやで (同名再作成で前任者の結果が見えたらあかん)。
+	// epoch はユーザー削除で進む世代番号。削除前に始まった
+	// ジョブが、削除後に状態を書き戻して復活させないよう防ぐ
+	// (同名再作成で前任者の結果が見えてはならないため)。
 	epoch map[string]int64
 }
 
-// lifecycleState はサーバー全体のライフサイクル context を守るやつや。
-// ListenAndServe がセットして、新着チェック等のバックグラウンド
-// ゴルーチンがシャットダウン時に確実に止まるようにするで。
+// lifecycleState はサーバー全体のライフサイクル context を守る。
+// ListenAndServe がセットし、新着チェック等のバックグラウンド
+// ゴルーチンがシャットダウン時に確実に止まるようにする。
 type lifecycleState struct {
 	mu  sync.RWMutex
 	ctx context.Context
@@ -135,7 +135,7 @@ type authFailState struct {
 }
 
 // linkSecretState はレス内リンク経由の未登録スレ表示を
-// サーバー発行リンクのみに限定するためのプロセス内 HMAC 秘密鍵や。
+// サーバー発行リンクのみに限定するためのプロセス内 HMAC 秘密鍵。
 type linkSecretState struct {
 	once   sync.Once
 	secret []byte
@@ -200,12 +200,12 @@ func (s *Server) posterFor(username string) threadPoster {
 	if s.poster.factory == nil {
 		return nil
 	}
-	// 消えたユーザーのサービスは作らへんのや。削除前に認証を
-	// 通ったリクエストが削除後にここへ来ても、残っとる jar を
-	// 読み込んだサービスをキャッシュして、同名再作成ユーザーに
-	// 前任者の投稿アイデンティティを渡したらあかんからな。
+	// 削除済みユーザーのサービスは作らない。削除前に認証を
+	// 通ったリクエストが削除後にここへ来ても、残っている jar を
+	// 読み込んだサービスをキャッシュし、同名再作成ユーザーに
+	// 前任者の投稿アイデンティティを渡してはならないため。
 	// 環境変数アカウント（スーパー管理者・管理者）は DB 行が無くても
-	// 認証が通るから対象外やで。
+	// 認証が通るため対象外。
 	if !s.cfg.IsEnvAccount(username) && s.store != nil {
 		if _, found, err := s.store.GetUser(context.Background(), username); err != nil || !found {
 			return nil
@@ -233,8 +233,8 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// handler はルーティング + セキュリティヘッダ + CSRF ミドルウェアや (テストが
-// ミドルウェア込みで叩けるよう切り出しとるで)。
+// handler はルーティング + セキュリティヘッダ + CSRF ミドルウェア (テストが
+// ミドルウェア込みで呼び出せるよう切り出している)。
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleAdminPage)
@@ -285,7 +285,7 @@ func (s *Server) handler() http.Handler {
 	return securityHeadersMiddleware(s.csrfProtect(mux))
 }
 
-// CollectStartupWarnings は起動時にログへ出すべき設定・アカウント重複の警告を集めるで。
+// CollectStartupWarnings は起動時にログへ出すべき設定・アカウント重複の警告を集める。
 // 連番ペアと DB ユーザーの重なりは警告し、主ペアと DB ユーザーの残置行は対象外とする（決定）。
 func (s *Server) CollectStartupWarnings(ctx context.Context) []string {
 	warnings := make([]string, 0, len(s.cfg.Warnings))
@@ -312,7 +312,7 @@ func (s *Server) CollectStartupWarnings(ctx context.Context) []string {
 	return warnings
 }
 
-// LogStartupWarnings は CollectStartupWarnings の結果を標準ログへ出力するで。
+// LogStartupWarnings は CollectStartupWarnings の結果を標準ログへ出力する。
 func (s *Server) LogStartupWarnings(ctx context.Context) {
 	for _, msg := range s.CollectStartupWarnings(ctx) {
 		log.Print(msg)
@@ -350,8 +350,8 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	return nil
 }
 
-// handleUnreadRedirect は古い /unread を /?unread=1 へ送るやつや
-// (一時的なリダイレクト 302 や。恒久化はあとで決める)。
+// handleUnreadRedirect は古い /unread を /?unread=1 へ送る
+// (一時的なリダイレクト 302。恒久化はあとで決める)。
 func (s *Server) handleUnreadRedirect(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.authenticateSession(w, r); !ok {
 		return

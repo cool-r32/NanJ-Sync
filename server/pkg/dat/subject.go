@@ -10,17 +10,17 @@ import (
 	"time"
 )
 
-// SubjectThread は板の subject.txt の1行分や：板におる現行スレで、
-// 板自身の（活動）順やで。
+// SubjectThread は板の subject.txt の1行分：板にある現行スレで、
+// 板自身の（活動）順。
 type SubjectThread struct {
-	Key   string // DAT キー（スレ id）や。スレの開始時刻（Unix 秒）でもあるで
+	Key   string // DAT キー（スレ id）。スレの開始時刻（Unix 秒）でもある
 	Title string
-	Count int64 // subject.txt からのレス数や。行に無かったら 0 や
+	Count int64 // subject.txt からのレス数。行に無ければ 0
 }
 
-// CreatedAt はキーから導いたスレの開始時刻を返すやつや
-// （5ch のスレキーはスレが立てられた Unix 時刻や）。
-// もっともらしいタイムスタンプやないキーでは ok は false やで。
+// CreatedAt はキーから導いたスレの開始時刻を返す
+// （5ch のスレキーはスレが立てられた Unix 時刻）。
+// もっともらしいタイムスタンプでないキーでは ok は false。
 func (t SubjectThread) CreatedAt() (time.Time, bool) {
 	sec, err := strconv.ParseInt(strings.TrimSpace(t.Key), 10, 64)
 	if err != nil || sec <= 0 {
@@ -30,8 +30,8 @@ func (t SubjectThread) CreatedAt() (time.Time, bool) {
 }
 
 // Momentum は1日あたりのレス数（レス/日）でのスレの投稿
-// レートや。専用 5ch ブラウザの標準の勢いやで。キーが
-// タイムスタンプやなかったら ok は false や。
+// レート。専用 5ch ブラウザの標準の勢い。キーが
+// タイムスタンプでなければ ok は false。
 func (t SubjectThread) Momentum(now time.Time) (float64, bool) {
 	created, ok := t.CreatedAt()
 	if !ok {
@@ -39,21 +39,21 @@ func (t SubjectThread) Momentum(now time.Time) (float64, bool) {
 	}
 	ageDays := now.Sub(created).Hours() / 24
 	if ageDays <= 0 {
-		// 立てられたばかり（か時計がずれた）スレや：レートは
-		// 少なくとも今までの件数以上やで。
+		// 立てられたばかり（または時計がずれた）スレ：レートは
+		// 少なくとも今までの件数以上である。
 		return float64(t.Count), true
 	}
 	return float64(t.Count) / ageDays, true
 }
 
 // ParseSubject は生の subject.txt（Shift_JIS バイト列）を板の
-// スレ一覧にデコードするやつや。
+// スレ一覧にデコードする。
 //
-// 形式や：1行に1スレ、"{key}.dat<>{title} ({count})" やで。
-// タイトル自体が "<>" や括弧を含むことがあるから、分割は
-// 最初の "<>" だけで行うんや。件数は末尾の " (NNN)" から取るで —
-// それ以外は Count を 0（不明）のままにして、残り全部をタイトルとして
-// 保持するんや。"<>" 区切りが無い行はスキップするで。
+// 形式：1行に1スレ、"{key}.dat<>{title} ({count})"。
+// タイトル自体が "<>" や括弧を含むことがあるため、分割は
+// 最初の "<>" だけで行う。件数は末尾の " (NNN)" から取る —
+// それ以外は Count を 0（不明）のままにし、残り全部をタイトルとして
+// 保持する。"<>" 区切りが無い行はスキップする。
 func ParseSubject(raw []byte) []SubjectThread {
 	text := DecodeSJIS(raw)
 	threads := make([]SubjectThread, 0, 256)
@@ -78,44 +78,44 @@ func ParseSubject(raw []byte) []SubjectThread {
 				count = n
 			}
 		}
-		// subject.txt のタイトルは HTML エンティティを含むで
-		// （&gt; や、Shift_JIS に無い絵文字の &#128566; みたいな
-		// 数値文字参照や）。表示側のテンプレートが再エスケープ
-		// するから、ここで1回だけ戻すんや。
+		// subject.txt のタイトルは HTML エンティティを含む
+		// （&gt; や、Shift_JIS に無い絵文字の &#128566; のような
+		// 数値文字参照）。表示側のテンプレートが再エスケープ
+		// するため、ここで1回だけ戻す。
 		threads = append(threads, SubjectThread{Key: key, Title: html.UnescapeString(title), Count: count})
 	}
 	return threads
 }
 
-// subjectBudget は subject.txt 取得1回の上限や。ファイルは小さい
-// （数十 KB）から、これは HTTP サーバの 15s WriteTimeout の内側に
-// 収まる範囲で余裕を持たせとるで。
+// subjectBudget は subject.txt 取得1回の上限。ファイルは小さい
+// （数十 KB）ため、HTTP サーバの 15s WriteTimeout の内側に
+// 収まる範囲で余裕を持たせている。
 const subjectBudget = 10 * time.Second
 
-// maxSubjectSize は subject.txt ダウンロードの上限や。現行スレが
-// 千件ある板でも数百 KB しかあらへんで。
+// maxSubjectSize は subject.txt ダウンロードの上限。現行スレが
+// 千件ある板でも数百 KB しかない。
 const maxSubjectSize = 8 << 20
 
-// FetchSubject は loc が属する板の subject.txt を取ってきて
-// パースするやつや。素の一発 GET やで — DAT ファイルと違って
-// subject.txt は小さくて、板ページは新鮮なやつを欲しがるから、
-// キャッシュは関与せんのや。nil の client は defaultSafeClient (safehttp.NewClient) を
-// 使い、空の userAgent は DefaultUserAgent を使うで。HTTP 403/404 は
-// DAT フェッチャと同じく ErrForbidden/ErrNotFound に対応するんや。
+// FetchSubject は loc が属する板の subject.txt を取得して
+// パースする。素の一発 GET である — DAT ファイルと違って
+// subject.txt は小さく、板ページは新鮮なものを欲しがるため、
+// キャッシュは関与しない。nil の client は defaultSafeClient (safehttp.NewClient) を
+// 使い、空の userAgent は DefaultUserAgent を使う。HTTP 403/404 は
+// DAT フェッチャと同じく ErrForbidden/ErrNotFound に対応する。
 func FetchSubject(ctx context.Context, client *http.Client, userAgent string, loc Location) ([]SubjectThread, error) {
 	return getSubject(ctx, client, userAgent, loc.SubjectURL(), ParseSubject)
 }
 
-// FetchShitarabaSubject は したらば 板向けの FetchSubject や：
-// subject.txt は違う URL 形式の場所におって
-// （ShitarabaLocation.SubjectURL を見てや）、JBBS 独自の行形式やから、
-// 取得は共有しつつパーサは したらば のやつを使うんや。
+// FetchShitarabaSubject はしたらば板向けの FetchSubject：
+// subject.txt は異なる URL 形式の場所にあり
+// （ShitarabaLocation.SubjectURL を参照）、JBBS 独自の行形式のため、
+// 取得は共有しつつパーサはしたらばのものを使う。
 func FetchShitarabaSubject(ctx context.Context, client *http.Client, userAgent string, loc ShitarabaLocation) ([]SubjectThread, error) {
 	return getSubject(ctx, client, userAgent, loc.SubjectURL(), ParseShitarabaSubject)
 }
 
-// getSubject は subject.txt URL を1件取ってきて、指定された
-// ネットワークのパーサでパースするやつや。
+// getSubject は subject.txt URL を1件取得して、指定された
+// ネットワークのパーサでパースする。
 func getSubject(ctx context.Context, client *http.Client, userAgent string, subjectURL string, parse func([]byte) []SubjectThread) ([]SubjectThread, error) {
 	if client == nil {
 		client = defaultSafeClient
@@ -156,16 +156,16 @@ func getSubject(ctx context.Context, client *http.Client, userAgent string, subj
 	return parse(body), nil
 }
 
-// FetchSubject はスレ URL をその板に解決して、フェッチャの
-// client と user agent を使って板の subject.txt を取るやつや。
-// 移転した板は DAT フェッチャとまったく同じように追うで
-// （bbsmenu.go を見てや）：覚えとる移転はそのまま使って、保存済み
+// FetchSubject はスレ URL をその板に解決し、フェッチャの
+// client と user agent を使って板の subject.txt を取得する。
+// 移転した板は DAT フェッチャとまったく同じように追う
+// （bbsmenu.go を参照）：覚えている移転はそのまま使い、保存済み
 // URL のホストで subject.txt が 404 になったら移転を1回解決して、
-// 板の現在のホームで取得をやり直すんや — 保存済みのお気に入りの
-// 下から板が移転したってだけで板ページが壊れたらあかんのや。
+// 板の現在のホームで取得をやり直す — 保存済みのお気に入りの
+// 下から板が移転しただけで板ページが壊れてはいけない。
 func (s *Service) FetchSubject(ctx context.Context, threadURL string) ([]SubjectThread, error) {
-	// したらば 板には独自の subject.txt の場所があるんや；下の
-	// 板移転の仕組みは 5ch 専用で、ここには絶対に適用されへん。
+	// したらば板には独自の subject.txt の場所がある；下の
+	// 板移転の仕組みは 5ch 専用で、ここには絶対に適用されない。
 	if sloc, ok := ParseShitarabaURL(threadURL); ok {
 		var client *http.Client
 		userAgent := ""
@@ -183,15 +183,15 @@ func (s *Service) FetchSubject(ctx context.Context, threadURL string) ([]Subject
 }
 
 // FetchSubjectForBoard は裸の location が指す板の subject.txt を
-// 取るやつや。これはメニューブラウザ（WishList 05）のためにあるんや、
-// そいつはスレ URL やのうて BBS メニューからの板 location を
-// 持っとるからや；移転への追従は FetchSubject とまったく同じやで。
+// 取得する。これはメニューブラウザ（WishList 05）のためにあり、
+// スレ URL ではなく BBS メニューからの板 location を
+// 持っている；移転への追従は FetchSubject とまったく同じ。
 func (s *Service) FetchSubjectForBoard(ctx context.Context, loc Location) ([]SubjectThread, error) {
 	return s.fetchSubjectAt(ctx, loc)
 }
 
 // fetchSubjectAt は解決済みの板 location から始める、FetchSubject の
-// 5ch フローや。
+// 5ch フロー。
 func (s *Service) fetchSubjectAt(ctx context.Context, origLoc Location) ([]SubjectThread, error) {
 	var client *http.Client
 	userAgent := ""

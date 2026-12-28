@@ -8,21 +8,21 @@ import (
 )
 
 // 共通ヘッダは WebUI の認証済み全画面（ログイン画面を除く）に
-// 出す上部固定バーや。どの画面からでも 1 タップでログオフ
-// できるよう、アプリ名のブランドリンク（h1 にはせえへん）、
+// 出す上部固定バー。どの画面からでも 1 タップでログオフ
+// できるよう、アプリ名のブランドリンク（h1 にはしない）、
 // ログイン中ユーザー名、既存の POST /logout フォーム（CSRF
-// トークン必須）を 1 行に並べるで。
+// トークン必須）を 1 行に並べる。
 //
-// 配置は position: sticky; top: 0; の固定表示や。本文より前面
+// 配置は position: sticky; top: 0; の固定表示。本文より前面
 // （.thread-toolbar の 5 や nav.floatbar の 10 より上）かつ、
-// 下部タブバー・アンカーポップアップ（20）と衝突せえへん
-// z-index: 15 にしとる。色はすべて既存テーマの CSS 変数だけを
-// 使い、新しい色値や角丸は足さへん。
+// 下部タブバー・アンカーポップアップ（20）と衝突しない
+// z-index: 15 にしている。色はすべて既存テーマの CSS 変数だけを
+// 使い、新しい色値や角丸は追加しない。
 //
-// セレクタは header.app-header 配下に絞って詳細度を上げるで：
+// セレクタは header.app-header 配下に絞って詳細度を上げる:
 // theme.go のスコープなし a:link / a:visited / a:hover や、
-// users.html のページ内 button { border: 0; ... } に負けへんよう
-// するためや。
+// users.html のページ内 button { border: 0; ... } に負けないよう
+// するため。
 const appHeaderCSS = `
     header.app-header { position: sticky; top: 0; z-index: 15; background: var(--bar-bg); border-bottom: 1px solid var(--line); }
     header.app-header .app-header-inner { width: min(900px, 100%); margin: 0 auto; padding: 6px 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -42,7 +42,7 @@ type appHeaderData struct {
 
 var appHeaderTmpl = template.Must(template.New("app-header").Parse(`<header class="app-header"><div class="app-header-inner"><a class="app-header-brand" href="/">なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></a><div class="app-header-actions">{{if .Username}}<span class="app-header-user" title="{{.Username}}">{{.Username}}</span>{{end}}<form class="app-header-logout" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRFToken}}"><button type="submit" class="app-header-logout-btn">ログオフやで</button></form></div></div></header>`))
 
-// appHeaderHTML は共通ヘッダの HTML 断片を描くやつや。
+// appHeaderHTML は共通ヘッダの HTML 断片を描く。
 func appHeaderHTML(username, csrfToken string) template.HTML {
 	var buf bytes.Buffer
 	if err := appHeaderTmpl.Execute(&buf, appHeaderData{Username: username, CSRFToken: csrfToken}); err != nil {
@@ -53,8 +53,8 @@ func appHeaderHTML(username, csrfToken string) template.HTML {
 }
 
 // appHeader はリクエストコンテキストの認証済みユーザー名と
-// CSRF トークンだけを使って共通ヘッダを描くやつや。
-// ensureCSRFToken は呼ばへん（Set-Cookie の数を変えへんためや）。
+// CSRF トークンだけを使って共通ヘッダを描く。
+// ensureCSRFToken は呼ばない（Set-Cookie の数を変えないため）。
 func (s *Server) appHeader(r *http.Request) template.HTML {
 	return appHeaderHTML(usernameFromContext(r.Context()), csrfTokenFromContext(r))
 }

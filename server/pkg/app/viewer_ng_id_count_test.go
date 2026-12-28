@@ -47,7 +47,7 @@ func TestComputeAboonSetWithIDThreshold(t *testing.T) {
 	posts := autoAboonFixture().Thread.Posts
 	counts := computeThreadIDCounts(posts)
 
-	// 閾値 0 と 1 は無効（何も隠れへん）。
+	// 閾値 0 と 1 は無効（何も隠れない）。
 	for _, th := range []int{0, 1} {
 		hidden := computeAboonSetWithIDThreshold(posts, nil, true, counts, th)
 		if len(hidden) != 0 {
@@ -147,7 +147,7 @@ func TestHandleThreadViewAutoAboonByIDCount(t *testing.T) {
 		t.Fatalf("tree view chain ON: aboon toggles = %d, want 6 (5 unique + 1 context copy)", got)
 	}
 
-	// 4. 抽出表示でもスレ全体の合計回数で自動あぼーん判定するで。
+	// 4. 抽出表示でもスレ全体の合計回数で自動あぼーん判定する。
 	filterRes := &dat.Result{
 		Thread: &dat.Thread{Title: "filter auto aboon", Posts: []dat.Post{
 			{Number: 1, Name: "名前A", Date: "2026/12/01(火) 10:00:01.00 ID:IDSHARE4", Body: "A1"},
@@ -159,7 +159,7 @@ func TestHandleThreadViewAutoAboonByIDCount(t *testing.T) {
 	}
 	srvFilter := newAutoAboonServer(t, filterRes, 4, false)
 	filtered := getNGThreadView(t, srvFilter, "&filter=name&fv="+url.QueryEscape("名前B"))
-	// 抽出対象は res 2 の 1 件だけやが、スレ全体では IDSHARE4 が 4 回なので自動あぼーんされるで。
+	// 抽出対象は res 2 の 1 件だけだが、スレ全体では IDSHARE4 が 4 回なので自動あぼーんされる。
 	if !strings.Contains(filtered, "1件あぼーんしたで") {
 		t.Fatalf("filtered view should auto-aboon using thread-wide ID total")
 	}
@@ -219,7 +219,7 @@ func TestSettingsNGIDCountThresholdForm(t *testing.T) {
 		t.Fatalf("alice threshold after omitted field = %d, want 5", got)
 	}
 
-	// 不正値 ("abc", "-3", "") は 0 に正規化され、同一フォームの他設定保存を妨げへん。
+	// 不正値 ("abc", "-3", "") は 0 に正規化され、同一フォームの他設定保存を妨げない。
 	for _, bad := range []string{"abc", "-3", ""} {
 		// 先に 5 に戻す。
 		_ = srv.store.SetNGIDCountThreshold(ctx, "alice", 5)

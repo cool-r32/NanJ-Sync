@@ -16,7 +16,7 @@ import (
 	"github.com/romtenma/monasync/pkg/dat"
 )
 
-// jbbs_test.go はしたらば（JBBS）投稿経路をモックの write.cgi に対して試すんやで。ParseShitarabaURL は実際の jbbs.shitaraba.net ホストだけを受け付けるから、DAT 層のしたらばテストと同じで、リクエストはホスト書き換えトランスポートでローカルのテストサーバーへ迂回させるんやで。テストは決して実際のしたらばには届かへんのや。
+// jbbs_test.go はしたらば（JBBS）投稿経路をモックの write.cgi に対して試す。ParseShitarabaURL は実際の jbbs.shitaraba.net ホストだけを受け付けるため、DAT 層のしたらばテストと同じく、リクエストはホスト書き換えトランスポートでローカルのテストサーバーへ迂回させる。テストは決して実際のしたらばには届かない。
 
 const (
 	jbbsThreadURL  = "https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/1504256668/"
@@ -25,7 +25,7 @@ const (
 	jbbsServedTime = "1700000000"
 )
 
-// jbbsRequest はモックが受け取った write.cgi POST 1つやで。フォームは EUC-JP からテキストへデコード済みや。
+// jbbsRequest はモックが受け取った write.cgi POST 1つ。フォームは EUC-JP からテキストへデコード済み。
 type jbbsRequest struct {
 	path    string
 	fields  []formField
@@ -38,12 +38,12 @@ func (c *jbbsRequest) field(name string) (string, bool) {
 	return fieldValue(c.fields, name)
 }
 
-// mockJBBS は jbbs.shitaraba.net の write.cgi の代わりを務めるんやで。そのスクリプトは実際の確認フローを写しとるんや。
+// mockJBBS は jbbs.shitaraba.net の write.cgi の代わりを務める。そのスクリプトは実際の確認フローを写している。
 //
-//   - hidden な "ticket" フィールドを運ぶフォームは確認の送信やで。セッション cookie があったら成功して、無かったらエラーやで。
-//   - セッション cookie なしで "confirm" で始まる MESSAGE は 書き込み確認 ページで答えて cookie をセットするんやで。
-//   - MESSAGE "kisei" は ＥＲＲＯＲ ページで答えるんや（ホスト規制や）。MESSAGE "rentou" はプレーンテキストの "ERROR: ..." ボディで答えるんやで（間隔規制や）。
-//   - それ以外は全部一発で成功するんやで。
+//   - hidden な "ticket" フィールドを運ぶフォームは確認の送信。セッション cookie があれば成功し、無ければエラー。
+//   - セッション cookie なしで "confirm" で始まる MESSAGE は 書き込み確認 ページで答えて cookie をセットする。
+//   - MESSAGE "kisei" は ＥＲＲＯＲ ページで答える（ホスト規制）。MESSAGE "rentou" はプレーンテキストの "ERROR: ..." ボディで答える（間隔規制）。
+//   - それ以外はすべて一発で成功する。
 type mockJBBS struct {
 	mu       sync.Mutex
 	requests []jbbsRequest
@@ -110,7 +110,7 @@ func jbbsSuccessPage() string {
 		`<a href="/bbs/read.cgi/computer/44649/1504256668/">スレに戻る</a></body></html>`
 }
 
-// jbbsConfirmationPage は write.cgi の cookie なし確認画面を写しとるんやで。■ 書き込み確認 ■ 見出し、投稿プレビュー、cookie の通知、投稿を hidden フィールドとして運ぶフォームや。TIME は固定の配信値やから、テストは中継がフィールドを配信されたとおりそのまま再生することを証明できるんやで。
+// jbbsConfirmationPage は write.cgi の cookie なし確認画面を写している。■ 書き込み確認 ■ 見出し、投稿プレビュー、cookie の通知、投稿を hidden フィールドとして運ぶフォーム。TIME は固定の配信値なので、テストは中継がフィールドを配信されたとおりそのまま再生することを証明できる。
 func jbbsConfirmationPage(fields []formField) string {
 	get := func(name string) string {
 		value, _ := fieldValue(fields, name)
@@ -133,7 +133,7 @@ func jbbsConfirmationPage(fields []formField) string {
 		`</form></body></html>`
 }
 
-// decodePostedFormEUC は encodeFormEUC を逆転させるんやで。分割して、raw な EUC-JP バイト列へパーセントデコードして、テキストへデコードするんや。フィールド順序は保持されるんやで。
+// decodePostedFormEUC は encodeFormEUC を逆転させる。分割して、raw な EUC-JP バイト列へパーセントデコードして、テキストへデコードする。フィールド順序は保持される。
 func decodePostedFormEUC(raw []byte) []formField {
 	var fields []formField
 	for _, pair := range strings.Split(string(raw), "&") {
@@ -154,7 +154,7 @@ func decodePostedFormEUC(raw []byte) []formField {
 	return fields
 }
 
-// jbbsRewriteTransport は jbbs.shitaraba.net 宛のリクエストをローカルのモックサーバーへ迂回させるんやで。
+// jbbsRewriteTransport は jbbs.shitaraba.net 宛のリクエストをローカルのモックサーバーへ迂回させる。
 type jbbsRewriteTransport struct {
 	target *url.URL
 	base   http.RoundTripper
@@ -167,14 +167,14 @@ func (t jbbsRewriteTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	return t.base.RoundTrip(clone)
 }
 
-// newMockJBBSService は、サービスの実際の cookie jar を使いながらモックの write.cgi と話す HTTP クライアントを持つ Service を構築するんやで。リダイレクトはデフォルトクライアントとまさに同じで無効や。
+// newMockJBBSService は、サービスの実際の cookie jar を使いながらモックの write.cgi と話す HTTP クライアントを持つ Service を構築する。リダイレクトはデフォルトクライアントとまったく同じで無効。
 func newMockJBBSService(t *testing.T) (*Service, *mockJBBS) {
 	t.Helper()
 	mock := &mockJBBS{}
 	return newJBBSServiceWithHandler(t, mock.handler), mock
 }
 
-// newJBBSServiceWithHandler は、スクリプト化されたモックの代わりに単発ハンドラ向けの newMockJBBSService やで。
+// newJBBSServiceWithHandler は、スクリプト化されたモックの代わりに単発ハンドラ向けの newMockJBBSService。
 func newJBBSServiceWithHandler(t *testing.T, handler http.HandlerFunc) *Service {
 	t.Helper()
 	server := httptest.NewServer(handler)
@@ -321,7 +321,7 @@ func TestPostJBBSConfirmationFlow(t *testing.T) {
 		t.Errorf("confirm submit = %q, want 書き込む (the pressed button's own field)", value)
 	}
 
-	// トークンは単回使用やで。
+	// トークンは単回使用。
 	again, err := service.Confirm(context.Background(), confirmation.Token)
 	if err != nil {
 		t.Fatalf("Confirm reuse: %v", err)
@@ -334,7 +334,7 @@ func TestPostJBBSConfirmationFlow(t *testing.T) {
 	}
 }
 
-// セッション cookie が存在するようになったら ― ここでは確認の往復を1回全部終えた後や ― 同じ投稿はまっすぐ通るんやで。ブラウザとまさに一緒や。
+// セッション cookie が存在するようになったら ― ここでは確認の往復を1回すべて終えた後 ― 同じ投稿はまっすぐ通る。ブラウザとまったく同じ。
 func TestPostJBBSWithSessionSkipsConfirmation(t *testing.T) {
 	service, mock := newMockJBBSService(t)
 
@@ -360,7 +360,7 @@ func TestPostJBBSWithSessionSkipsConfirmation(t *testing.T) {
 	}
 }
 
-// 成功フレーズ自体を含むメッセージが、自身の確認ページを偽の成功に化けさせたらあかんのやで（5ch 回帰テストの JBBS 版の双子や）。
+// 成功フレーズ自体を含むメッセージが、自身の確認ページを偽の成功に化けさせてはならない（5ch 回帰テストの JBBS 版）。
 func TestPostJBBSConfirmationWithSuccessPhraseInMessage(t *testing.T) {
 	service, mock := newMockJBBSService(t)
 
@@ -383,7 +383,7 @@ func TestPostJBBSConfirmationWithSuccessPhraseInMessage(t *testing.T) {
 	}
 }
 
-// メッセージ内のアンカーは、hidden フィールド内側のエスケープされたテキストとして確認ページを通って旅して、バイト単位で正確に戻ってこなあかんのやで（EUC-JP とエンティティの往復が一緒や）。
+// メッセージ内のアンカーは、hidden フィールド内側のエスケープされたテキストとして確認ページを通過し、バイト単位で正確に戻ってくる必要がある（EUC-JP とエンティティの往復が一緒）。
 func TestPostJBBSConfirmationFlowWithAnchorText(t *testing.T) {
 	service, mock := newMockJBBSService(t)
 
@@ -414,7 +414,7 @@ func TestPostJBBSConfirmationFlowWithAnchorText(t *testing.T) {
 	}
 }
 
-// エラーページは write.cgi フォームを載せとってもエラーのままやで。
+// エラーページは write.cgi フォームを載せていてもエラーのまま。
 func TestPostJBBSErrorPageWithFormStaysError(t *testing.T) {
 	service := newJBBSServiceWithHandler(t, func(w http.ResponseWriter, r *http.Request) {
 		page := `<html><head><title>ＥＲＲＯＲ</title></head><body>ＥＲＲＯＲ - このホストは規制中です。` +
@@ -476,7 +476,7 @@ func TestEncodeEUCJP(t *testing.T) {
 	if got := dat.DecodeEUCJP(roundTrip); got != "テスト書き込みです。" {
 		t.Fatalf("EUC-JP round trip = %q", got)
 	}
-	// EUC-JP バイト列は Shift_JIS バイト列やあらへんのやで。2つのネットワークのエンコーディングを混同したらあかんのや。
+	// EUC-JP バイト列は Shift_JIS バイト列ではない。2つのネットワークのエンコーディングを混同してはならない。
 	sjis, err := EncodeSJIS("あ")
 	if err != nil {
 		t.Fatalf("EncodeSJIS: %v", err)
@@ -484,7 +484,7 @@ func TestEncodeEUCJP(t *testing.T) {
 	if string(sjis) == string(encoded) {
 		t.Fatal("EUC-JP and Shift_JIS encodings of あ must differ")
 	}
-	// 表現できん文字は、投稿全体を失敗させるんやなく '?' へ劣化するんやで。
+	// 表現できない文字は、投稿全体を失敗させず '?' へ劣化する。
 	encoded, err = EncodeEUCJP("a😀b")
 	if err != nil {
 		t.Fatalf("EncodeEUCJP emoji: %v", err)
@@ -502,11 +502,11 @@ func TestSupportedShitarabaThreadURL(t *testing.T) {
 	}{
 		{"https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/1504256668/", true, true},
 		{"https://jbbs.shitaraba.net/bbs/read.cgi/sports/12345/1504256668/", true, true},
-		// 5ch 形式は 5ch ゲートを通してだけ投稿可能なままやで。
+		// 5ch 形式は 5ch ゲートを通してだけ投稿可能なまま。
 		{"https://egg.5ch.io/test/read.cgi/software/1740123456/", false, true},
-		// ParseShitarabaURL 自身のルールは数字であって、長さやあらへんのやで。短くても数字のキーはまだ JBBS 形式や。
+		// ParseShitarabaURL 自身のルールは数字であって、長さではない。短くても数字のキーはまだ JBBS 形式。
 		{"https://jbbs.shitaraba.net/bbs/read.cgi/computer/44649/123/", true, true},
-		// どこにも投稿できんのやで。間違ったホスト、ずれた非 JBBS の形、短い 5ch キーや。
+		// どこにも投稿できない。間違ったホスト、ずれた非 JBBS の形、短い 5ch キー。
 		{"https://example.com/bbs/read.cgi/computer/44649/1504256668/", false, false},
 		{"https://example.com/test/read.cgi/board/100/", false, false},
 		{"not a url", false, false},
@@ -521,7 +521,7 @@ func TestSupportedShitarabaThreadURL(t *testing.T) {
 	}
 }
 
-// したらば URL は決して 5ch 経路へ落ちたらあかんのやで。5ch ゲートは、板 ID がタイムスタンプキーに見えるほど長くてもそれを拒否するんや。Post はそれを write.cgi へディスパッチするんやで（上のモックテストでカバーされとるんや）。
+// したらば URL は決して 5ch 経路へ落ちてはならない。5ch ゲートは、板 ID がタイムスタンプキーに見えるほど長くてもそれを拒否する。Post はそれを write.cgi へディスパッチする（上のモックテストでカバーされている）。
 func TestShitarabaNeverPasses5chGate(t *testing.T) {
 	if SupportedThreadURL(jbbsThreadURL) {
 		t.Error("SupportedThreadURL must reject したらば URLs")
@@ -535,9 +535,9 @@ func TestShitarabaNeverPasses5chGate(t *testing.T) {
 	}
 }
 
-// このセクションのテスト（TestPostJBBSRealSuccessPage 以降や）は JBBS 経路の2回目レビューから来たんやで。各々が、専用クライアントか実際のキャプチャで証明されたレスポンスの形をエンコードして、その形が得なあかん分類を述べとるんや。
+// このセクションのテスト（TestPostJBBSRealSuccessPage 以降）は JBBS 経路の2回目レビューから来た。各々が、専用クライアントか実際のキャプチャで証明されたレスポンスの形をエンコードし、その形が得るべき分類を述べている。
 
-// 実際の write.cgi 成功ページやで。キャプチャしたレスポンスから verbatim や（onihusube/2chAPIProxy doc/したらば.txt や）。タイトルは書きこみました。、ボディテキストは 書きこみが終りました や。成功フレーズはタイトルにだけ出てくるんやで。script ブロックと meta Refresh もあって、フォームはどこにもあらへんのや。
+// 実際の write.cgi 成功ページ。キャプチャしたレスポンスからそのまま（onihusube/2chAPIProxy doc/したらば.txt）。タイトルは「書きこみました。」、ボディテキストは「書きこみが終りました」。成功フレーズはタイトルにだけ出てくる。script ブロックと meta Refresh もあり、フォームはどこにもない。
 const jbbsRealSuccessPage = `<!DOCTYPE html>
 <html lang="ja">
   <head>
@@ -609,7 +609,7 @@ func TestPostJBBSRedirects(t *testing.T) {
 	}
 }
 
-// 確認シグナルを運ぶ確認ページやで（タイトル 書き込み確認 と 2ch_X:cookie マーカーや。専用クライアントがキーにする2つのシグナルや）。セッション cookie をセットするけど、送信可能なフォームはあらへんのや。JDim の JBBS 経路は、cookie が存在するようになったら元のフィールドを再送信してそういう投稿を完了させるんや。中継は、不透明なエラーを報告するんやなく、同じ完了を提供せなあかんのやで。
+// 確認シグナルを運ぶ確認ページ（タイトル 書き込み確認 と 2ch_X:cookie マーカー。専用クライアントがキーにする2つのシグナル）。セッション cookie をセットするが、送信可能なフォームはない。JDim の JBBS 経路は、cookie が存在するようになったら元のフィールドを再送信してそういう投稿を完了させる。中継は、不透明なエラーを報告せず、同じ完了を提供しなければならない。
 func TestPostJBBSFormlessConfirmation(t *testing.T) {
 	var sawCookieOnSecond bool
 	var secondFields []formField
@@ -668,7 +668,7 @@ func TestPostJBBSFormlessConfirmation(t *testing.T) {
 	}
 }
 
-// ＥＲＲＯＲ タイトルの代わりに機械可読な <!-- 2ch_X:error --> コメントでマークされたエラーページやで（JBBS が 2ch 式の板と共有するマーカープロトコルや）。再投稿フォームを運んどるけど、エラーのままでなあかんのやで。中継された確認になったら決してあかんのや。
+// ＥＲＲＯＲ タイトルの代わりに機械可読な <!-- 2ch_X:error --> コメントでマークされたエラーページ（JBBS が 2ch 式の板と共有するマーカープロトコル）。再投稿フォームを運んでいるが、エラーのままでなければならない。中継された確認になっては決してならない。
 func TestPostJBBSErrorMarkerPageWithForm(t *testing.T) {
 	service := newJBBSServiceWithHandler(t, func(w http.ResponseWriter, r *http.Request) {
 		page := `<html><head><title>したらば</title></head><body><!-- 2ch_X:error -->ＥＲＲＯＲ - このホストは規制中です。` +
@@ -685,7 +685,7 @@ func TestPostJBBSErrorMarkerPageWithForm(t *testing.T) {
 	}
 }
 
-// 機械可読な <!-- 2ch_X:true --> マーカーだけで与えられた成功の答え（日本語の成功フレーズはどこにもあらへんのや）は、成功として分類せなあかんのやで。
+// 機械可読な <!-- 2ch_X:true --> マーカーだけで与えられた成功の応答（日本語の成功フレーズはどこにもない）は、成功として分類しなければならない。
 func TestPostJBBSMarkerOnlySuccess(t *testing.T) {
 	service := newJBBSServiceWithHandler(t, func(w http.ResponseWriter, r *http.Request) {
 		page := `<html><head><title>したらば</title></head><body><!-- 2ch_X:true -->投稿を受け付けました。</body></html>`

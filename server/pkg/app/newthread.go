@@ -12,11 +12,11 @@ import (
 	"github.com/romtenma/monasync/pkg/post"
 )
 
-// 新規スレ立て (WishList 16) の WebUI や。書き込みフォーム
-// (posting.go) の板版で、対象がお気に入りスレやなく板トップ
+// 新規スレ立て (WishList 16) の WebUI。書き込みフォーム
+// (posting.go) の板版で、対象がお気に入りスレではなく板トップ
 // URL になる。返信と同じく、UPLIFT・どんぐりのチェック
-// ボックス (既定はチェック済み) と確認フローがあるんや。
-// スレ立ての送信そのものは pkg/post の CreateThread がやるで。
+// ボックス (既定はチェック済み) と確認フローがある。
+// スレ立ての送信そのものは pkg/post の CreateThread が担う。
 
 type newThreadFormData struct {
 	BoardURL string
@@ -29,15 +29,15 @@ type newThreadFormData struct {
 	Notice   string
 	Detail   string
 	// ShowUplift は「UPLIFT で書き込むで」チェックボックスを
-	// 出すかどうかや (WishList 08 と同じ条件): 会員が設定済みの
-	// 5ch 板のときだけや。UseUplift はチェックボックスの状態で —
-	// 既定はチェック済み、エラー再表示でも保持されるで
+	// 出すかどうか (WishList 08 と同じ条件): 会員が設定済みの
+	// 5ch 板のときだけ。UseUplift はチェックボックスの状態 —
+	// 既定はチェック済み、エラー再表示でも保持される。
 	ShowUplift bool
 	UseUplift  bool
 	// ShowDonguri は「どんぐりで書き込むで」チェックボックスを
-	// 出すかどうかや (WishList 12): 警備員●が設定済みの 5ch 板
-	// のときだけや。UseDonguri はチェックボックスの状態で —
-	// 既定はチェック済み、エラー再表示でも保持されるで
+	// 出すかどうか (WishList 12): 警備員●が設定済みの 5ch 板
+	// のときだけ。UseDonguri はチェックボックスの状態 —
+	// 既定はチェック済み、エラー再表示でも保持される。
 	ShowDonguri bool
 	UseDonguri  bool
 	AppHeader   template.HTML
@@ -82,7 +82,7 @@ func buildNewThreadConfirmTemplate() string {
 }
 
 // handleNewThread は板の新規スレ立てフォーム (GET) と送信 (POST)
-// を担当するやつや
+// を担当する。
 func (s *Server) handleNewThread(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -101,8 +101,8 @@ func (s *Server) handleNewThreadForm(w http.ResponseWriter, r *http.Request) {
 	}
 	boardURL := strings.TrimSpace(r.URL.Query().Get("board"))
 	nextURL := strings.TrimSpace(r.URL.Query().Get("next"))
-	// 次スレ (WishList 17) のときは板が無かったら元スレから導くで。
-	// したらば URL は ParseThreadURL で誤パースせんよう先に弾くんや。
+	// 次スレ (WishList 17) のときは板が無ければ元スレから導く。
+	// したらば URL は ParseThreadURL で誤パースしないよう先に弾く。
 	if boardURL == "" && nextURL != "" {
 		if dat.IsShitarabaURL(nextURL) || dat.IsShitarabaHost(nextURL) {
 			s.renderPostUnsupported(w, r)
@@ -120,8 +120,8 @@ func (s *Server) handleNewThreadForm(w http.ResponseWriter, r *http.Request) {
 		BoardURL: boardURL, Board: loc.Board, Host: loc.Host,
 		UseUplift: true, UseDonguri: true,
 	}
-	// 次スレのときは元スレから下書きを入れるで (タイトルを 1 つ
-	// 進めて、>>1 をコピーして、末尾に元スレのタイトルと URL)。
+	// 次スレのときは元スレから下書きを入れる (タイトルを 1 つ
+	// 進めて、>>1 をコピーし、末尾に元スレのタイトルと URL)。
 	if nextURL != "" {
 		form.Subject, form.Message, form.Notice = s.nextThreadPrefill(r.Context(), username, nextURL)
 	}
@@ -150,9 +150,9 @@ func (s *Server) handleNewThreadSubmit(w http.ResponseWriter, r *http.Request) {
 		Message: r.FormValue("message"),
 	}
 	// UPLIFT チェックボックスはフォームが出したときだけ存在する;
-	// 出したのに欄が無いのは、読み手がチェックを外したということや。
-	// 出されたことが無い場合は、リクエストが何を持っとっても、
-	// 送信は歴史的な振る舞いをそのまま保つで
+	// 出したのに欄が無いのは、読み手がチェックを外したということ。
+	// 出されたことが無い場合は、リクエストが何を持っていても、
+	// 送信は従来の振る舞いをそのまま保つ。
 	useUplift, useDonguri := s.resolvePostOptions(r, username, boardURL)
 	form.UseUplift = useUplift
 	form.UseDonguri = useDonguri
@@ -179,7 +179,7 @@ func (s *Server) handleNewThreadSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleNewThreadConfirm は、読み手がボタンを押したときに中継
-// されたスレ立て確認を送信するやつや
+// されたスレ立て確認を送信する。
 func (s *Server) handleNewThreadConfirm(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -219,29 +219,29 @@ func (s *Server) handleNewThreadConfirm(w http.ResponseWriter, r *http.Request) 
 	s.renderNewThreadOutcome(w, r, username, result.ThreadURL, result, nil)
 }
 
-// renderNewThreadOutcome は分類済みのスレ立て結果を1つ描くやつや:
-// 成功したら新しいスレ画面に飛ぶ、確認なら中継ページを描いて、
-// エラーなら送信値がまだ分かっとる間は (新規送信) その値で
-// フォームを描き直して、分からん場合は (確認の送信) 結果ページを
-// 描くで。renderPostOutcome のスレ立て版や — 戻り先が板やから
-// テンプレートが別やで
+// renderNewThreadOutcome は分類済みのスレ立て結果を1つ描く:
+// 成功したら新しいスレ画面に遷移し、確認なら中継ページを描き、
+// エラーなら送信値がまだ分かっている間は (新規送信) その値で
+// フォームを描き直し、分からない場合は (確認の送信) 結果ページを
+// 描く。renderPostOutcome のスレ立て版 — 戻り先が板のため
+// テンプレートが別になっている。
 func (s *Server) renderNewThreadOutcome(w http.ResponseWriter, r *http.Request, username, boardURL string, result *post.Result, form *newThreadFormData) {
 	switch result.Kind {
 	case post.KindSuccess:
-		// 書き込み履歴へ残すんや。確認経由 (form が nil) のときは
-		// 保存済みスレがあらへんから、Result.Subject (スレタイ) を
-		// 使うんや — 返信の確認経由は保存済みスレから取るけど、
-		// 新規スレにはそれが無いからな
+		// 書き込み履歴へ残す。確認経由 (form が nil) のときは
+		// 保存済みスレが無いため、Result.Subject (スレタイ) を
+		// 使う — 返信の確認経由は保存済みスレから取るが、
+		// 新規スレにはそれが無いため。
 		title := result.Subject
 		if form != nil {
 			title = form.Subject
 		}
 		s.recordPostHistory(r.Context(), username, result, &postFormData{Title: title})
-		// 立てたスレはお気に入りに無かったら viewer が 404 を返す
-		// から、成功したらその場でお気に入りに登録するんや
-		// (板ページの追加と同じ AddThread、★組、立てたてで 1 レス)。
-		// 登録できんでもリダイレクトはする (板ページから追加できる)
-		// — ログだけ残すで。
+		// 立てたスレはお気に入りに無ければ viewer が 404 を返す
+		// ため、成功したらその場でお気に入りに登録する
+		// (板ページの追加と同じ AddThread、★組、立てた直後で 1 レス)。
+		// 登録できなくてもリダイレクトはする (板ページから追加できる)
+		// — ログだけ残す。
 		if _, err := s.store.AddThread(r.Context(), username, result.ThreadURL, title, "★", 1); err != nil {
 			log.Printf("立てたスレのお気に入り登録できんかったわ %s: %v", result.ThreadURL, err)
 		}
@@ -281,11 +281,11 @@ func (s *Server) renderNewThreadOutcome(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-// newThreadTarget はスレ立てリクエストの対象を検証するやつや:
-// 書き込みが有効で、板が 5ch の板トップ URL の形やないとあかん。
-// 返信の postTarget と違って、お気に入りスレの存在は要らへん —
-// 板そのものはお気に入り登録の対象やないからな。失敗は自分で
-// 描いて、進めてええかどうかを返すで
+// newThreadTarget はスレ立てリクエストの対象を検証する:
+// 書き込みが有効で、板が 5ch の板トップ URL の形でなければならない。
+// 返信の postTarget と違って、お気に入りスレの存在は不要 —
+// 板そのものはお気に入り登録の対象ではないため。失敗は自身で
+// 描き、進めてよいかどうかを返す。
 func (s *Server) newThreadTarget(w http.ResponseWriter, r *http.Request, username, boardURL string) (dat.Location, threadPoster, bool) {
 	poster := s.posterFor(username)
 	if poster == nil {
@@ -305,9 +305,9 @@ func (s *Server) newThreadTarget(w http.ResponseWriter, r *http.Request, usernam
 }
 
 func (s *Server) renderNewThreadForm(w http.ResponseWriter, r *http.Request, data newThreadFormData) {
-	// 呼び出し側やなくここで導くから、フォームのどの描画
+	// 呼び出し側ではなくここで導くため、フォームのどの描画
 	// (初回表示、エラー再表示、結果の再表示) でも UPLIFT・
-	// どんぐりのチェックボックスは同じ条件で出るんや
+	// どんぐりのチェックボックスは同じ条件で表示される。
 	data.ShowUplift = s.upliftCheckboxOffered(usernameFromContext(r.Context()), data.BoardURL)
 	data.ShowDonguri = s.donguriCheckboxOffered(usernameFromContext(r.Context()), data.BoardURL)
 	data.AppHeader = s.appHeader(r)

@@ -16,18 +16,18 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
-// storedCookie は永続化する cookie 1個分やで。jar ファイルそのものが
-// セッションやねん。有効期限なしの cookie（MonaTicket みたいな
-// セッション cookie）は再起動をまたいでわざわざ残しとるんや。消してもうたら
+// storedCookie は永続化する cookie 1個分。jar ファイルそのものが
+// セッションである。有効期限なしの cookie（MonaTicket のような
+// セッション cookie）は再起動をまたいであえて残している。消してしまうと
 // サーバーの未登録の 5ch アイデンティティ（どんぐりの
-// 警備員レベルや）がコンテナ再構築のたびにリセットされてまうんやで。
+// 警備員レベル）がコンテナ再構築のたびにリセットされてしまう。
 type storedCookie struct {
 	Name     string    `json:"name"`
 	Value    string    `json:"value"`
-	Domain   string    `json:"domain"` // cookie がマッチするホストか親ドメインやで
+	Domain   string    `json:"domain"` // cookie がマッチするホストか親ドメイン
 	HostOnly bool      `json:"host_only,omitempty"`
 	Path     string    `json:"path"`
-	Expires  time.Time `json:"expires,omitempty"` // ゼロ値やったら有効期限なしやで
+	Expires  time.Time `json:"expires,omitempty"` // ゼロ値なら有効期限なし
 	Secure   bool      `json:"secure,omitempty"`
 }
 
@@ -35,28 +35,28 @@ type jarFile struct {
 	Cookies []storedCookie `json:"cookies"`
 }
 
-// Jar は投稿モジュール専用の http.CookieJar やで。変更のたびに
-// JSON ファイルへ永続化しとるから、5ch セッションは再起動でも
-// 生き残るんや。実装しとるのは bbs.cgi フローに要る RFC 6265 の
-// 部分集合や。host-only と domain cookie、パス前方一致、有効期限、
-// Secure フラグやな。読み取り経路とはわざわざ分けてあるんや
-// （pkg/dat は cookie を一切送らへん）。投稿の状態を読み取りや
-// 同期に漏らしたらあかんのやで。
+// Jar は投稿モジュール専用の http.CookieJar。変更のたびに
+// JSON ファイルへ永続化しているため、5ch セッションは再起動でも
+// 生き残る。実装しているのは bbs.cgi フローに要る RFC 6265 の
+// 部分集合（host-only と domain cookie、パス前方一致、有効期限、
+// Secure フラグ）。読み取り経路とはあえて分けてある
+// （pkg/dat は cookie を一切送らない）。投稿の状態を読み取りや
+// 同期に漏らしてはならない。
 type Jar struct {
 	mu      sync.Mutex
-	path    string // "" やったらメモリ上だけやで
+	path    string // "" ならメモリ上だけ
 	cookies []storedCookie
-	// dead は Invalidate された印や。立ったら読み書き全部
-	// 止まるんやで (ユーザー削除時や)。
+	// dead は Invalidate された印。立つと読み書きすべて
+	// 止まる (ユーザー削除時)。
 	dead bool
 }
 
-// Invalidate は jar を無効化するんや (ユーザー削除時や)。
+// Invalidate は jar を無効化する (ユーザー削除時)。
 // メモリ上の cookie を捨てて、以降の SetCookies / RemoveCookie /
-// Cookies / 保存を全部止めるで。削除前に始まった投稿が参照を
-// 持ち続けとっても、消したはずの jar ファイルを書き戻して
-// 復活させることはできへんのや (同名再作成で前任者の
-// UPLIFT sid・MonaTicket・どんぐりが継承されたらあかんからな)。
+// Cookies / 保存をすべて止める。削除前に始まった投稿が参照を
+// 持ち続けていても、消したはずの jar ファイルを書き戻して
+// 復活させることはできない (同名再作成で前任者の
+// UPLIFT sid・MonaTicket・どんぐりが継承されてはならないため)。
 func (j *Jar) Invalidate() {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -64,9 +64,9 @@ func (j *Jar) Invalidate() {
 	j.cookies = nil
 }
 
-// NewJar は path の cookie ファイルを開く（なけりゃ作る）んやで。
-// ファイルが無かったら空の jar や。壊れとったらエラーや。壊れたセッション
-// ストアを黙ってリセットせんと、起動時に気付けるようにするためやで。
+// NewJar は path の cookie ファイルを開く（無ければ作る）。
+// ファイルが無ければ空の jar。壊れていればエラー。壊れたセッション
+// ストアを黙ってリセットせず、起動時に気付けるようにするため。
 func NewJar(path string) (*Jar, error) {
 	jar := &Jar{path: path}
 	if path == "" {
@@ -87,9 +87,9 @@ func NewJar(path string) (*Jar, error) {
 	return jar, nil
 }
 
-// SetCookies は http.CookieJar の実装やで。cookie のキーは
-// （名前、マッチするドメイン、host-only、パス）や。有効期限切れの cookie は
-// そのエントリを消すんや。変更は全部永続化するで。
+// SetCookies は http.CookieJar の実装。cookie のキーは
+// （名前、マッチするドメイン、host-only、パス）。有効期限切れの cookie は
+// そのエントリを消す。変更はすべて永続化する。
 func (j *Jar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	if u == nil || len(cookies) == 0 {
 		return
@@ -135,11 +135,11 @@ func (j *Jar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 }
 
 // RemoveCookie は、指定した名前で u のホストへ送られるはずの
-// 保存済み cookie を全部消すんや（ホストのマッチは Cookies と
-// 同じや）。変更は永続化するで。何か消したかどうかを返すんや。
-// 呼び出し側は、以前に自分が仕込んだ cookie ― UPLIFT の sid や ― を、
-// もう保証できんくなった時点で取り下げるために使うんや。古い値を
-// 二度と提示せんためやで。
+// 保存済み cookie をすべて消す（ホストのマッチは Cookies と
+// 同じ）。変更は永続化する。何か消したかどうかを返す。
+// 呼び出し側は、以前に自分が仕込んだ cookie ― UPLIFT の sid など ― を、
+// もう保証できなくなった時点で取り下げるために使う。古い値を
+// 二度と提示しないため。
 func (j *Jar) removeMatchingLocked(match func(storedCookie) bool) bool {
 	kept := j.cookies[:0]
 	removed := false
@@ -150,7 +150,7 @@ func (j *Jar) removeMatchingLocked(match func(storedCookie) bool) bool {
 		}
 		kept = append(kept, stored)
 	}
-	// 末尾はゼロで埋めるんや。バッキング配列に消した値が残ったらあかんからな。
+	// 末尾はゼロで埋める。バッキング配列に消した値が残らないようにするため。
 	for i := len(kept); i < len(j.cookies); i++ {
 		j.cookies[i] = storedCookie{}
 	}
@@ -178,8 +178,8 @@ func (j *Jar) RemoveCookie(u *url.URL, name string) bool {
 	})
 }
 
-// RemoveCookieAllHosts は全ホストから指定名（大文字小文字無視）の cookie を消すんや。
-// 旧実装が jar へ永続化した UPLIFT sid を掃除するために使うで。
+// RemoveCookieAllHosts は全ホストから指定名（大文字小文字無視）の cookie を消す。
+// 旧実装が jar へ永続化した UPLIFT sid を掃除するために使う。
 func (j *Jar) RemoveCookieAllHosts(name string) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -191,8 +191,8 @@ func (j *Jar) RemoveCookieAllHosts(name string) bool {
 	})
 }
 
-// Cookies は http.CookieJar の実装やで。URL のホスト、パス、スキームに
-// マッチして、まだ期限切れやない保存済み cookie を返すんや。
+// Cookies は http.CookieJar の実装。URL のホスト、パス、スキームに
+// マッチして、まだ期限切れでない保存済み cookie を返す。
 func (j *Jar) Cookies(u *url.URL) []*http.Cookie {
 	if u == nil {
 		return nil
@@ -232,8 +232,8 @@ func (j *Jar) Cookies(u *url.URL) []*http.Cookie {
 	return out
 }
 
-// cookiePathMatches は RFC 6265 §5.1.4 に準拠したパス境界マッチや。
-// Path=/test が /testing に誤マッチせんように境界 '/' を確認するで。
+// cookiePathMatches は RFC 6265 §5.1.4 に準拠したパス境界マッチ。
+// Path=/test が /testing に誤マッチしないよう境界 '/' を確認する。
 func cookiePathMatches(reqPath, cookiePath string) bool {
 	if reqPath == cookiePath {
 		return true
@@ -247,9 +247,9 @@ func cookiePathMatches(reqPath, cookiePath string) bool {
 	return len(reqPath) > len(cookiePath) && reqPath[len(cookiePath)] == '/'
 }
 
-// matchDomain は Set-Cookie が適用されるドメインを決めるんやで。
+// matchDomain は Set-Cookie が適用されるドメインを決める。
 // 大文字小文字を小文字へ正規化し、IP リテラルへの Domain 属性や
-// Public Suffix (.io / .net / .co.jp 等) への cookie 注入を拒否するで。
+// Public Suffix (.io / .net / .co.jp 等) への cookie 注入を拒否する。
 func matchDomain(u *url.URL, cookie *http.Cookie) (domain string, hostOnly bool, ok bool) {
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
@@ -300,11 +300,11 @@ func removeCookie(cookies []storedCookie, target storedCookie) []storedCookie {
 	return out
 }
 
-// saveLocked は jar をアトミックに書くんや（一時ファイル＋リネームや）。
-// 書き込み途中でクラッシュしてもセッションが途中で切れへんようにやで。永続化は
-// ベストエフォートや。保存に失敗したらログに残して、投稿は
-// メモリ上の jar で続けるんや。失敗時の姿は次回再起動でのセッション
-// リセットであって、サーバーが壊れることやあらへんのやで。
+// saveLocked は jar をアトミックに書く（一時ファイル＋リネーム）。
+// 書き込み途中でクラッシュしてもセッションが途中で切れないようにするため。永続化は
+// ベストエフォート。保存に失敗したらログに残して、投稿は
+// メモリ上の jar で続ける。失敗時の姿は次回再起動でのセッション
+// リセットであって、サーバーが壊れることではない。
 func (j *Jar) saveLocked() {
 	if j.path == "" || j.dead {
 		return

@@ -2,7 +2,7 @@ package app
 
 // WishList 06: 認証 (DB ユーザー + 環境変数フォールバック)・
 // ユーザー管理画面の権限・設定分離・投稿分離・新着チェック
-// 分離のテストや。
+// 分離のテスト。
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 )
 
 // multiUserServer は環境変数のスーパー管理者 user/pass・連番管理者 bob/bob-pass と
-// DB の一般ユーザー alice/alice-pass を持つサーバーや。
+// DB の一般ユーザー alice/alice-pass を持つサーバー。
 func multiUserServer(t *testing.T) *Server {
 	t.Helper()
 	st := openAppTestStore(t)
@@ -75,7 +75,7 @@ func usersAuthedRequest(t *testing.T, srv *Server, method, target, username, pas
 
 func TestAuthenticateDBAndEnvFallback(t *testing.T) {
 	srv := multiUserServer(t)
-	// DB 側に is_admin=1 が立ったユーザーがおっても特権にならへんことも検証するで。
+	// DB 側に is_admin=1 が立ったユーザーがいても特権にならないことも検証する。
 	if err := srv.store.CreateUser(context.Background(), "dbadmin", "dbadmin-pass", true); err != nil {
 		t.Fatalf("CreateUser(dbadmin): %v", err)
 	}
@@ -87,8 +87,8 @@ func TestAuthenticateDBAndEnvFallback(t *testing.T) {
 		{"user", "pass", true, true},               // 環境変数の主ペア（スーパー管理者）
 		{"bob", "bob-pass", true, true},            // 環境変数の連番ペア（管理者）
 		{"alice", "alice-pass", true, false},       // DB の一般ユーザー
-		{"dbadmin", "dbadmin-pass", true, false},   // DB の is_admin=1 は特権にならへん
-		{"alice", "pass", false, false},            // 他人のパスワードはあかん
+		{"dbadmin", "dbadmin-pass", true, false},   // DB の is_admin=1 は特権にならない
+		{"alice", "pass", false, false},            // 他人のパスワードは不可
 		{"alice", "wrong", false, false},
 		{"nobody", "alice-pass", false, false},
 		{"user", "wrong", false, false},
@@ -118,7 +118,7 @@ func TestAuthenticateDBAndEnvFallback(t *testing.T) {
 }
 
 // 環境変数アカウントは DB の状態と独立して動作し、DB に同名残置行があっても
-// 環境変数側が優先されるんや。
+// 環境変数側が優先される。
 func TestEnvFallbackSurvivesDBChanges(t *testing.T) {
 	srv := multiUserServer(t)
 	ctx := context.Background()
@@ -132,7 +132,7 @@ func TestEnvFallbackSurvivesDBChanges(t *testing.T) {
 	if !isAdminFromContext(req.Context()) {
 		t.Errorf("env super admin is not admin")
 	}
-	// 同名残置行の古い DB パスワードでは通らへん。
+	// 同名残置行の古い DB パスワードでは通らない。
 	reqStale := basicAuthedRequest(http.MethodGet, "/api/sync", "user", "db-stale-pass", nil)
 	if _, ok := srv.authenticate(httptest.NewRecorder(), reqStale); ok {
 		t.Errorf("authenticate(user, stale db pass) succeeded, want rejected")
@@ -152,21 +152,21 @@ func TestEnvFallbackSurvivesDBChanges(t *testing.T) {
 func TestUsersPageAdminOnly(t *testing.T) {
 	srv := multiUserServer(t)
 
-	// 通常ユーザーは 403 や。
+	// 通常ユーザーは 403。
 	req := usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "alice", "alice-pass", nil)
 	rec := httptest.NewRecorder()
 	srv.handleUsers(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("alice GET /settings/users = %d, want 403", rec.Code)
 	}
-	// 未認証は 401 や。
+	// 未認証は 401。
 	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "", "", nil)
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous GET /settings/users = %d, want 401", rec.Code)
 	}
-	// 管理者は一覧が見えるんや（環境変数アカウントは一覧に出えへん）。
+	// 管理者は一覧が見える（環境変数アカウントは一覧に出ない）。
 	req = usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
@@ -184,7 +184,7 @@ func TestUsersPageAdminOnly(t *testing.T) {
 			t.Errorf("users page should not contain %q", unwanted)
 		}
 	}
-	// CSRF cookie が発行されとるはずや。
+	// CSRF cookie が発行されている。
 	var csrf string
 	for _, cookie := range rec.Result().Cookies() {
 		if cookie.Name == csrfCookieName {
@@ -195,7 +195,7 @@ func TestUsersPageAdminOnly(t *testing.T) {
 		t.Fatalf("no CSRF cookie issued")
 	}
 
-	// CSRF トークン無しの POST は 403 や。
+	// CSRF トークン無しの POST は 403。
 	form := url.Values{"action": {"create"}, "username": {"carol"}, "password": {"carol-pass"}}
 	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 	rec = httptest.NewRecorder()
@@ -207,7 +207,7 @@ func TestUsersPageAdminOnly(t *testing.T) {
 		t.Fatalf("carol created without CSRF: found %v, err %v", found, err)
 	}
 
-	// トークン付きなら作れるんや。作ったユーザーはすぐログインできるで。
+	// トークン付きなら作成できる。作成したユーザーはすぐログインできる。
 	form.Set("csrf", csrf)
 	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
@@ -220,7 +220,7 @@ func TestUsersPageAdminOnly(t *testing.T) {
 		t.Fatalf("carol cannot log in after creation")
 	}
 
-	// 通常ユーザーの POST も 403 や (CSRF が合っとってもや)。
+	// 通常ユーザーの POST も 403 (CSRF が一致していても同様)。
 	form = url.Values{"action": {"delete"}, "username": {"carol"}, "csrf": {csrf}}
 	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "alice", "alice-pass", form)
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
@@ -233,7 +233,7 @@ func TestUsersPageAdminOnly(t *testing.T) {
 		t.Fatalf("carol deleted by alice: found %v, err %v", found, err)
 	}
 
-	// DB 側で is_admin=1 が立っとるユーザーでも /settings/users は 403 や。
+	// DB 側で is_admin=1 が立っているユーザーでも /settings/users は 403。
 	if err := srv.store.CreateUser(context.Background(), "dbadmin", "dbadmin-pass", true); err != nil {
 		t.Fatalf("CreateUser(dbadmin): %v", err)
 	}
@@ -245,7 +245,7 @@ func TestUsersPageAdminOnly(t *testing.T) {
 	}
 }
 
-// 設定画面の保存は自分の設定だけを変えるんや。
+// 設定画面の保存は自分の設定だけを変える。
 func TestSettingsSavedPerUser(t *testing.T) {
 	srv := multiUserServer(t)
 	ctx := context.Background()
@@ -287,7 +287,7 @@ func TestSettingsSavedPerUser(t *testing.T) {
 	}
 }
 
-// メニューブラウザはリクエストユーザーの設定を渡すんや。
+// メニューブラウザはリクエストユーザーの設定を渡す。
 func TestMenuPageUsesRequesterSetting(t *testing.T) {
 	srv := multiUserServer(t)
 	ctx := context.Background()
@@ -309,8 +309,8 @@ func TestMenuPageUsesRequesterSetting(t *testing.T) {
 	}
 }
 
-// 投稿サービスはユーザー別や: factory はユーザーごとに呼ばれて
-// キャッシュされ、確認トークンは自分のサービスでしか通用せえへん。
+// 投稿サービスはユーザー別: factory はユーザーごとに呼ばれて
+// キャッシュされ、確認トークンは自分のサービスでしか通用しない。
 func TestPosterSeparatedPerUser(t *testing.T) {
 	srv := multiUserServer(t)
 	made := map[string]*stubPoster{}
@@ -331,7 +331,7 @@ func TestPosterSeparatedPerUser(t *testing.T) {
 		t.Fatalf("factory made %d posters, want 2", len(made))
 	}
 
-	// factory が失敗したらそのユーザーの書き込みだけ無効や。
+	// factory が失敗した場合はそのユーザーの書き込みだけ無効。
 	srv2 := multiUserServer(t)
 	srv2.poster.factory = func(username string) (threadPoster, error) {
 		if username == "alice" {
@@ -345,14 +345,14 @@ func TestPosterSeparatedPerUser(t *testing.T) {
 	if srv2.posterFor("bob") == nil {
 		t.Fatalf("posterFor(bob) = nil, want working despite alice failure")
 	}
-	// factory 無しは全体無効や。
+	// factory 無しは全体無効。
 	srv3 := multiUserServer(t)
 	if srv3.posterFor("alice") != nil {
 		t.Fatalf("posterFor without factory != nil")
 	}
 }
 
-// 新着チェックのステータスは自分のもんだけ見えるんや。
+// 新着チェックのステータスは自分の分だけ見える。
 func TestFreshStatusIsolatedPerUser(t *testing.T) {
 	srv := multiUserServer(t)
 	srv.updateFreshStatus("alice", func(st *freshCheckStatus) {
@@ -374,11 +374,11 @@ func TestFreshStatusIsolatedPerUser(t *testing.T) {
 }
 
 // 環境変数アカウント（スーパー管理者 user・管理者 bob）は、本人から見ても
-// ユーザー管理画面の一覧に出えへんし、削除・パスワード変更・昇格/降格の対象にもならへん。
+// ユーザー管理画面の一覧に出ず、削除・パスワード変更・昇格/降格の対象にもならない。
 func TestEnvAccountsExcludedFromUsersManagement(t *testing.T) {
 	srv := multiUserServer(t)
 	ctx := context.Background()
-	// 旧移行の残置行が DB にあっても一覧へ出さず操作させへん。
+	// 旧移行の残置行が DB にあっても一覧へ出さず操作させない。
 	if err := srv.store.CreateUser(ctx, "user", "legacy-pw", true); err != nil {
 		t.Fatalf("seed leftover user: %v", err)
 	}
@@ -426,7 +426,7 @@ func TestEnvAccountsExcludedFromUsersManagement(t *testing.T) {
 }
 
 // ユーザー名利用可否チェック：環境変数アカウント（主ペア＋連番ペア）・既存 DB ユーザー・
-// 組み込み予約語・MONASYNC_RESERVED_USERNAMES のいずれも正規化後の一致で弾かれるで。
+// 組み込み予約語・MONASYNC_RESERVED_USERNAMES のいずれも正規化後の一致で弾かれる。
 func TestCreateUserCollidingWithEnvUserAndReservedRejected(t *testing.T) {
 	srv := multiUserServer(t)
 	srv.cfg.ReservedUsernames = []string{"custom-reserved"}
@@ -446,18 +446,18 @@ func TestCreateUserCollidingWithEnvUserAndReservedRejected(t *testing.T) {
 	}
 }
 
-// 起動時警告：連番ペアと DB ユーザーの重なりは警告され、主ペアの残置行は警告対象外や。
+// 起動時警告：連番ペアと DB ユーザーの重なりは警告され、主ペアの残置行は警告対象外。
 func TestStartupWarningsEnvAndDBOverlap(t *testing.T) {
 	srv := multiUserServer(t)
 	ctx := context.Background()
-	// 主ペア (user) の残置行は警告せえへん。
+	// 主ペア (user) の残置行は警告しない。
 	if err := srv.store.CreateUser(ctx, "user", "old-pw", true); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
 	if warnings := srv.CollectStartupWarnings(ctx); len(warnings) != 0 {
 		t.Fatalf("primary env user leftover should not warn, got: %v", warnings)
 	}
-	// 連番ペア (bob) と正規化後に重なる DB ユーザーは警告するで。
+	// 連番ペア (bob) と正規化後に重なる DB ユーザーは警告する。
 	if err := srv.store.CreateUser(ctx, "Bob", "bob-db-pw", false); err != nil {
 		t.Fatalf("seed Bob: %v", err)
 	}
@@ -468,8 +468,8 @@ func TestStartupWarningsEnvAndDBOverlap(t *testing.T) {
 }
 
 // 指摘3: ユーザー削除で cookie jar ファイルと新着チェック状態も
-// 消えるんや。同名再作成で前任者の投稿アイデンティティや
-// 新着結果を引き継いだらあかんのやで。
+// 消える。同名再作成で前任者の投稿アイデンティティや
+// 新着結果を引き継いではならない。
 func TestDeleteUserRemovesJarAndFreshState(t *testing.T) {
 	srv := multiUserServer(t)
 	dir := t.TempDir()
@@ -495,7 +495,7 @@ func TestDeleteUserRemovesJarAndFreshState(t *testing.T) {
 	if st := srv.freshStatusSnapshot("alice"); st.EverRan || st.WithNew != 0 {
 		t.Errorf("fresh state survived delete: %+v", st)
 	}
-	// 削除前に始まったジョブの書き戻し (古い世代) も復活せえへん。
+	// 削除前に始まったジョブの書き戻し (古い世代) も復活しない。
 	srv.updateFreshStatusEpoch("alice", 0, func(st *freshCheckStatus) {
 		st.EverRan = true
 		st.WithNew = 7
@@ -504,7 +504,7 @@ func TestDeleteUserRemovesJarAndFreshState(t *testing.T) {
 		t.Errorf("stale fresh job resurrected state after delete: %+v", st)
 	}
 
-	// 同名再作成しても jar は無いままや (前任者の sid は消えた)。
+	// 同名再作成しても jar は無いまま (前任者の sid は消えた)。
 	if err := srv.store.CreateUser(context.Background(), "alice", "new-pass", false); err != nil {
 		t.Fatalf("recreate alice: %v", err)
 	}
@@ -516,10 +516,10 @@ func TestDeleteUserRemovesJarAndFreshState(t *testing.T) {
 	}
 }
 
-// 指摘1: 削除時に jar が消せんかったら、同名再作成はブロック
-// されるんや。前任者の投稿アイデンティティを継承させへんためや。
-// 手で消せば作れるようになるで。残存 jar がただのファイルやったら
-// 掃除して作成を通すんや。
+// 指摘1: 削除時に jar が消せなかった場合、同名再作成はブロック
+// される。前任者の投稿アイデンティティを継承させないため。
+// 手動で消せば作成できるようになる。残存 jar が通常のファイルであれば
+// 掃除して作成を通す。
 func TestCreateUserBlockedByLeftoverJar(t *testing.T) {
 	srv := multiUserServer(t)
 	dir := t.TempDir()
@@ -533,7 +533,7 @@ func TestCreateUserBlockedByLeftoverJar(t *testing.T) {
 		srv.handleUsers(httptest.NewRecorder(), req)
 	}
 
-	// 消せへん残存 jar (中身のあるディレクトリで再現や)。
+	// 消せない残存 jar (中身のあるディレクトリで再現)。
 	jarPath := srv.cfg.PostCookiePathFor("carol")
 	if err := os.MkdirAll(jarPath, 0o755); err != nil {
 		t.Fatalf("mkdir jar dir: %v", err)
@@ -546,7 +546,7 @@ func TestCreateUserBlockedByLeftoverJar(t *testing.T) {
 		t.Fatalf("carol created despite undeletable leftover jar")
 	}
 
-	// 手で消せば作れるようになるんや。
+	// 手動で消せば作成できるようになる。
 	if err := os.RemoveAll(jarPath); err != nil {
 		t.Fatalf("remove jar dir: %v", err)
 	}
@@ -555,7 +555,7 @@ func TestCreateUserBlockedByLeftoverJar(t *testing.T) {
 		t.Fatalf("carol not created after leftover jar removed")
 	}
 
-	// ただの残存ファイルやったら掃除して通すんや (継承はせえへん)。
+	// 通常の残存ファイルであれば掃除して通す (継承はしない)。
 	daveJar := srv.cfg.PostCookiePathFor("dave")
 	if err := os.WriteFile(daveJar, []byte(`{"cookies":[{"name":"sid","value":"secret"}]}`), 0o600); err != nil {
 		t.Fatalf("write dave jar: %v", err)
@@ -569,9 +569,9 @@ func TestCreateUserBlockedByLeftoverJar(t *testing.T) {
 	}
 }
 
-// 指摘2: ユーザー削除でキャッシュ済み poster は無効化されるんや。
+// 指摘2: ユーザー削除でキャッシュ済み poster は無効化される。
 // 削除後に posterFor が呼ばれても、消えたユーザーのサービスは
-// 作られへん (残存 jar を読み込んで同名再作成に渡さんためや)。
+// 作られない (残存 jar を読み込んで同名再作成に渡さないため)。
 func TestDeleteUserInvalidatesPoster(t *testing.T) {
 	srv := multiUserServer(t)
 	dir := t.TempDir()
@@ -593,7 +593,7 @@ func TestDeleteUserInvalidatesPoster(t *testing.T) {
 	if got := srv.posterFor("alice"); got != nil {
 		t.Errorf("posterFor(deleted alice) = %v, want nil", got)
 	}
-	// 生きとるユーザーは従来通り作れるんや。
+	// 有効なユーザーは従来通り作成できる。
 	if got := srv.posterFor("bob"); got == nil {
 		t.Errorf("posterFor(bob) = nil, want poster")
 	}

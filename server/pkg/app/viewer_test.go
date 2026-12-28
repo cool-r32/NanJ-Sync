@@ -15,9 +15,9 @@ import (
 type stubDatFetcher struct {
 	result *dat.Result
 	err    error
-	// cached は FetchCached が返すやつや; nil なら未ヒットや。
+	// cached は FetchCached が返す値; nil なら未ヒット。
 	// fetchCalls / cachedCalls は呼ばれた回数を数えるための
-	// カウンタで、渡されとらんかったら数えへんで。
+	// カウンタで、渡されなければ数えない。
 	cached      *dat.Result
 	fetchCalls  *int
 	cachedCalls *int
@@ -97,13 +97,13 @@ func TestHandleThreadViewRendersAndWritesBack(t *testing.T) {
 	if strings.Contains(body, "<script>alert(1)</script>") {
 		t.Fatal("view must not contain unescaped script from a post body")
 	}
-	// seed は既読2 / レス5件や：ページはレス3へジャンプするで（書き戻し前の
-	// 読み位置から決まるんや）。
+	// seed は既読2 / レス5件：ページはレス3へジャンプする（書き戻し前の
+	// 読み位置から決まる）。
 	if !strings.Contains(body, "getElementById('res3')") {
 		t.Fatal("view should jump to the first unread post (res3)")
 	}
 
-	// スレを開いたら末尾まで既読になるで（v1 の挙動や）。
+	// スレを開いたら末尾まで既読になる（v1 の挙動）。
 	record, found, err := srv.store.GetThread(context.Background(), "user", viewerThreadURL)
 	if err != nil || !found {
 		t.Fatalf("GetThread: found=%v err=%v", found, err)
@@ -113,13 +113,13 @@ func TestHandleThreadViewRendersAndWritesBack(t *testing.T) {
 	}
 }
 
-// スレページにヘッダーナビゲーションはあらへん：常時表示の
-// フローティングバーが一覧 / 隣接 / モード / 書き込みリンクを担うから、
-// ページの上部はタイトルだけや。タイトルは「5chで開く」リンクで
-// （ヘッダーのリンクが持っとったのと同じ href、target、rel や）。タイトル
-// テキストと同じくエスケープされとるし、id="top" を持つで —
-// フローティングバーの「↑ 先頭や」のターゲットや。ページに1つだけや
-// — 両方の表示モードで一緒やで。
+// スレページにヘッダーナビゲーションは無い：常時表示の
+// フローティングバーが一覧 / 隣接 / モード / 書き込みリンクを担うため、
+// ページの上部はタイトルだけ。タイトルは「5chで開く」リンクで
+// （ヘッダーのリンクが持っていたのと同じ href、target、rel）。タイトル
+// テキストと同じくエスケープされ、id="top" を持つ —
+// フローティングバーの「↑ 先頭や」のターゲット。ページに1つだけ
+// — 両方の表示モードで一緒。
 func TestHandleThreadViewTitleIsTheFiveChLink(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -141,9 +141,9 @@ func TestHandleThreadViewTitleIsTheFiveChLink(t *testing.T) {
 			t.Fatalf("%s: id=\"top\" occurrences = %d, want 1 (the title heading)", path, got)
 		}
 		// ヘッダーも、ヘッダーのリンクグループも、メタ行も、
-		// ページ内隣接ナビも、ページのどこにもあらへんのや。
+		// ページ内隣接ナビも、ページのどこにも無い。
 		// 共通ヘッダは <main> の外に 1 つだけ出し、旧スレ内ナビの
-		// <header> やメタ行・隣接ナビは <main> の中にも外にもあらへんのや。
+		// <header> やメタ行・隣接ナビは <main> の中にも外にも無い。
 		mainIdx := strings.Index(body, `<main class="shell`)
 		if mainIdx < 0 {
 			t.Fatalf("%s: missing <main class=\"shell", path)
@@ -159,7 +159,7 @@ func TestHandleThreadViewTitleIsTheFiveChLink(t *testing.T) {
 				t.Fatalf("%s: page should not contain %q (header navigation is removed)", path, gone)
 			}
 		}
-		// フローティングバーと、その先頭/末尾ジャンプは無事やで。
+		// フローティングバーと、その先頭/末尾ジャンプは無事。
 		bar := floatbarSection(t, body)
 		for _, keep := range []string{`<a href="#top">↑ 先頭や</a>`, `<a href="#bottom">↓ 末尾や</a>`} {
 			if !strings.Contains(bar, keep) {
@@ -172,8 +172,8 @@ func TestHandleThreadViewTitleIsTheFiveChLink(t *testing.T) {
 	}
 }
 
-// タイトルはタイトルテキストや。マークアップやないで：リンクとしてでも
-// エスケープされて描かれるんや。素の見出しがそうやったのと全く一緒や。
+// タイトルはタイトルテキスト。マークアップではない：リンクとしてでも
+// エスケープされて描かれる。素の見出しがそうだったのと全く一緒。
 func TestHandleThreadViewTitleLinkEscapesTitle(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -198,9 +198,9 @@ func TestHandleThreadViewRendersBBSEscapedBodies(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 
 	result := sampleDatResult()
-	// 本物の DAT 本文は BBS 側で HTML エスケープされて届くで：投稿者の
-	// ">>2" は "&gt;&gt;2" として保存されて、投稿者が打った "<script>" は
-	// "&lt;script&gt;" として保存されるんや。
+	// 本物の DAT 本文は BBS 側で HTML エスケープされて届く：投稿者の
+	// ">>2" は "&gt;&gt;2" として保存され、投稿者が打った "<script>" は
+	// "&lt;script&gt;" として保存される。
 	result.Thread.Posts[0].Body = "&gt;&gt;2 それな"
 	result.Thread.Posts[1].Body = "&lt;script&gt;alert(1)&lt;/script&gt;"
 
@@ -236,11 +236,11 @@ func TestHandleThreadViewRendersDecoratedNames(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 
 	result := sampleDatResult()
-	// 本番の形や：名前フィールドに BBS 生成の装飾マークアップが入っとる
-	// （緑のログインレベル span、太字ラッピング、ワッチョイや）。
+	// 本番の形：名前フィールドに BBS 生成の装飾マークアップが入っている
+	// （緑のログインレベル span、太字ラッピング、ワッチョイ）。
 	result.Thread.Posts[0].Name = `今、天王星のwiki見てきたら軌道傾斜角(i) が0.774°だった</b> <span style="color:green;">警備員[Lv.0][新芽]</span><b> </b>(ﾜｯﾁｮｲ 97a8-IhGB)<b>`
-	// 敵対的な名前は不活性のままやなあかんのや。名前がホワイトリスト済み
-	// マークアップを描くようになった今でも一緒やで。
+	// 敵対的な名前は不活性のままでなければならない。名前がホワイトリスト済み
+	// マークアップを描くようになった今でも同じ。
 	result.Thread.Posts[1].Name = `<script>alert(1)</script><img src=x onerror=alert(1)>`
 
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
@@ -265,7 +265,7 @@ func TestHandleThreadViewRendersDecoratedNames(t *testing.T) {
 	if strings.Contains(body, "<script>alert(1)") || strings.Contains(body, "<img") {
 		t.Fatalf("hostile name markup must stay inert: %s", body)
 	}
-	// 素の名前（他のレス）は前と全く同じく描かれるんや。
+	// 素の名前（他のレス）は前と全く同じく描かれる。
 	if !strings.Contains(body, `<span class="name">名無しさん</span>`) {
 		t.Fatalf("plain name should render unchanged: %s", body)
 	}
@@ -280,7 +280,7 @@ func TestHandleThreadViewRejectsNonFavorite(t *testing.T) {
 	seedViewerThread(t, srv)
 
 	// 未登録スレへの直打ち（sig なし・Sec-Fetch-Site: none）、対象外ホスト、
-	// cross-site はすべて 404 で拒否するで。
+	// cross-site はすべて 404 で拒否する。
 	for _, tc := range []struct {
 		target       string
 		secFetchSite string

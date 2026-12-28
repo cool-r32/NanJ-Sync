@@ -37,9 +37,9 @@ type settingsPageData struct {
 	EmailError          string
 }
 
-// bbsMenuSlot は設定フォームの BBS メニュー URL 欄の1つや
+// bbsMenuSlot は設定フォームの BBS メニュー URL 欄の1つ
 // (WishList 10): ChMate 風のラベル、フォーム欄名、初期表示
-// される値を持つで
+// される値を持つ。
 type bbsMenuSlot struct {
 	Label string
 	Name  string
@@ -47,27 +47,27 @@ type bbsMenuSlot struct {
 }
 
 // bbsMenuSlotName はメニューのスロット i (0 始まり) の
-// フォーム欄名や: bbsmenu_url_1 … bbsmenu_url_5 やで
+// フォーム欄名: bbsmenu_url_1 … bbsmenu_url_5。
 func bbsMenuSlotName(i int) string {
 	return "bbsmenu_url_" + strconv.Itoa(i+1)
 }
 
 // bbsMenuSlots は保存済みのメニュー URL リストをフォームの
-// dat.MaxMenuURLs 個のスロットへ順番に割るやつや; 無い
-// スロットは空や。最後のスロットより先のエントリはフォーム
-// からは作れんし表示もされへん (保存したら落ちる) — 消費側
-// も実効リストを同じ件数で cap しとるからな。
+// dat.MaxMenuURLs 個のスロットへ順番に割り当てる; 無い
+// スロットは空。最後のスロットより先のエントリはフォーム
+// からは作れず表示もされない (保存時に落ちる) — 消費側
+// も実効リストを同じ件数で cap しているため。
 //
-// 何も保存されとらん場合 — リストキーも旧式の単一 URL も
+// 何も保存されていない場合 — リストキーも旧式の単一 URL も
 // 無いか、全スロット空で保存されたリストの場合 — 実効
-// メニューは組み込みの既定になって、スロット1にはそれが
-// 初期表示される。空欄やなく実際に使われとるもんがフォーム
-// に出るようにや (「空 = 既定、それを表示」)。そのまま保存
-// したら既定が明示的に保存されて、振る舞いはまったく同じ
-// や; 全スロットを空にして保存したらこの表示に戻る。
+// メニューは組み込みの既定になり、スロット1にはそれが
+// 初期表示される。空欄ではなく実際に使われているものがフォーム
+// に出るようにするため (「空 = 既定、それを表示」)。そのまま保存
+// すると既定が明示的に保存され、振る舞いはまったく同じに
+// なる; 全スロットを空にして保存するとこの表示に戻る。
 // 保存済みの中身 (設定済みリストでも移行された旧 URL でも)
 // は保存された通りに描く — 初期表示がそれを上書きすることは
-// 絶対あらへんで
+// 絶対にない。
 func bbsMenuSlots(stored string) []bbsMenuSlot {
 	if strings.TrimSpace(stored) == "" {
 		stored = dat.DefaultMenuURL
@@ -89,11 +89,11 @@ func bbsMenuSlots(stored string) []bbsMenuSlot {
 }
 
 // 設定画面は設定フォームを独立したトップレベル画面にした
-// やつや (設定やんタブの行き先) — フォームが住む唯一の場所
-// や。お気に入りリストの下部に埋め込まれとったコピーは
-// 無くなったからな。設定は POST /settings で編集する;
-// 隠しの return 欄が、保存後のリダイレクトをリストやなく
-// ここへ戻すんや
+// もの (「設定やん」タブの行き先) — フォームが存在する唯一の場所。
+// お気に入りリストの下部に埋め込まれていたコピーは
+// 無くなった。設定は POST /settings で編集する;
+// 隠しの return 欄が、保存後のリダイレクトをリストではなく
+// ここへ戻す。
 //
 //go:embed templates/settings.html
 var rawSettingsPageTmpl string
@@ -109,8 +109,8 @@ func buildSettingsPageTemplate() string {
 	return replaceOnceOrPanic(tmpl, "/*__NOTICE_JS__*/", autoDismissNoticeJS("settings-message"))
 }
 
-// handleSettingsPage は設定画面を描くやつや (GET /settings)。
-// 保存済み設定を今の状態のまま見せるで
+// handleSettingsPage は設定画面を描く (GET /settings)。
+// 保存済み設定を今の状態のまま表示する。
 func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 	username, ok := s.authenticateSession(w, r)
 	if !ok {
@@ -195,11 +195,11 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 他のタブバー画面と同じで no-store や: 戻る/進むの復元は
-	// 設定を今の状態で見せなあかん (表示モードはスレ画面の
-	// 切り替えからも変わりうる) し、保存するで が古い値を
-	// 黙って書き戻すような固まったページはあかん — それに
-	// タブバーの未読合計も今の数字を保つで
+	// 他のタブバー画面と同じで no-store: 戻る/進むの復元は
+	// 設定を今の状態で表示しなければならない (表示モードはスレ画面の
+	// 切り替えからも変わりうる) し、「保存するで」が古い値を
+	// 黙って書き戻すような固まったページにしてはならない — それに
+	// タブバーの未読合計も今の数字を保つ。
 	renderHTML(w, http.StatusOK, true, settingsPageTmpl, settingsPageData{
 		IsAdmin:             isAdminFromContext(r.Context()),
 		Message:             r.URL.Query().Get("message"),
@@ -227,11 +227,11 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSettingsTheme は保存済みのテーマとフォントサイズを JSON で
-// 返すやつや (M1 案 B-1)。スレ画面が bfcache から復元されたときに、
-// 古いテーマのままにならんよう pageshow で取りに来るで。
-// テーマは保存値 (light/dark/auto/hai) をそのまま返すんや：
-// 実効値に解決して返したら、auto のときに端末切替へ追従できへんからな。
-// GET だけやから CSRF は要らへん。認証は必須やで。
+// 返す (M1 案 B-1)。スレ画面が bfcache から復元されたときに、
+// 古いテーマのままにならないよう pageshow で取得しに来る。
+// テーマは保存値 (light/dark/auto/hai) をそのまま返す：
+// 実効値に解決して返すと、auto のときに端末切替へ追従できないため。
+// GET のみのため CSRF は不要。認証は必須。
 func (s *Server) handleSettingsTheme(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -253,8 +253,8 @@ func (s *Server) handleSettingsTheme(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		// 設定画面 (設定やんタブの行き先) が設定フォームの
-		// 住む唯一の場所や
+		// 設定画面 (「設定やん」タブの行き先) が設定フォームの
+		// 存在する唯一の場所。
 		s.handleSettingsPage(w, r)
 		return
 	}
@@ -286,10 +286,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// フォントサイズ欄は 5% 刻みのスライダーや (50〜100%、step 5);
-	// 欄が無い場合 (それより前のフォーム) は保存値をそのままにして、
-	// パースできん値も同じや — store は渡されたどんな数字も対応
-	// 範囲にクランプするで
+	// フォントサイズ欄は 5% 刻みのスライダー (50〜100%、step 5);
+	// 欄が無い場合 (それより前のフォーム) は保存値をそのままにし、
+	// パースできない値も同様 — store は渡されたどんな数字も対応
+	// 範囲にクランプする。
 	fontPercent, err := s.store.FontSizePercent(r.Context(), username)
 	if err != nil {
 		log.Printf("フォントサイズ設定取れんかったわ: %v", err)
@@ -306,10 +306,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// テーマ欄は light/dark/auto/hai の select や; 欄が無い場合
-	// (それより前のフォーム) は保存値をそのままにして、
-	// 知らん値も store が light へ正規化するで。灰は手動だけ、
-	// 自動はライト/ダークだけや
+	// テーマ欄は light/dark/auto/hai の select; 欄が無い場合
+	// (それより前のフォーム) は保存値をそのままにし、
+	// 未知の値も store が light へ正規化する。灰は手動のみ、
+	// 自動はライト/ダークのみ。
 	theme, err := s.store.Theme(r.Context(), username)
 	if err != nil {
 		log.Printf("テーマ設定取れんかったわ: %v", err)
@@ -324,9 +324,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		theme = store.NormalizeTheme(raw)
 	}
 
-	// 画像サムネイルとモザイクのチェックボックスや
-	// (WishList 13)。削除同期と同じで、欄が無い = OFF やで
-	// (チェックボックスは外すと送られてこへんからな)。
+	// 画像サムネイルとモザイクのチェックボックス
+	// (WishList 13)。削除同期と同じで、欄が無い = OFF
+	// (チェックボックスは外すと送られてこないため)。
 	thumbEnabled := r.FormValue("thumb_enabled") == "1"
 	if err := s.store.SetThumbEnabled(r.Context(), username, thumbEnabled); err != nil {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
@@ -340,8 +340,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// スレを開いたときの新着チェックのチェックボックスや。
-	// 欄が無い = OFF やで (チェックボックスは外すと送られてこへんからな)。
+	// スレを開いたときの新着チェックのチェックボックス。
+	// 欄が無い = OFF (チェックボックスは外すと送られてこないため)。
 	checkFreshOnOpen := r.FormValue("check_fresh_on_open") == "1"
 	if err := s.store.SetCheckFreshOnOpen(r.Context(), username, checkFreshOnOpen); err != nil {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
@@ -349,8 +349,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 連鎖あぼーんのチェックボックスや (WishList 22)。
-	// 欄が無い = OFF やで (チェックボックスは外すと送られてこへんからな)。
+	// 連鎖あぼーんのチェックボックス (WishList 22)。
+	// 欄が無い = OFF (チェックボックスは外すと送られてこないため)。
 	ngChainAboon := r.FormValue("ng_chain_aboon") == "1"
 	if err := s.store.SetNGChainAboon(r.Context(), username, ngChainAboon); err != nil {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
@@ -358,10 +358,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ID 回数による自動あぼーん閾値や。
-	// 欄が存在するときだけ正規化して保存するで（不正値・空・負数は 0 に正規化し、
-	// 1 項目の不正でフォーム保存全体を拒否せえへん。1 はそのまま保存し消費側で無効扱い）。
-	// 欄が無い古い/部分フォーム POST では既存値を保つで。
+	// ID 回数による自動あぼーん閾値。
+	// 欄が存在するときだけ正規化して保存する（不正値・空・負数は 0 に正規化し、
+	// 1 項目の不正でフォーム保存全体を拒否しない。1 はそのまま保存し消費側で無効扱い）。
+	// 欄が無い古い/部分フォーム POST では既存値を保つ。
 	if r.PostForm.Has("ng_id_count_threshold") {
 		raw := strings.TrimSpace(r.PostFormValue("ng_id_count_threshold"))
 		threshold := 0
@@ -392,17 +392,17 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		viewName = "ツリー表示やで"
 	}
 	// bbsmenu URL は入力された通りに保存される (各スロットは
-	// trim して、スロット順に改行で連結); フェッチャは使う
-	// たびにエントリを検証して、使えるもんが残っとらんかったら
-	// 既定メニューにフォールバックするから、保存が板の引っ越し
-	// 解決を壊すことは絶対あらへん。
-	// スロット値は1行に収めなあかん: 保存リストは改行連結や
-	// から、1欄の中に改行が紛れ込んだら余分なメニューとして
-	// 表面化して、後の全スロットの初期表示がずれる — CR/LF は
-	// trim の前に剥がすで。
+	// trim し、スロット順に改行で連結); フェッチャは使う
+	// たびにエントリを検証し、使えるものが残っていなければ
+	// 既定メニューにフォールバックするため、保存が板の引っ越し
+	// 解決を壊すことは絶対にない。
+	// スロット値は1行に収める必要がある: 保存リストは改行連結の
+	// ため、1欄の中に改行が紛れ込むと余分なメニューとして
+	// 表面化し、後の全スロットの初期表示がずれる — CR/LF は
+	// trim の前に剥がす。
 	// リストより前のフォーム (WishList 04 の単一 bbsmenu_url
-	// 欄を送るやつ) はスロット1として読むから、古いページの
-	// 保存が黙ってリストを消すことはあらへんで
+	// 欄を送るもの) はスロット1として読むため、古いページの
+	// 保存が黙ってリストを消すことはない。
 	cleanSlot := func(value string) string {
 		value = strings.ReplaceAll(value, "\r", "")
 		value = strings.ReplaceAll(value, "\n", "")
@@ -427,9 +427,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		"、フォントサイズは " + strconv.Itoa(fontPercent) + "%" +
 		"、テーマは " + themeLabel(theme) +
 		"、サムネイルは " + thumbState + "、モザイクは " + mosaicState + " やで"
-	// 設定画面のフォームは return=settings を持っとるから保存は
+	// 設定画面のフォームは return=settings を持つため保存後は
 	// その画面に戻る; それの無い post は元のリストへの
-	// リダイレクトのままやで
+	// リダイレクトのまま。
 	basePath := "/"
 	if r.FormValue("return") == "settings" {
 		basePath = "/settings"

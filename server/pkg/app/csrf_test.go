@@ -1,8 +1,8 @@
 package app
 
-// WishList 06 決定事項15: CSRF 対策は全部塞ぐんや。全 POST は
+// WishList 06 決定事項15: CSRF 対策を全経路に適用する。全 POST は
 // トークン必須、GET の副作用 (既読進行・表示モード保存) は
-// 同一オリジン遷移でだけ、同期 API は対象外やで。
+// 同一オリジン遷移時のみ、同期 API は対象外とする。
 
 import (
 	"context"
@@ -15,8 +15,8 @@ import (
 	"github.com/romtenma/monasync/pkg/config"
 )
 
-// 全 POST エンドポイントが、トークン無しやと 403 で、
-// cookie + フォーム欄 (or ヘッダ) が揃ったら通るんや。
+// 全 POST エンドポイントが、トークン無しだと 403 になり、
+// cookie + フォーム欄 (or ヘッダ) が揃えば通る。
 func TestCSRFRequiredOnAllPosts(t *testing.T) {
 	srv := multiUserServer(t)
 	handler := srv.handler()
@@ -48,7 +48,7 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 	}
 	aliceSess := loginSessionCookie(t, srv, "alice", "alice-pass")
 	for _, path := range paths {
-		// トークン無し POST は 403 や (認証済みでもや)。
+		// トークン無し POST は 403 (認証済みでも同様)。
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(""))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.AddCookie(aliceSess)
@@ -57,8 +57,8 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("POST %s without CSRF = %d, want 403", path, rec.Code)
 		}
-		// cookie とフォーム欄が一致したら CSRF では弾かれへん
-		// (ハンドラ側の検証で 400 等になるのは構わへん)。
+		// cookie とフォーム欄が一致すれば CSRF では弾かれない
+		// (ハンドラ側の検証で 400 等になるのは構わない)。
 		req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{"csrf": {"test-token"}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.AddCookie(aliceSess)
@@ -68,7 +68,7 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 		if rec.Code == http.StatusForbidden && strings.Contains(rec.Body.String(), "CSRF") {
 			t.Errorf("POST %s with CSRF form token rejected: %d %s", path, rec.Code, rec.Body.String())
 		}
-		// ヘッダ提示でも通るんや (JS fetch 用や)。
+		// ヘッダ提示でも通る (JS fetch 用)。
 		req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(""))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.AddCookie(aliceSess)
@@ -80,8 +80,8 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 			t.Errorf("POST %s with CSRF header rejected: %d %s", path, rec.Code, rec.Body.String())
 		}
 	}
-	// 同期 API は専ブラ用で対象外や: トークン無しでも CSRF では
-	// 弾かれへん。
+	// 同期 API は専ブラ用で対象外: トークン無しでも CSRF では
+	// 弾かれない。
 	for _, path := range []string{"/api/sync", "/api/sync1", "/api/sync3"} {
 		req := basicAuthedRequest(http.MethodPost, path, "alice", "alice-pass", url.Values{})
 		rec := httptest.NewRecorder()
@@ -92,8 +92,8 @@ func TestCSRFRequiredOnAllPosts(t *testing.T) {
 	}
 }
 
-// GET ページではトークン cookie が発行されて、フォームに
-// hidden 欄として埋め込まれるんや。
+// GET ページではトークン cookie が発行され、フォームに
+// hidden 欄として埋め込まれる。
 func TestCSRFTokenIssuedAndEmbedded(t *testing.T) {
 	srv := multiUserServer(t)
 	handler := srv.handler()
@@ -155,13 +155,13 @@ func TestSameOriginRequest(t *testing.T) {
 }
 
 // cross-site の GET (他サイトの <img> 等) では既読も表示モードも
-// 進まへんのや。同一オリジン遷移では従来通り進むで。
+// 進まない。同一オリジン遷移では従来通り進む。
 func TestThreadViewCrossSiteGetHasNoSideEffects(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
 	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
 	srv.dat = stubDatFetcher{result: treeDatResult()}
-	seedViewerThread(t, srv) // 既読2 / レス5件や
+	seedViewerThread(t, srv) // 既読2 / レス5件
 
 	get := func(headers map[string]string) {
 		req := httptest.NewRequest(http.MethodGet,
@@ -188,18 +188,18 @@ func TestThreadViewCrossSiteGetHasNoSideEffects(t *testing.T) {
 		return record.Read, tree
 	}
 
-	// cross-site: 表示は出るけど副作用はあらへん。
+	// cross-site: 表示は出るが副作用はない。
 	get(map[string]string{"Sec-Fetch-Site": "cross-site"})
 	if read, tree := readState(); read != 2 || tree {
 		t.Fatalf("after cross-site GET: read=%d tree=%v, want read=2 tree=false", read, tree)
 	}
-	// 同一オリジン: 表示モードが保存されるんや (ツリー表示の
-	// 既読は表示報告経由やからここでは進まへん)。
+	// 同一オリジン: 表示モードが保存される (ツリー表示の
+	// 既読は表示報告経由のためここでは進まない)。
 	get(map[string]string{"Sec-Fetch-Site": "same-origin"})
 	if read, tree := readState(); read != 2 || !tree {
 		t.Fatalf("after same-origin GET: read=%d tree=%v, want read=2 tree=true", read, tree)
 	}
-	// 通常表示の同一オリジン GET は既読を末尾まで進めるんや。
+	// 通常表示の同一オリジン GET は既読を末尾まで進める。
 	req := httptest.NewRequest(http.MethodGet,
 		"/thread?url="+url.QueryEscape(viewerThreadURL)+"&view=normal", nil)
 	attachDefaultSession(t, srv, req)

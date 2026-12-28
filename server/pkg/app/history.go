@@ -13,12 +13,12 @@ import (
 	"github.com/romtenma/monasync/pkg/store"
 )
 
-// 履歴ページ (WishList 18) は読み込み履歴と書き込み履歴を出す
-// やつや。タブバーは1つの「履歴」タブだけで、中で読み込み /
+// 履歴ページ (WishList 18) は読み込み履歴と書き込み履歴を表示
+// する。タブバーは1つの「履歴」タブだけで、内部で読み込み /
 // 書き込みを切り替える。ChMate は履歴と
-// 書込履歴を別タブにしとるけど、WebUI は1タブにまとめたんや。
-// どっちもユーザー別で、保持は 200 件まで、1ページ 50 件や。
-// 履歴は見るたびに変わるから no-store で出すで
+// 書込履歴を別タブにしているが、WebUI は1タブにまとめている。
+// どちらもユーザー別で、保持上限は 200 件、1ページ 50 件。
+// 履歴は閲覧のたびに変わるため no-store で返す。
 const historyPageSize = 50
 
 type historyRow struct {
@@ -29,7 +29,7 @@ type historyRow struct {
 }
 
 type historyPageData struct {
-	Kind       string // "read" か "post" や
+	Kind       string // "read" か "post"
 	Rows       []historyRow
 	Page       int
 	TotalPages int
@@ -59,9 +59,9 @@ func buildHistoryPageTemplate() string {
 	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
 }
 
-// handleHistoryPage は履歴ページを描くやつや。kind=read が読み込み
-// 履歴 (既定)、kind=post が書き込み履歴や。page は1からで、範囲外は
-// 端に寄せるで
+// handleHistoryPage は履歴ページを描く。kind=read が読み込み
+// 履歴 (既定)、kind=post が書き込み履歴。page は1からで、範囲外は
+// 端に丸める。
 func (s *Server) handleHistoryPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -141,7 +141,7 @@ func (s *Server) handleHistoryPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // formatHistoryTime は RFC3339Nano の時刻を「2006/01/02 15:04」
-// に直すやつや。読めへんかったら元の文字列をそのまま返すで
+// に変換する。パースできなければ元の文字列をそのまま返す。
 func formatHistoryTime(raw string) string {
 	parsed, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
@@ -150,9 +150,9 @@ func formatHistoryTime(raw string) string {
 	return parsed.In(time.Local).Format("2006/01/02 15:04")
 }
 
-// excerptOf は本文の先頭 100 文字だけを抜くやつや。書き込み履歴は
-// 抜粋だけ残す決まりや (WishList 18)。100 文字ちょうどまでは
-// そのまま、超えたら 100 文字で切るで
+// excerptOf は本文の先頭 100 文字だけを抽出する。書き込み履歴は
+// 抜粋のみ残す仕様 (WishList 18)。100 文字ちょうどまでは
+// そのまま、超えたら 100 文字で切り詰める。
 func excerptOf(body string) string {
 	runes := []rune(body)
 	if len(runes) <= 100 {

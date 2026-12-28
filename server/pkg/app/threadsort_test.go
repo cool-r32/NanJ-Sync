@@ -10,8 +10,8 @@ import (
 )
 
 // M2：並べ替えとスクロール位置を sessionStorage に保存して、
-// リロード後に復元するんや。JS のテストは書けへんから、
-// 文字列テストで保存・復元の仕組みが含まれとることを見るで。
+// リロード後に復元する。JS のテストは書けないため、
+// 文字列テストで保存・復元の仕組みが含まれていることを確認する。
 func TestThreadSortStateSavedAndRestored(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -46,7 +46,7 @@ func TestThreadSortStateSavedAndRestored(t *testing.T) {
 			t.Fatalf("admin page should contain %q (sort/scroll save & restore)", want)
 		}
 	}
-	// 照合の材料：unread フラグとユーザー、表示中の 2 キーだけのバリデーションや
+	// 照合の材料：unread フラグとユーザー、表示中の 2 キーだけのバリデーション
 	// （非表示にした 6 キーは復元ガードとして外す）。
 	for _, want := range []string{
 		`const knownThreadSortKeys = ['default', 'thread'];`,
@@ -69,8 +69,8 @@ func TestThreadSortStateSavedAndRestored(t *testing.T) {
 	}
 }
 
-// ソートバーに表示するのは既定・スレの 2 ボタンだけや。
-// 未使用の 6 ボタンは出さへんけど、並び替え処理自体は残しとくで。
+// ソートバーに表示するのは既定・スレの 2 ボタンだけ。
+// 未使用の 6 ボタンは出さないが、並び替え処理自体は残しておく。
 func TestAdminSortBarShowsOnlyTwoButtons(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -127,7 +127,7 @@ func TestAdminSortBarShowsOnlyTwoButtons(t *testing.T) {
 					t.Fatalf("GET %s: page must not render hidden sort button %s", path, hidden)
 				}
 			}
-			// 並び替え処理自体は温存されとることを見るで。
+			// 並び替え処理自体は温存されていることを確認する。
 			for _, kept := range []string{
 				`function getThreadSortValue`,
 				`function applyThreadSort`,
@@ -144,7 +144,7 @@ func TestAdminSortBarShowsOnlyTwoButtons(t *testing.T) {
 }
 
 // 新着チェック完了時のリロードにも、未読の取り直しと同じ
-// edit-mode ガードが入っとるんや。
+// edit-mode ガードが入っている。
 func TestFreshPollReloadHasEditModeGuard(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -153,7 +153,7 @@ func TestFreshPollReloadHasEditModeGuard(t *testing.T) {
 	srv.dat = stubDatFetcher{result: sampleDatResult()}
 	seedNeighborThreads(t, srv)
 
-	// 新着チェックが走っとる状態の一覧や。
+	// 新着チェックが走っている状態の一覧。
 	srv.fresh.status = map[string]freshCheckStatus{
 		"user": {Running: true, Total: 3, Checked: 1},
 	}

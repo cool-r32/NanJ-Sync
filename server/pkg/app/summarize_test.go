@@ -413,7 +413,7 @@ func TestSummarizeAllModeSendsFullThreadWithoutCap(t *testing.T) {
 			},
 		}
 		srv := newSummarizeTestServer(t, sum)
-		// seedViewerThread は read=2, count=5（未読あり）やが、mode=all は 1..5 を送るで。
+		// seedViewerThread は read=2, count=5（未読あり）だが、mode=all は 1..5 を送る。
 		rec := postSummarizeCSRF(t, srv, "user", "pass", url.Values{"url": {viewerThreadURL}, "mode": {"all"}}, "same-origin")
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("start status = %d, want 202: %s", rec.Code, rec.Body.String())
@@ -470,7 +470,7 @@ func TestSummarizeAllModeSendsFullThreadWithoutCap(t *testing.T) {
 		if done.Truncated || done.Mode != summarizeModeAll || done.TotalPosts != 260 || done.TotalUnread != 0 || done.UsedPosts != 260 {
 			t.Fatalf("done = %+v, want mode=all truncated=false total_posts=260 total_unread=0 used=260", done)
 		}
-		// 生 JSON で total_unread が含まれず total_posts / used_posts / truncated が期待どおりであることを確認するで。
+		// 生 JSON で total_unread が含まれず total_posts / used_posts / truncated が期待どおりであることを確認する。
 		statusReq := httptest.NewRequest(http.MethodGet, "/threads/summarize/status?job_id="+url.QueryEscape(started.JobID), nil)
 		attachDefaultSession(t, srv, statusReq)
 		statusRec := httptest.NewRecorder()

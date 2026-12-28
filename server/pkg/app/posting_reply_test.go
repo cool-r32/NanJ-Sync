@@ -36,9 +36,9 @@ func postFormBody(t *testing.T, srv *Server, target string) (int, string) {
 	return rec.Code, rec.Body.String()
 }
 
-// 返信だけのとき、本文欄には >>N だけが入って、参照レスの本文は
-// 入らへん。書き込みフォームの textarea はエスケープされるから、
-// >> は &gt;&gt; で見るで。
+// 返信だけのとき、本文欄には >>N だけが入り、参照レスの本文は
+// 入らない。書き込みフォームの textarea はエスケープされるため、
+// >> は &gt;&gt; で確認する。
 func TestPostFormReplyPrefill(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
 	srv.dat = stubDatFetcher{result: replyDatResult()}
@@ -56,8 +56,8 @@ func TestPostFormReplyPrefill(t *testing.T) {
 }
 
 // 引用返信のとき、本文欄には >>N に続いて参照レスの本文が
-// "> " 付きで入る。DAT の <br> は改行に戻って、実体参照は
-// ほどかれてからフォーム用にエスケープされ直すで。
+// "> " 付きで入る。DAT の <br> は改行に戻り、実体参照は
+// デコードされてからフォーム用にエスケープされ直す。
 func TestPostFormQuotePrefill(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
 	srv.dat = stubDatFetcher{result: replyDatResult()}
@@ -73,8 +73,8 @@ func TestPostFormQuotePrefill(t *testing.T) {
 	}
 }
 
-// 範囲外のレス番号は受け付けへん：存在せえへん番号、0 以下、
-// 数字やないもんは全部 400 や。フォームは描かれへん。
+// 範囲外のレス番号は受け付けない：存在しない番号、0 以下、
+// 数字でないものは全て 400。フォームは描かれない。
 func TestPostFormReplyOutOfRangeRejected(t *testing.T) {
 	srv, _ := newPostingServer(t, &stubPoster{})
 	srv.dat = stubDatFetcher{result: replyDatResult()}
@@ -91,11 +91,11 @@ func TestPostFormReplyOutOfRangeRejected(t *testing.T) {
 }
 
 // 書き込みが有効なスレでは、通常表示もツリー表示もレス番号が
-// クリックできるボタンになって、ポップアップ（返信 / 引用返信）
+// クリックできるボタンになり、ポップアップ（返信 / 引用返信）
 // がページに出る。ツリー表示の本文中の >>N リンクは今まで通り
-// #resN へのジャンプのままで、ポップアップとは別もんや。
-// （viewer フィクスチャのキー "100" は書き込み不可 URL やから、
-// 書き込み可の postableThreadURL のスレで見るで）
+// #resN へのジャンプのままで、ポップアップとは別物。
+// （viewer フィクスチャのキー "100" は書き込み不可 URL のため、
+// 書き込み可の postableThreadURL のスレで確認する）
 func TestResNumbersClickableInBothViews(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -121,15 +121,15 @@ func TestResNumbersClickableInBothViews(t *testing.T) {
 				t.Errorf("%s: reply popup missing %q", path, want)
 			}
 		}
-		// 本文中の >>N はジャンプリンクのままや（ポップアップ対象やない）。
+		// 本文中の >>N はジャンプリンクのまま（ポップアップ対象ではない）。
 		if !strings.Contains(body, `<a href="#res1">&gt;&gt;1</a>`) {
 			t.Errorf("%s: body >>N link should still jump to #resN", path)
 		}
 	}
 }
 
-// 書き込みが無効なサーバーでは、返信リンクは出えへんけど
-// スレ内 NG 追加ポップアップはそのまま使えるんや。
+// 書き込みが無効なサーバーでは、返信リンクは出ないが
+// スレ内 NG 追加ポップアップはそのまま使える。
 func TestResNumbersPlainWhenPostingDisabled(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -147,10 +147,10 @@ func TestResNumbersPlainWhenPostingDisabled(t *testing.T) {
 	}
 }
 
-// 返信ポップアップは狭い画面でもはみ出したらあかん: レス番号が
-// 3桁やと中身が 350px を越えて、320px 幅のスマホでは
-// nowrap のままやと両端が切れる。幅上限と折り返しで
-// 2行になっても収まるようにするで。
+// 返信ポップアップは狭い画面でもはみ出してはいけない: レス番号が
+// 3桁だと中身が 350px を越え、320px 幅のスマホでは
+// nowrap のままだと両端が切れる。幅上限と折り返しで
+// 2行になっても収まるようにする。
 func TestReplyPopupFitsNarrowScreens(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })

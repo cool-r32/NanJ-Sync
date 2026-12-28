@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-// 本番データベースは server_added 列より前のやつや: そいつの
-// threads テーブルは server_added 以外の全部の列を持っとるんや (deleted_threads の
-// ゴミ箱列は既にあるんやで)。そういうデータベースを開いたら冪等な ALTER 経由で
-// 列を追加せなあかんし、既存の行を無防備として読み戻せなあかんし、二回目の Open でも
-// 生き残らなあかんのや (移行は起動のたびに走るんやで)。
+// 本番データベースは server_added 列導入前の形式である。
+// threads テーブルは server_added 以外の全部の列を持っている (deleted_threads の
+// ゴミ箱列は既にある)。そのようなデータベースを開いたら冪等な ALTER 経由で
+// 列を追加でき、既存の行を無防備として読み戻せ、二回目の Open にも
+// 耐えること (移行は起動のたびに走る)。
 func TestServerAddedMigrationOnProductionShapedDB(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "prod-shaped.db")
 

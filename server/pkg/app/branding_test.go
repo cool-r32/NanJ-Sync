@@ -9,12 +9,12 @@ import (
 	"github.com/romtenma/monasync/pkg/config"
 )
 
-// WishList 01: WebUI は「なんJ Sync やで — MonaSync のフォークや」と名乗るんや。
-// ページタイトルには新しい名前が入って、メイン画面にはフォークの
-// クレジットが載るで。上流プロジェクトへのリンクと、このフォークの
-// リポジトリへのリンク付きや。他のソフトがキーにしとる識別子
-// （sync API とか User-Agent 文字列とか）は改名では触らへん。
-// このテストが見とるのは目に見えるページの方だけやで。
+// WishList 01: WebUI は「なんJ Sync やで — MonaSync のフォークや」と名乗る。
+// ページタイトルには新しい名前が入り、メイン画面にはフォークの
+// クレジットが載る。上流プロジェクトへのリンクと、このフォークの
+// リポジトリへのリンク付き。他のソフトがキーにしている識別子
+// （sync API や User-Agent 文字列など）は改名では触らない。
+// このテストが見ているのは目に見えるページの方だけ。
 func TestPagesCarrySync2chServerBranding(t *testing.T) {
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
@@ -39,7 +39,7 @@ func TestPagesCarrySync2chServerBranding(t *testing.T) {
 		"<h1>スレ一覧やで</h1>",
 		`<header class="app-header">`,
 		`<a class="app-header-brand" href="/">なんJ Sync`,
-		// フォークのクレジットや：上流へのリンクと、このフォークのリポジトリやで。
+		// フォークのクレジット：上流へのリンクと、このフォークのリポジトリ。
 		`href="https://github.com/romtenma/monasync"`,
 		`href="https://github.com/cool-r32/NanJ-Sync"`,
 		">MonaSync</a> のフォークや",

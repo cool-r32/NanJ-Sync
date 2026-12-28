@@ -37,14 +37,14 @@ func TestRenderBodyInternalLinks(t *testing.T) {
 			t.Errorf("internal thread link must not open in blank target: %q", out)
 		}
 
-		// /l50 サフィックス付き URL は正規スレ URL に正規化されるで
+		// /l50 サフィックス付き URL は正規スレ URL に正規化される
 		withSuffix := other + "l50"
 		outSuffix := RenderBodyWithOptions(withSuffix, opts)
 		if !strings.Contains(outSuffix, `<a href="`+wantHref+`">`+withSuffix+`</a>`) {
 			t.Errorf("other thread with /l50 = %q, want href %q", outSuffix, wantHref)
 		}
 
-		// 他スレ宛の read.cgi + レス番号リンクは #resN ではなく /thread?url=...#resN に是正されるで
+		// 他スレ宛の read.cgi + レス番号リンクは #resN ではなく /thread?url=...#resN に是正される
 		withPostNum := other + "45"
 		wantPostHref := wantHref + "#res45"
 		outAnchor := RenderBodyWithOptions(`<a href="`+withPostNum+`">>>45</a>`, opts)
@@ -149,7 +149,7 @@ func TestRenderBodyInternalLinks(t *testing.T) {
 			t.Errorf("relative other read.cgi anchor = %q, want %q", outRelOther, wantRelOther)
 		}
 
-		// 5ch スレ表示中にしたらば相対形式が混入した場合は #resN に誤変換せえへん
+		// 5ch スレ表示中にしたらば相対形式が混入した場合は #resN に誤変換しない
 		outRelShitaraba := RenderBodyWithOptions(`<a href="../bbs/read.cgi/computer/44649/1504256668/12">他掲示板レス12</a>`, opts)
 		if strings.Contains(outRelShitaraba, `href="#res12"`) {
 			t.Errorf("shitaraba relative anchor inside 5ch thread must not become #res12: %q", outRelShitaraba)

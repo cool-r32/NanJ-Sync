@@ -10,11 +10,11 @@ import (
 	"github.com/romtenma/monasync/pkg/config"
 )
 
-// 一時的なお知らせは 8 秒でフェードして消えるで：
+// 一時的なお知らせは 8 秒でフェードして消える：
 // 一覧のメッセージ・新着チェックの結果・設定のメッセージ・
-// スレ削除の「消したで」。スレ画面のメッセージとおんなじ扱いや。
+// スレ削除の「消したで」。スレ画面のメッセージと同じ扱い。
 // 状態の表示（DAT落ち・1000件・抽出中・あぼーん件数・チェック中の
-// 進捗）は消えへん。
+// 進捗）は消えない。
 func TestTransientNoticesAutoDismiss(t *testing.T) {
 	srv := newTabBarTestServer(t)
 	srv.updateFreshStatus("user", func(st *freshCheckStatus) {
@@ -41,7 +41,7 @@ func TestTransientNoticesAutoDismiss(t *testing.T) {
 		t.Errorf("admin page should dismiss transient notices after 8000ms")
 	}
 
-	// 設定のメッセージも同じ扱いや。
+	// 設定のメッセージも同じ扱い。
 	st := openAppTestStore(t)
 	t.Cleanup(func() { _ = st.Close() })
 	settingsSrv := New(config.Config{User: "user", Password: "pass", DailyLimit: 30}, st)
@@ -65,7 +65,7 @@ func TestTransientNoticesAutoDismiss(t *testing.T) {
 }
 
 // 表示直後に URL クエリから message だけを history.replaceState で落とし、
-// 他のクエリやハッシュを保持する仕組みが全 6 画面に入っとることを確かめるで。
+// 他のクエリやハッシュを保持する仕組みが全 6 画面に入っていることを確かめる。
 func TestMessageQueryStrippedOnAllPages(t *testing.T) {
 	check := func(t *testing.T, name, body string) {
 		t.Helper()
