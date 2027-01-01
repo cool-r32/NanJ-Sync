@@ -63,7 +63,7 @@ func TestThemeSettingAppliesToEveryPage(t *testing.T) {
 			t.Errorf("GET %s does not carry data-theme=\"light\" by default", path)
 		}
 	}
-	if body := get("/", srv.handleAdminPage); !strings.Contains(body, `· v1.9.0 · <a href="/about"`) {
+	if body := get("/", srv.handleAdminPage); !strings.Contains(body, `· v1.9.1 · <a href="/about"`) {
 		t.Errorf("admin page footer does not show the app version")
 	}
 
@@ -486,7 +486,7 @@ func TestThemeOnRemainingPages(t *testing.T) {
 
 	// 設定画面フッターのバージョン表示。
 	_, sbody := probeGet(t, bsrv, bsrv.handleSettingsPage, "/settings")
-	if !strings.Contains(sbody, `· v1.9.0 · <a href="/about"`) {
+	if !strings.Contains(sbody, `· v1.9.1 · <a href="/about"`) {
 		t.Errorf("settings page footer does not show the app version")
 	}
 
