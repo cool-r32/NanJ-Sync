@@ -397,7 +397,8 @@ func TestFailureRedirectsUseErrorParam(t *testing.T) {
 	t.Run("trash purge failure", func(t *testing.T) {
 		srv := multiUserServer(t)
 		rec := post(t, srv, "/threads/purge", "user", "pass", neturl.Values{
-			"url": {"https://example.com/test/read.cgi/board/404/"},
+			"url":     {"https://example.com/test/read.cgi/board/404/"},
+			"confirm": {"1"},
 		})
 		checkErrorRedirect(t, rec, "/trash?error=", "ゴミ箱にあらへんかったわ")
 	})

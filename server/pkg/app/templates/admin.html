@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{if .UnreadOnly}}なんJ Sync — 未読やで{{else}}なんJ Sync{{end}}</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
   {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
   <style>
     :root {
@@ -16,7 +19,6 @@
       --accent: #0f766e;
       --accent-strong: #115e59;
       --danger: #b42318;
-      --danger-bg: #fff1ef;
       --shadow: 0 24px 60px rgba(69, 44, 23, 0.12);
     }
 
@@ -109,16 +111,18 @@
           今日の同期: {{.Client.SyncCount}} 回やで
         </div>
         {{end}}
-        <div style="margin-top: 10px;">
-          <button class="edit-toggle" type="button" onclick="toggleEdit(this)">編集やで</button>
+        <div style="margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+          <button class="edit-toggle btn-m" type="button" onclick="toggleEdit(this)">編集やで</button>
           {{if .FreshAvailable}}
           <form method="post" action="/threads/check-fresh" style="display: inline-block; margin: 0;">
             <input type="hidden" name="csrf" value="{{.CSRFToken}}">
             <input type="hidden" name="return_to" value="{{if .UnreadOnly}}/?unread=1{{else}}/{{end}}">
-            <button class="save-button" type="submit" {{if .Fresh.Running}}disabled{{end}}>新着チェックやで</button>
+            <button class="save-button btn-m" type="submit" {{if .Fresh.Running}}disabled{{end}}>新着チェックやで</button>
           </form>
           {{end}}
-          <form method="post" action="/threads/show-archived" style="display: inline-block; margin: 0 0 0 8px;">
+          <a class="replies-nav-button btn-m" href="/replies">{{if gt .UnreadReplyThreads 0}}返信あったスレやで（未読 {{.UnreadReplyThreads}} スレ）{{else}}返信あったスレやで{{end}}</a>
+          {{if .SearchEnabled}}<a class="replies-nav-button btn-m" href="/search">保存ログ検索やで</a>{{end}}
+          <form method="post" action="/threads/show-archived" style="display: inline-block; margin: 0;">
             <input type="hidden" name="csrf" value="{{.CSRFToken}}">
             <input type="hidden" name="return_to" value="{{if .UnreadOnly}}/?unread=1{{else}}/{{end}}">
             <label style="font-size: 0.9rem; white-space: nowrap;"><input type="checkbox" name="show_archived" value="1" {{if .ShowArchived}}checked{{end}} onchange="this.form.submit()"> DAT落ちも表示する</label>
@@ -135,7 +139,8 @@
         // 編集中はリロードせえへん（未読の取り直しとおんなじ配慮や）。
         // リロードを先送りするだけで、ポーリング自体は続けるで。
         const maybeReload = () => {
-          if (document.body.classList.contains('edit-mode')) { return false; }
+          const filterInput = document.getElementById('thread-list-filter-input');
+          if (document.body.classList.contains('edit-mode') || (filterInput && filterInput.value !== '')) { return false; }
           clearInterval(freshPoll);
           location.reload();
           return true;
@@ -162,7 +167,7 @@
       }, 2000);
     </script>
     {{else if and .Fresh.EverRan (not .Fresh.ResultShown)}}
-    <p class="notice" id="fresh-result">新着チェック終わったで: 新着あったスレ {{.Fresh.WithNew}} 件（{{.Fresh.Total}} 件中 {{.Fresh.Checked}} 件見た{{if .Fresh.Failed}}、{{.Fresh.Failed}} 件は見れんかった{{if .Fresh.FailedDB}}（うち {{.Fresh.FailedDB}} 件は DB の問題やった）{{end}}{{end}}）</p>
+    <p class="notice" id="fresh-result">新着チェック終わったで: 新着あったスレ {{.Fresh.WithNew}} 件{{if gt .Fresh.AutoAdded 0}} ／ 次スレ {{.Fresh.AutoAdded}} 件を自動追加したで{{end}}（{{.Fresh.Total}} 件中 {{.Fresh.Checked}} 件見た{{if .Fresh.Failed}}、{{.Fresh.Failed}} 件は見れんかった{{if .Fresh.FailedDB}}（うち {{.Fresh.FailedDB}} 件は DB の問題やった）{{end}}{{end}}）</p>
     {{end}}
     <script>
       // 一時的なお知らせ（一覧のメッセージ・新着チェックの結果）は
@@ -201,6 +206,12 @@
 
     <section>
       {{if .Threads}}
+      <div class="list-filter">
+        <label class="filter-label" for="thread-list-filter-input">絞るで:</label>
+        <input type="search" id="thread-list-filter-input" placeholder="スレタイ・板名で絞り込みやで" aria-label="スレタイ・板名で絞り込み">
+        <span class="filter-count" id="thread-list-filter-count"></span>
+        <button type="button" id="thread-list-filter-clear" hidden>クリア</button>
+      </div>
       <div class="sort-bar" role="group" aria-label="並べ替え">
         <span class="sort-label">並べ替え:</span>
         <button type="button" data-sort-key="default" onclick="sortThreadsByKey(this)" class="active">既定</button>
@@ -215,6 +226,7 @@
         {{end}}
         {{end}}
       </div>
+      <div class="empty" id="threads-filter-empty" hidden>条件に合うスレあらへんわ</div>
       {{else}}
       <div class="empty">{{if .UnreadOnly}}未読のスレあらへんわ{{else}}まだスレあらへんわ{{end}}</div>
       {{end}}
@@ -238,7 +250,8 @@
           window.fetch(window.location.href, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-NanJSync-Background': '1' } }).then((resp) => resp.text()).then((html) => {
             const m = html.match(/data-total-unread="(\d+)"/);
             if (m && m[1] !== current.getAttribute('data-total-unread')) {
-              if (!document.body.classList.contains('edit-mode')) {
+              const filterInput = document.getElementById('thread-list-filter-input');
+              if (!document.body.classList.contains('edit-mode') && !(filterInput && filterInput.value !== '')) {
                 window.location.reload();
                 return;
               }

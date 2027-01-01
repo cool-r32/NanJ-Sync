@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>なんJ Sync — このサイトについてやで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
+  {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
+  <style>
+    * { box-sizing: border-box; }
+    .panel {
+      border: 1px solid var(--line);
+      padding: 18px;
+      margin-top: 14px;
+    }
+    .panel h2 {
+      margin: 0 0 8px;
+      font-size: 1.1rem;
+    }
+    .panel p { margin: 8px 0; line-height: 1.7; }
+    .panel ul { margin: 8px 0; padding-left: 1.3em; line-height: 1.7; }
+    .panel li { margin: 4px 0; }
+    .about-version { color: var(--muted); font-size: 0.85rem; margin-top: 18px; }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <nav class="links"><a href="/login" onclick="if (history.length > 1) { history.back(); return false; }">← 戻る</a></nav>
+    <h1>このサイトについてやで</h1>
+
+    <section class="panel">
+      <h2>このサイトについて</h2>
+      <p>なんJ Sync は、5ch のお気に入りスレと既読位置を、スマホのブラウザ（ChMate / Siki）とサーバーの間で同期するためのサービスやで。端末を替えても、同じお気に入りと「どこまで読んだか」を引き継げる。</p>
+      <p>同期サーバー MonaSync のフォークとして作られとる。機能の詳しい使い方は、ログイン後の<a href="/help">ヘルプやで</a>を見てや。</p>
+    </section>
+
+    <section class="panel">
+      <h2>運営の方針やで</h2>
+      <ul>
+        <li>見るだけ（ROM）の利用が基本やで。</li>
+        <li>持つデータは同期に要る最小限だけや。余計な個人情報は集めへん。</li>
+        <li>有料プランはあらへん。運営は寄付だけで続けていく方針やで。</li>
+        {{if .PublicMode}}<li>{{if ge .SyncDailyLimit 0}}同期は 1 日 {{.SyncDailyLimit}} 回まで（アカウント単位）、{{else}}同期の回数上限は無し、{{end}}解禁された一般ユーザーの書き込みは 1 日 {{.UnlockedPostLimit}} 件までやで。</li>{{end}}
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>免責やで</h2>
+      <ul>
+        <li>このサイトは 5ch や各掲示板の公式サービスやないで。</li>
+        <li>このサーバーからは machi.to と open2ch のスレは取得できへん（先方の制限による）。</li>
+        <li>スレやレスの内容の正確さは保証せえへん。同期データは事故に備えて控えを取っとるけど、完全な保全は保証できへんで。</li>
+      </ul>
+    </section>
+
+    {{if .ContactEmail}}
+    <section class="panel">
+      <h2>お問い合わせやで</h2>
+      <p>不具合の報告や問い合わせは、メールで <strong>{{.ContactEmail}}</strong> までどうぞ。対象のスレの URL や、起きた日時があると確認が早いで。</p>
+      <p><strong>パスワードや API パスワードは絶対に送らんでや。</strong>運営からパスワードを聞くこともあらへん。</p>
+    </section>
+    {{end}}
+
+    <section class="panel">
+      <h2>自分で立てる場合やで</h2>
+      <p>自分で立てるローカル版は <a href="https://github.com/cool-r32/NanJ-Sync" target="_blank" rel="noopener">github.com/cool-r32/NanJ-Sync</a> にあるで。このサーバーは、その公開版とは別に運営されとる。</p>
+    </section>
+
+    <p class="about-version">なんJ Sync v{{.Version}}</p>
+  </main>
+</body>
+</html>

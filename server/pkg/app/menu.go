@@ -42,11 +42,13 @@ type menuSourceSection struct {
 }
 
 type menuPageData struct {
-	Menus     []menuSourceSection
-	TabBar    template.HTML
-	AppHeader template.HTML
-	FontStyle template.HTML
-	Theme     string
+	Menus      []menuSourceSection
+	TabBar     template.HTML
+	AppHeader  template.HTML
+	FontStyle  template.HTML
+	ForkCredit template.HTML
+	Theme      string
+	PublicMode bool
 }
 
 //go:embed templates/menu.html
@@ -59,7 +61,7 @@ func buildMenuPageTemplate() string {
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
-	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
+	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", "{{.ForkCredit}}")
 }
 
 // handleMenuPage は BBS メニューブラウザを表示する (GET /boards/menu)。
@@ -120,11 +122,13 @@ func (s *Server) handleMenuPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	renderHTML(w, http.StatusOK, true, menuPageTmpl, menuPageData{
-		Menus:     sections,
-		TabBar:    tabBarHTML(tabBoards, s.unreadTotal(r.Context(), username)),
-		AppHeader: s.appHeader(r),
-		FontStyle: s.fontStyle(r.Context()),
-		Theme:     s.themeName(r.Context()),
+		Menus:      sections,
+		TabBar:     tabBarHTML(tabBoards, s.unreadTotal(r.Context(), username)),
+		AppHeader:  s.appHeader(r),
+		FontStyle:  s.fontStyle(r.Context()),
+		ForkCredit: s.forkCredit(),
+		Theme:      s.themeName(r.Context()),
+		PublicMode: s.cfg.PublicMode,
 	}, "メニュー画面描けんかったわ")
 }
 

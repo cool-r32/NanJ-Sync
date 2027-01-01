@@ -1,7 +1,11 @@
 package post
 
 import (
+	"bytes"
+	"crypto/cipher"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -13,7 +17,21 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/net/publicsuffix"
+)
+
+const (
+	jarCryptoVersion byte = 1
+)
+
+var (
+	jarCryptoMagic = []byte("NJSCJAR\x00")
+
+	// ErrEncryptedJarWithoutKey は鍵未設定の状態で暗号化済み cookie jar を読もうとしたときのエラー。
+	ErrEncryptedJarWithoutKey = errors.New("post jar: encrypted cookie jar exists but encryption key is not set")
+	// ErrJarDecryptFailed は暗号化済み cookie jar の復号または認証に失敗したときのエラー。
+	ErrJarDecryptFailed = errors.New("post jar: failed to decrypt cookie jar")
 )
 
 // storedCookie は永続化する cookie 1個分。jar ファイルそのものが
@@ -46,6 +64,8 @@ type Jar struct {
 	mu      sync.Mutex
 	path    string // "" ならメモリ上だけ
 	cookies []storedCookie
+	aead    cipher.AEAD // 非 nil のとき XChaCha20-Poly1305 で暗号化保存する
+	aad     []byte      // 追加認証データ（バージョン＋正規化ユーザー名）
 	// dead は Invalidate された印。立つと読み書きすべて
 	// 止まる (ユーザー削除時)。
 	dead bool
@@ -68,7 +88,30 @@ func (j *Jar) Invalidate() {
 // ファイルが無ければ空の jar。壊れていればエラー。壊れたセッション
 // ストアを黙ってリセットせず、起動時に気付けるようにするため。
 func NewJar(path string) (*Jar, error) {
+	return NewJarWithCrypto(path, nil, "")
+}
+
+// NewJarWithCrypto は暗号化設定付きで cookie ファイルを開く。
+// key が nil または空のときは平文 JSON として動作する（ただし暗号化済み jar を
+// 読んだ場合は上書きせず ErrEncryptedJarWithoutKey を返す）。
+// key が 32 バイトのときは XChaCha20-Poly1305 で復号・保存し、既存の平文 JSON を
+// 読んだ場合は次回の保存時に暗号化形式へ自動昇格する。
+func NewJarWithCrypto(path string, key []byte, normalizedUsername string) (*Jar, error) {
 	jar := &Jar{path: path}
+	if len(key) != 0 {
+		if len(key) != chacha20poly1305.KeySize {
+			return nil, fmt.Errorf("post jar: encryption key must be %d bytes", chacha20poly1305.KeySize)
+		}
+		if normalizedUsername == "" {
+			return nil, fmt.Errorf("post jar: normalized username is required for encryption")
+		}
+		aead, err := chacha20poly1305.NewX(key)
+		if err != nil {
+			return nil, fmt.Errorf("post jar: init cipher: %w", err)
+		}
+		jar.aead = aead
+		jar.aad = []byte(fmt.Sprintf("nanjsync:v%d:jar:%s", jarCryptoVersion, normalizedUsername))
+	}
 	if path == "" {
 		return jar, nil
 	}
@@ -79,8 +122,28 @@ func NewJar(path string) (*Jar, error) {
 		}
 		return nil, fmt.Errorf("read post cookie file: %w", err)
 	}
+	payload := raw
+	if bytes.HasPrefix(raw, jarCryptoMagic) {
+		if jar.aead == nil {
+			return nil, ErrEncryptedJarWithoutKey
+		}
+		headerLen := len(jarCryptoMagic) + 1 + chacha20poly1305.NonceSizeX
+		if len(raw) < headerLen+jar.aead.Overhead() {
+			return nil, fmt.Errorf("%w: truncated file", ErrJarDecryptFailed)
+		}
+		if ver := raw[len(jarCryptoMagic)]; ver != jarCryptoVersion {
+			return nil, fmt.Errorf("%w: unsupported version %d", ErrJarDecryptFailed, ver)
+		}
+		nonce := raw[len(jarCryptoMagic)+1 : headerLen]
+		ciphertext := raw[headerLen:]
+		plain, err := jar.aead.Open(nil, nonce, ciphertext, jar.aad)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrJarDecryptFailed, err)
+		}
+		payload = plain
+	}
 	var file jarFile
-	if err := json.Unmarshal(raw, &file); err != nil {
+	if err := json.Unmarshal(payload, &file); err != nil {
 		return nil, fmt.Errorf("parse post cookie file: %w", err)
 	}
 	jar.cookies = file.Cookies
@@ -313,6 +376,20 @@ func (j *Jar) saveLocked() {
 	if err != nil {
 		log.Printf("post jar: cookie の marshal に失敗したわ: %v", err)
 		return
+	}
+	if j.aead != nil {
+		nonce := make([]byte, chacha20poly1305.NonceSizeX)
+		if _, err := rand.Read(nonce); err != nil {
+			log.Printf("post jar: nonce の生成に失敗したわ: %v", err)
+			return
+		}
+		sealed := j.aead.Seal(nil, nonce, raw, j.aad)
+		buf := make([]byte, 0, len(jarCryptoMagic)+1+len(nonce)+len(sealed))
+		buf = append(buf, jarCryptoMagic...)
+		buf = append(buf, jarCryptoVersion)
+		buf = append(buf, nonce...)
+		buf = append(buf, sealed...)
+		raw = buf
 	}
 	if err := os.MkdirAll(filepath.Dir(j.path), 0o755); err != nil {
 		log.Printf("post jar: ディレクトリ作れんかったわ: %v", err)

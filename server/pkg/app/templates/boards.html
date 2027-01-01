@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — 板一覧やで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
   {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
@@ -28,6 +31,12 @@
     .board-name a { color: var(--accent-strong); font-weight: 700; }
     .host { color: var(--muted); font-size: 0.85rem; }
     .unread-badge { display: inline-block; min-width: 2.2em; text-align: center; padding: 2px 8px; font-weight: 700; font-size: 0.85rem; }
+    .list-filter { display: flex; gap: 8px; align-items: center; margin: 10px 0 12px; }
+    .list-filter .filter-label { color: var(--muted); font-size: 0.9rem; white-space: nowrap; }
+    .list-filter input[type="search"] { flex: 1; min-width: 0; font: inherit; line-height: 1.5; min-height: calc(1.5em + 18px); padding: 8px 10px; border: 1px solid var(--line); background: var(--input-bg); color: var(--ink); }
+    .list-filter input[type="search"]::placeholder { color: var(--muted); opacity: 1; }
+    .list-filter button { border: 1px solid var(--line); padding: 8px 10px; font: inherit; line-height: 1.5; min-height: calc(1.5em + 18px); background: var(--input-bg); color: var(--ink); font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .list-filter button[hidden], table[hidden], .empty[hidden] { display: none; }
 /*__APP_HEADER_CSS__*//*__TAB_BAR_CSS__*/  </style>
 </head>
 <body>
@@ -39,15 +48,21 @@
          リンク → h1 → .sub → メッセージ の順で統一する。 -->
     <nav class="links"><a href="/boards/menu">メニューから板を探すで →</a></nav>
     <h1>板一覧やで</h1>
-    <div class="sub">お気に入りのスレがある板やで ／ {{len .Boards}} 板</div>
+    <div class="sub">お気に入りのスレがある板やで ／ <span id="boards-count">{{len .Boards}} 板</span></div>
+    {{if .PublicMode}}<div class="sub">このサーバーからは machi.to と open2ch のスレは取れへんで</div>{{end}}
     {{if .Boards}}
-    <table>
+    <div class="list-filter" id="boards-meta" data-total="{{len .Boards}}">
+      <label class="filter-label" for="boards-filter-input">絞るで:</label>
+      <input type="search" id="boards-filter-input" placeholder="板名・スレタイで絞り込みやで" aria-label="板名・スレタイで絞り込み">
+      <button type="button" id="boards-filter-clear" hidden>クリア</button>
+    </div>
+    <table id="boards-table">
       <thead>
         <tr><th>板</th><th class="num">スレ数</th><th class="num">未読</th></tr>
       </thead>
-      <tbody>
+      <tbody id="boards-tbody">
         {{range .Boards}}
-        <tr>
+        <tr data-board="{{.Board}}" data-titles="{{.SearchTitles}}">
           <td class="board-name"><a href="/board?from={{urlquery .From}}">{{.Board}}</a> <span class="host">({{.Host}})</span></td>
           <td class="num">{{.Threads}}</td>
           <td class="num">{{if gt .Unread 0}}<span class="unread-badge">{{.Unread}}</span>{{else}}0{{end}}</td>
@@ -55,6 +70,50 @@
         {{end}}
       </tbody>
     </table>
+    <div class="empty" id="boards-filter-empty" hidden>条件に合う板あらへんわ</div>
+    <script>
+      // 板一覧の板名・スレタイ絞り込み。永続設定は持たず、ページ内でのみ適用する。
+      (() => {
+        const meta = document.getElementById('boards-meta');
+        const countEl = document.getElementById('boards-count');
+        const input = document.getElementById('boards-filter-input');
+        const clearBtn = document.getElementById('boards-filter-clear');
+        const table = document.getElementById('boards-table');
+        const tbody = document.getElementById('boards-tbody');
+        const emptyEl = document.getElementById('boards-filter-empty');
+        if (!meta || !countEl || !input || !clearBtn || !table || !tbody || !emptyEl) { return; }
+
+        const total = parseInt(meta.dataset.total || '0', 10) || 0;
+        const rows = Array.from(tbody.querySelectorAll('tr'));
+        const applyFilter = () => {
+          const raw = input.value || '';
+          const q = raw.trim().toLowerCase();
+          let visible = 0;
+          for (const tr of rows) {
+            const board = (tr.dataset.board || '').toLowerCase();
+            const titles = (tr.dataset.titles || '').toLowerCase();
+            const matched = q === '' || board.indexOf(q) !== -1 || titles.indexOf(q) !== -1;
+            tr.style.display = matched ? '' : 'none';
+            if (matched) { visible++; }
+          }
+          clearBtn.hidden = raw === '';
+          table.hidden = q !== '' && visible === 0;
+          emptyEl.hidden = !(q !== '' && visible === 0);
+          countEl.textContent = q === '' ? (total + ' 板') : ('全 ' + total + ' 板中 ' + visible + ' 板');
+        };
+        input.addEventListener('input', (event) => {
+          if (event.isComposing) { return; }
+          applyFilter();
+        });
+        input.addEventListener('compositionend', applyFilter);
+        clearBtn.addEventListener('click', () => {
+          input.value = '';
+          applyFilter();
+          input.focus();
+        });
+        applyFilter();
+      })();
+    </script>
     {{else}}
     <div class="empty">板あらへんわ</div>
     {{end}}

@@ -1,5 +1,7 @@
 
     let threadSort = { key: 'default', direction: 'desc' };
+    // 絞り込み検索語はページ内メモリのみで保持し、永続設定は持たない。
+    let threadFilterQuery = '';
 
     // 並べ替えとスクロール位置の保存・復元や (M2)。リロード（未読の
     // 取り直し・新着チェック完了の自動リロード・手動リロード・POST 遷移）
@@ -137,6 +139,18 @@
 
     function threadRowTitle(card) {
       return card.dataset.title || '';
+    }
+
+    function threadRowBoard(card) {
+      return card.dataset.board || '';
+    }
+
+    function threadCardMatchesFilter(card, normalizedQuery) {
+      if (!normalizedQuery) {
+        return true;
+      }
+      return threadRowTitle(card).toLowerCase().indexOf(normalizedQuery) !== -1 ||
+        threadRowBoard(card).toLowerCase().indexOf(normalizedQuery) !== -1;
     }
 
     // Dir 文字列に符号化された ChMate の星ランクや (サーバー側の
@@ -291,31 +305,59 @@
       }
 
       const cards = Array.from(list.querySelectorAll('.thread-card'));
+      const normalizedQuery = threadFilterQuery.trim().toLowerCase();
+      let visibleCount = 0;
+      cards.forEach(card => {
+        const matched = threadCardMatchesFilter(card, normalizedQuery);
+        card.style.display = matched ? '' : 'none';
+        if (matched) {
+          visibleCount++;
+        }
+      });
+
+      const countEl = document.getElementById('thread-list-filter-count');
+      const clearBtn = document.getElementById('thread-list-filter-clear');
+      const emptyEl = document.getElementById('threads-filter-empty');
+      if (countEl) {
+        countEl.textContent = normalizedQuery === '' ? '' : ('全 ' + cards.length + ' 件中 ' + visibleCount + ' 件やで');
+      }
+      if (clearBtn) {
+        clearBtn.hidden = threadFilterQuery === '';
+      }
+      if (emptyEl) {
+        emptyEl.hidden = !(normalizedQuery !== '' && visibleCount === 0);
+      }
+      list.hidden = normalizedQuery !== '' && visibleCount === 0;
+
       // Dir グループヘッダとフォルダヘッダは既定順の
-      // グループ化だけを出す。それ以外は何もせえへん: 既定ソートは
-      // グループ境界でそれらを作り直して、単一列ソートは落とすから、
-      // ヘッダが間違ったカードのラベルになることは絶対あらへんで
+      // グループ化だけを出す。絞り込み中は一致カードを持つグループだけ
+      // ヘッダを作り、件数も一致件数に合わせる。
       list.querySelectorAll('.dir-group-header, .folder-group-header').forEach(header => header.remove());
       if (threadSort.key === 'default') {
         cards.sort(compareDefaultThreadRows);
         const folderCounts = Object.create(null);
         cards.forEach(card => {
+          if (!threadCardMatchesFilter(card, normalizedQuery)) {
+            return;
+          }
           const folder = threadRowFolder(card);
           folderCounts[folder] = (folderCounts[folder] || 0) + 1;
         });
         let lastFolder = null;
         let lastDir = null;
         cards.forEach(card => {
-          const folder = threadRowFolder(card);
-          if (folder !== lastFolder) {
-            list.appendChild(makeFolderGroupHeader(folder, folderCounts[folder]));
-            lastFolder = folder;
-            lastDir = null;
-          }
-          const dir = threadRowDir(card);
-          if (dir !== lastDir) {
-            list.appendChild(makeDirGroupHeader(dir));
-            lastDir = dir;
+          if (threadCardMatchesFilter(card, normalizedQuery)) {
+            const folder = threadRowFolder(card);
+            if (folder !== lastFolder) {
+              list.appendChild(makeFolderGroupHeader(folder, folderCounts[folder]));
+              lastFolder = folder;
+              lastDir = null;
+            }
+            const dir = threadRowDir(card);
+            if (dir !== lastDir) {
+              list.appendChild(makeDirGroupHeader(dir));
+              lastDir = dir;
+            }
           }
           list.appendChild(card);
         });
@@ -426,6 +468,77 @@
       return m ? decodeURIComponent(m[1]) : '';
     }
 
+    function countCardUnreadReplies(card, readNum) {
+      const raw = (card.dataset.replies || '').trim();
+      if (!raw) { return 0; }
+      let count = 0;
+      for (const part of raw.split(',')) {
+        const n = Number(part.trim());
+        if (!Number.isNaN(n) && n > readNum) {
+          count++;
+        }
+      }
+      return count;
+    }
+
+    function refreshRepliesNavLink() {
+      const link = document.querySelector('.hero a.replies-nav-button[href="/replies"]');
+      if (!link) { return; }
+      let threadCount = 0;
+      document.querySelectorAll('#threads-list .thread-card').forEach(c => {
+        const r = Number(c.dataset.read || 0);
+        if (countCardUnreadReplies(c, Number.isNaN(r) ? 0 : r) > 0) {
+          threadCount++;
+        }
+      });
+      link.textContent = threadCount > 0
+        ? ('返信あったスレやで（未読 ' + threadCount + ' スレ）')
+        : '返信あったスレやで';
+    }
+
+    function syncReplyBadgesAndNav(card, readNum) {
+      if (card) {
+        const unreadReplies = countCardUnreadReplies(card, readNum);
+        const titleEl = card.querySelector('.card-title');
+        if (titleEl) {
+          let badge = titleEl.querySelector('.reply-badge');
+          if (unreadReplies > 0) {
+            if (!badge) {
+              badge = document.createElement('span');
+              badge.className = 'reply-badge';
+              const archivedBadge = titleEl.querySelector('.archived-badge');
+              if (archivedBadge) {
+                titleEl.insertBefore(badge, archivedBadge);
+                titleEl.insertBefore(document.createTextNode(' '), archivedBadge);
+              } else {
+                titleEl.appendChild(document.createTextNode(' '));
+                titleEl.appendChild(badge);
+              }
+            }
+            badge.textContent = '返信 ' + unreadReplies;
+          } else if (badge) {
+            badge.remove();
+          }
+          let autoBadge = titleEl.querySelector('.auto-next-badge');
+          if (card.dataset.autoNext === '1' && readNum === 0) {
+            if (!autoBadge) {
+              autoBadge = document.createElement('span');
+              autoBadge.className = 'badge auto-next-badge';
+              autoBadge.textContent = '次スレ自動追加';
+              const firstLink = titleEl.querySelector('a');
+              if (firstLink) {
+                firstLink.insertAdjacentElement('afterend', autoBadge);
+                firstLink.insertAdjacentText('afterend', ' ');
+              }
+            }
+          } else if (autoBadge) {
+            autoBadge.remove();
+          }
+        }
+      }
+      refreshRepliesNavLink();
+    }
+
     function confirmDelete(btn) {
       if (btn.dataset.confirm !== 'true') {
         btn.dataset.confirm = 'true';
@@ -461,6 +574,7 @@
               const removedUnread = Number(card.dataset.unread || 0);
               card.remove();
               adjustTabUnreadTotal(-removedUnread);
+              refreshRepliesNavLink();
               applyThreadSort();
               const badge = document.getElementById('list-user-badge');
               if (badge) {
@@ -532,6 +646,7 @@
             card.classList.toggle('has-unread', unread > 0);
             const prevUnread = Math.max(0, Number(prevCount) - Number(prevRead));
             adjustTabUnreadTotal(unread - prevUnread);
+            syncReplyBadgesAndNav(card, Number(read));
 
             const progressChanged = prevRead !== String(read) || prevNow !== String(now) || prevCount !== String(count);
             if (progressChanged) {
@@ -575,6 +690,27 @@
       // 保存されとる並べ替えがあったら、既存の applyThreadSort()
       // を呼ぶ前に threadSort にセットするで。別リスナーで後から
       // 上書きしたら二重適用とチラつきになるからな。
+      const filterInput = document.getElementById('thread-list-filter-input');
+      const filterClear = document.getElementById('thread-list-filter-clear');
+      if (filterInput) {
+        threadFilterQuery = filterInput.value || '';
+        const onFilterChange = () => {
+          threadFilterQuery = filterInput.value || '';
+          applyThreadSort();
+        };
+        filterInput.addEventListener('input', (event) => {
+          if (event.isComposing) { return; }
+          onFilterChange();
+        });
+        filterInput.addEventListener('compositionend', onFilterChange);
+        if (filterClear) {
+          filterClear.addEventListener('click', () => {
+            filterInput.value = '';
+            onFilterChange();
+            filterInput.focus();
+          });
+        }
+      }
       const savedSort = restoreThreadSortState();
       applyThreadSort();
       restoreThreadScrollPosition(savedSort);

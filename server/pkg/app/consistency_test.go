@@ -15,24 +15,29 @@ import (
 // 既存テスト（topbar_test.go 等）と同じ流儀で、themeStyleHTML
 // 断片の文字列と、ハンドラの描画 HTML で確かめる。
 
-// F2: 灰テーマの「戻すで」（B”'）の地は灰パレットのグレー
+// F2: 灰テーマの「戻すで」（B'''）の地は灰パレットのグレー
 // （--panel-light）にする。light のティール tint と dark の
-// ティール tint は変えない。
+// ティール tint は変えない（いずれも --restore-bg 変数経由に統一）。
 func TestConsistencyHaiRestoreIsPanelLight(t *testing.T) {
-	if !hasTopbarRule(`html[data-theme="hai"] button.restore`, "background: var(--panel-light);") {
-		t.Errorf("hai button.restore should be overridden to var(--panel-light) (consistency F2)")
+	if !strings.Contains(themeStyleHTML, "--restore-bg: rgba(15, 118, 110, 0.12);") {
+		t.Errorf("light :root should define --restore-bg with the existing teal tint")
 	}
-	if !strings.Contains(themeStyleHTML, "button.restore { background: rgba(45, 212, 191, 0.12); }") {
-		t.Errorf("dark button.restore teal tint should remain (consistency F2: light/dark unchanged)")
+	if !strings.Contains(themeStyleHTML, `html[data-theme="dark"] {`) || !strings.Contains(themeStyleHTML, "--restore-bg: rgba(45, 212, 191, 0.12);") {
+		t.Errorf("dark theme should define --restore-bg with the existing teal tint")
 	}
-	// light はページ CSS のティール tint のまま。
+	if !strings.Contains(themeStyleHTML, `html[data-theme="hai"] {`) || !strings.Contains(themeStyleHTML, "--restore-bg: var(--panel-light);") {
+		t.Errorf("hai theme should define --restore-bg as var(--panel-light) (consistency F2)")
+	}
+	if !hasTopbarRule("button.restore", "background: var(--restore-bg); color: var(--ink); border: 1px solid var(--line);") {
+		t.Errorf("base button.restore rule should use var(--restore-bg) and 1px border")
+	}
 	srv := newTabBarTestServer(t)
 	code, _, body := doGet(t, srv, "/trash", srv.handleTrashPage)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", code)
 	}
-	if !strings.Contains(body, "button.restore { border: 0; padding: 10px 14px; background: rgba(15,118,110,0.12);") {
-		t.Errorf("trash page CSS should keep the light teal tint for button.restore (consistency F2)")
+	if strings.Contains(body, "button.restore { border: 0;") {
+		t.Errorf("trash page CSS should no longer define borderless button.restore override")
 	}
 }
 
@@ -105,36 +110,33 @@ func TestConsistencyTopOrder(t *testing.T) {
 			t.Fatalf("status = %d, want 200", code)
 		}
 		assertOrder(t, body, []string{
-			`<nav class="links"><a href="/settings/users">ユーザー管理やで（管理者だけや）</a></nav>`,
+			`<nav class="links"><a href="/settings/users">ユーザー管理やで（管理者だけや） →</a><a href="/help">ヘルプやで →</a></nav>`,
 			`<h1>設定やで</h1>`,
 			`<p class="notice" id="settings-message">`,
 		})
 	})
 }
 
-// F7: 危険ボタン（B”）の padding は全て 10px 14px に統一する。
-// ゴミ箱の purge が対象（users の danger は
-// TestUsersSubDangerPadding、カードの .delete-button は
-// TestTopbarRoleStyles が見る）。同じ行に並ぶ restore（B”'）も
-// 相方に合わせて 10px 14px にする。
-// なお後の §10.8（決定 2026-12-20）で、スレカード行内の
-// 「消すで」だけは行の高さを揃えるため 6px 10px の例外に
-// なった（TestCardRowButtonsMatchFormSize が見る）。ここで
-// 見るゴミ箱・ユーザー管理は基準どおり 10px 14px のまま。
+// F7: 危険ボタン（B''）のベース基準は 10px 14px・1px 罫。
+// ゴミ箱の表行内では「完全削除や」（.delete-button btn-s）と
+// 「戻すで」（.restore btn-s）をともに段階 S（縦 6px・1px 罫）に揃える。
 func TestConsistencyTrashDangerPadding(t *testing.T) {
 	srv := newTabBarTestServer(t)
 	code, _, body := doGet(t, srv, "/trash", srv.handleTrashPage)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", code)
 	}
-	if !strings.Contains(body, "button.purge { border: 0; padding: 10px 14px;") {
-		t.Errorf("trash purge button should use padding: 10px 14px (consistency F7)")
+	if strings.Contains(body, "button.purge") {
+		t.Errorf("trash page should unify purge button into .delete-button")
 	}
-	if !strings.Contains(body, "button.restore { border: 0; padding: 10px 14px;") {
-		t.Errorf("trash restore button should match its row partner at padding: 10px 14px (consistency F7)")
+	if strings.Contains(body, "button.restore { border: 0;") {
+		t.Errorf("trash page should not override button.restore with border: 0")
 	}
-	if strings.Contains(body, "padding: 8px 14px; background: var(--danger-bg)") {
-		t.Errorf("trash purge button should not keep the old 8px 14px padding (consistency F7)")
+	if !hasTopbarRule(".delete-button", "padding: 10px 14px;") {
+		t.Errorf("base B'' rule (.delete-button) should keep stage L padding: 10px 14px")
+	}
+	if !strings.Contains(body, "padding-top: 6px; padding-bottom: 6px;") {
+		t.Errorf("stage S modifier (.btn-s) should define 6px vertical padding")
 	}
 }
 
@@ -211,12 +213,13 @@ func TestConsistencyNoticeFontSizeUnified(t *testing.T) {
 // F15: 「← は来た画面への帰還にだけ付ける」定義を適用し、
 // エラー画面（板・スレ）のホームリンクは ← なしにする。
 // 帰還の意味を持つページ（ゴミ箱）の ← は残す。
+// 文言はバッチ16で戻り先 h1 に合わせて「スレ一覧やで」に統一済み。
 func TestConsistencyErrorHomeLinkHasNoArrow(t *testing.T) {
 	var buf bytes.Buffer
 	if err := boardErrorTmpl.Execute(&buf, boardErrorData{Message: "あかんかったわ", Theme: "light"}); err != nil {
 		t.Fatalf("boardErrorTmpl.Execute: %v", err)
 	}
-	if !strings.Contains(buf.String(), `<nav class="links"><a href="/">お気に入り一覧やで</a></nav>`) {
+	if !strings.Contains(buf.String(), `<nav class="links"><a href="/">スレ一覧やで</a></nav>`) {
 		t.Errorf("board error home link should have no ← (consistency F15)")
 	}
 
@@ -224,13 +227,13 @@ func TestConsistencyErrorHomeLinkHasNoArrow(t *testing.T) {
 	if err := viewerErrorTmpl.Execute(&buf, viewerErrorData{URL: "https://example.com/test/read.cgi/board/1/", Message: "あかんかったわ", Theme: "light"}); err != nil {
 		t.Fatalf("viewerErrorTmpl.Execute: %v", err)
 	}
-	if !strings.Contains(buf.String(), `<nav class="links"><a href="/">お気に入り一覧やで</a></nav>`) {
+	if !strings.Contains(buf.String(), `<nav class="links"><a href="/">スレ一覧やで</a></nav>`) {
 		t.Errorf("thread error home link should have no ← (consistency F15)")
 	}
 
 	srv := newTabBarTestServer(t)
 	_, _, body := doGet(t, srv, "/trash", srv.handleTrashPage)
-	if !strings.Contains(body, `<nav class="links"><a href="/">← お気に入り一覧やで</a></nav>`) {
+	if !strings.Contains(body, `<nav class="links"><a href="/">← スレ一覧やで</a></nav>`) {
 		t.Errorf("trash back link should keep the ← (it returns to the screen the user came from; consistency F15)")
 	}
 }

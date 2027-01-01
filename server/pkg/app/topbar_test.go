@@ -73,9 +73,9 @@ func TestTopbarRoleStyles(t *testing.T) {
 		"form.post button",
 		"form.confirm button",
 		"form.stack button",
-		"table.users button:not(.danger):not(.sub)",
+		"table.users button:not(.delete-button):not(.sub)",
 	}
-	const bBody = "background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); border-radius: 0; padding: 10px 18px; font-weight: 700; cursor: pointer;"
+	const bBody = "background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); border-radius: 0; padding: 10px 18px; font-weight: 700; cursor: pointer; line-height: 1.5; min-height: calc(1.5em + 22px);"
 	if !lineContainingAll(append(append([]string{}, bSelectors...), bBody)...) {
 		t.Errorf("base B rule missing or incomplete: want one rule with selectors %v and body %q", bSelectors, bBody)
 	}
@@ -102,17 +102,22 @@ func TestTopbarRoleStyles(t *testing.T) {
 	}
 
 	// B' 規則（§2.2.3）: ユーザー管理の button.sub は補助操作として
-	// 入力欄色の地・本文色・罫にする。
-	if !hasTopbarRule("button.sub", "background: var(--input-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 0;") {
+	// 入力欄色の地・本文色・罫・基準 padding をベース側で定義する。
+	if !hasTopbarRule("button.sub", "background: var(--input-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 0; padding: 10px 14px; font-weight: 700; cursor: pointer; line-height: 1.5; min-height: calc(1.5em + 22px);") {
 		t.Errorf("base B' rule for button.sub missing")
 	}
 
-	// B'' 規則（§2.2.4）: 破壊的操作は危険 tint 地・危険文字。
-	if !hasTopbarRule(".delete-button", "background: var(--danger-bg); color: var(--danger); border: 1px solid var(--line); border-radius: 0; padding: 10px 14px; font-weight: 700;") {
+	// B'' 規則（§2.2.4）: 破壊的操作は危険 tint 地・危険文字・1px 罫。
+	if !hasTopbarRule(".delete-button", "background: var(--danger-bg); color: var(--danger); border: 1px solid var(--line); border-radius: 0; padding: 10px 14px; font-weight: 700; cursor: pointer; line-height: 1.5; min-height: calc(1.5em + 22px);") {
 		t.Errorf("base B'' rule for .delete-button missing")
 	}
 	if !hasTopbarRule(".delete-button:hover", "background: var(--danger-bg);") {
 		t.Errorf("base B'' hover rule for .delete-button missing")
+	}
+
+	// B''' 規則: ゴミ箱の「戻すで」は --restore-bg と 1px 罫。
+	if !hasTopbarRule("button.restore", "background: var(--restore-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 0; padding: 10px 14px; font-weight: 700; cursor: pointer; line-height: 1.5; min-height: calc(1.5em + 22px);") {
+		t.Errorf("base B''' rule for button.restore missing")
 	}
 
 	// 通知バナー規則（WishList 49 続編）: .notice の枠・背景を .notice-state と
@@ -268,8 +273,11 @@ func TestTopbarDeadRulesRemoved(t *testing.T) {
 	if darkSubTint.MatchString(themeStyleHTML) {
 		t.Errorf("dark button.sub tint background still present")
 	}
-	if !strings.Contains(themeStyleHTML, "button.restore { background: rgba(45, 212, 191, 0.12); }") {
-		t.Errorf("dark button.restore tint rule should remain")
+	if strings.Contains(themeStyleHTML, "button.restore { background: rgba(45, 212, 191, 0.12); }") {
+		t.Errorf("dark button.restore standalone override should be merged into --restore-bg")
+	}
+	if !strings.Contains(themeStyleHTML, "--restore-bg: rgba(45, 212, 191, 0.12);") {
+		t.Errorf("dark --restore-bg variable should carry existing teal tint")
 	}
 	// 灰の既存 hover 規則（:146）は §2.2.2 の指示通り残す。
 	if !strings.Contains(themeStyleHTML, "form.post button:hover") || !strings.Contains(themeStyleHTML, "button.add:hover { background: var(--accent); }") {
@@ -450,8 +458,8 @@ func TestFooterOnAllTabPages(t *testing.T) {
 		if !strings.Contains(body, `MonaSync</a> のフォークや`) {
 			t.Errorf("page should contain the fork credit (MonaSync のフォーク)")
 		}
-		if !strings.Contains(body, `· v`+Version+`</footer>`) {
-			t.Errorf("page should contain the footer version v%s", Version)
+		if !strings.Contains(body, `· v`+Version+` · <a href="/about" style="color: var(--accent-strong); font-weight: 700;">このサイトについてやで</a></footer>`) {
+			t.Errorf("page should contain the footer version v%s and about link", Version)
 		}
 	}
 
@@ -542,14 +550,14 @@ func TestSettingsNGDeleteButtonIsDeleteButton(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", code)
 	}
-	if !strings.Contains(body, `<button type="submit" class="delete-button">消すで</button>`) {
-		t.Errorf("settings NG delete button should be class=\"delete-button\" (destructive style)")
+	if !strings.Contains(body, `<button type="submit" class="delete-button btn-s">消すで</button>`) {
+		t.Errorf("settings NG delete button should be class=\"delete-button btn-s\" (destructive stage S)")
 	}
 	if strings.Contains(body, `<button type="submit" style="border: 0; background: none;`) {
 		t.Errorf("settings NG delete button should not keep the inline style")
 	}
-	if !strings.Contains(body, `<nav class="links"><a href="/settings/users">ユーザー管理やで（管理者だけや）</a></nav>`) {
-		t.Errorf("settings users link should be wrapped in <nav class=\"links\">")
+	if !strings.Contains(body, `<nav class="links"><a href="/settings/users">ユーザー管理やで（管理者だけや） →</a><a href="/help">ヘルプやで →</a></nav>`) {
+		t.Errorf("settings users and help links should be wrapped in <nav class=\"links\"> with →")
 	}
 }
 
@@ -734,14 +742,9 @@ func TestViewerModeIndicator(t *testing.T) {
 	})
 }
 
-// TestUsersSubDangerPadding（セルフレビュー M-1 の対処＋
-// 統一性レビュー F7）: ユーザー管理の button.sub（B'）は、
-// ベースの B' 規則が padding を決めていないため、変更前の
-// ページ規則の padding（6px 14px）がページ CSS に残っていることを
-// 確かめる。消すと UA 既定の小さい padding に落ちてしまう。
-// button.danger（B”）の padding は F7 で B” の基準
-// （10px 14px）に統一したため、別規則で 10px 14px になっている
-// こともあわせて確かめる。
+// TestUsersSubDangerPadding: ユーザー管理の表行内ボタンは
+// ベースの B' / B'' 規則＋段階修飾クラス (.btn-s) に統一し、
+// ページ独自の button.sub / button.danger padding 規則を廃止する。
 func TestUsersSubDangerPadding(t *testing.T) {
 	srv := multiUserServer(t)
 	req := usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "bob", "bob-pass", nil)
@@ -751,13 +754,19 @@ func TestUsersSubDangerPadding(t *testing.T) {
 		t.Fatalf("GET /settings/users = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "button.sub { padding: 6px 14px; }") {
-		t.Errorf("users page should keep padding: 6px 14px for button.sub")
+	if strings.Contains(body, "button.sub { padding: 6px 14px; }") {
+		t.Errorf("users page should drop page-local padding rule for button.sub")
 	}
-	if !strings.Contains(body, "button.danger { padding: 10px 14px; }") {
-		t.Errorf("users page danger button should use the B'' standard padding: 10px 14px (consistency F7)")
+	if strings.Contains(body, "button.danger { padding: 10px 14px; }") {
+		t.Errorf("users page should drop page-local button.danger rule")
 	}
-	if strings.Contains(body, "button.sub, button.danger { padding: 6px 14px; }") {
-		t.Errorf("users page should not keep the combined sub/danger 6px 14px rule (consistency F7)")
+	if !strings.Contains(body, `class="sub btn-s"`) {
+		t.Errorf("users page row sub buttons should use class=\"sub btn-s\"")
+	}
+	if !strings.Contains(body, `class="delete-button btn-s"`) {
+		t.Errorf("users page row destructive buttons should use class=\"delete-button btn-s\"")
+	}
+	if strings.Contains(body, `class="danger"`) {
+		t.Errorf("users page should not keep class=\"danger\"")
 	}
 }

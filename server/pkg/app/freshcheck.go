@@ -2,13 +2,16 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/romtenma/monasync/pkg/dat"
+	"github.com/romtenma/monasync/pkg/dbopen"
 	"github.com/romtenma/monasync/pkg/store"
 )
 
@@ -38,7 +41,8 @@ type freshCheckStatus struct {
 	Failed  int  `json:"failed"`
 	// FailedDB は Failed の内数で、DB ロック失敗だけを数える。
 	// Failed は合計のまま（fetch 失敗＋Stale＋DB エラー）。
-	FailedDB   int       `json:"failed_db"`
+	FailedDB    int       `json:"failed_db"`
+	AutoAdded   int       `json:"auto_added"`
 	StartedAt   time.Time `json:"-"`
 	FinishedAt  time.Time `json:"-"`
 	EverRan     bool      `json:"-"` // 少なくとも1回は実行が終わっているかどうか
@@ -184,6 +188,17 @@ func (s *Server) runFreshCheck(ctx context.Context, username string, epoch int64
 	}
 	s.updateFreshStatusEpoch(username, epoch, func(st *freshCheckStatus) { st.Total = len(threads) })
 
+	// 返信検出用データ（自分の確定済みレス番号と NG 設定）をジョブ開始時に 1 回だけ集約する。
+	threadURLs := make([]string, len(threads))
+	for i, record := range threads {
+		threadURLs[i] = record.URL
+	}
+	ownByThread, ownErr := s.store.ListUserPostNumbersByThreads(ctx, username, threadURLs)
+	if ownErr != nil {
+		log.Printf("新着チェック: 自分のレス番号取得失敗: %v", ownErr)
+	}
+	ngSnap := s.loadReplyNGSnapshot(ctx, username)
+
 	jobs := make(chan store.ThreadRecord)
 	var wg sync.WaitGroup
 	for i := 0; i < freshCheckConcurrency; i++ {
@@ -191,7 +206,8 @@ func (s *Server) runFreshCheck(ctx context.Context, username string, epoch int64
 		go func() {
 			defer wg.Done()
 			for record := range jobs {
-				outcome := s.checkThreadFresh(ctx, username, record)
+				ownNums := ownByThread[dat.CanonicalThreadIdentity(record.URL)]
+				outcome, _, _ := s.checkThreadFreshInternal(ctx, username, record, ownNums, ngSnap, true)
 				s.updateFreshStatusEpoch(username, epoch, func(st *freshCheckStatus) {
 					applyFreshOutcome(st, outcome)
 				})
@@ -209,6 +225,7 @@ feed:
 	}
 	close(jobs)
 	wg.Wait()
+	s.runAutoNextSearchForBulk(ctx, username, epoch)
 }
 
 type freshOutcome int
@@ -237,36 +254,45 @@ func applyFreshOutcome(st *freshCheckStatus, outcome freshOutcome) {
 	}
 }
 
-// isFreshDBLockedError は DB ロック失敗かどうかを判定する。store 層の
-// isDatabaseLockedError と同じ判定文字列（store の非公開関数を
-// app からは呼べないため直書きしている。変更時は両方同時に
-// 変更する）。
+// isFreshDBLockedError は DB ロック失敗かどうかを判定する。
 func isFreshDBLockedError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "SQLITE_BUSY")
+	return dbopen.IsBusy(err)
 }
 
 // checkThreadFresh は1スレの DAT を取得し、ライブなレス数を
-// UpdateThreadProgress 経由で store に反映する。増加させて
-// よいのは Count — 既知の総数 — だけである: チェックはサーバーが
-// レスを学習しているだけで、誰かが読んでいるわけではないため、
-// Read と Now (読み位置) はそのまま渡す。各カウンタは
-// max-merge のため、この実行のスナップショット取得後に
-// ChMate の同期がカウンタを進めていても、チェックが値を
-// 後退させることは決してない。
+// UpdateThreadProgress 経由で store に反映する。
 func (s *Server) checkThreadFresh(ctx context.Context, username string, record store.ThreadRecord) freshOutcome {
+	outcome, _ := s.checkThreadFreshWithDelta(ctx, username, record)
+	return outcome
+}
+
+// checkThreadFreshWithDelta は1スレの DAT を取得し、ライブなレス数を
+// UpdateThreadProgress 経由で store に反映した上で、判定結果と増加レス数を返す。
+// 増加させてよいのは Count（既知の総数）だけで、Read と Now はそのまま渡す。
+// 各カウンタは max-merge のため、ChMate の同期がカウンタを進めていても後退しない。
+func (s *Server) checkThreadFreshWithDelta(ctx context.Context, username string, record store.ThreadRecord) (freshOutcome, int64) {
+	ownNums, err := s.store.ListUserThreadPostNumbers(ctx, username, record.URL)
+	if err != nil {
+		log.Printf("新着チェック: %s 自分のレス番号取得失敗: %v", record.URL, err)
+	}
+	var ngSnap replyNGSnapshot
+	if len(ownNums) > 0 {
+		ngSnap = s.loadReplyNGSnapshot(ctx, username)
+	}
+	outcome, delta, _ := s.checkThreadFreshInternal(ctx, username, record, ownNums, ngSnap, true)
+	return outcome, delta
+}
+
+func (s *Server) checkThreadFreshInternal(ctx context.Context, username string, record store.ThreadRecord, ownNums []int, ngSnap replyNGSnapshot, updateReplies bool) (freshOutcome, int64, *dat.Result) {
 	result, err := s.dat.Fetch(ctx, record.URL)
 	if err != nil {
 		log.Printf("新着チェック: %s 取れんかったわ: %v", record.URL, err)
-		return freshOutcomeFailed
+		return freshOutcomeFailed, 0, nil
 	}
 	if result.Stale {
 		// 古い内容はキャッシュの残りであり、ライブなスレの証拠
 		// ではない; 「新着なし」ではなく未確認として数える
-		return freshOutcomeFailed
+		return freshOutcomeFailed, 0, nil
 	}
 
 	// 総数は最後のレスの番号であって、残存しているレスの数ではない:
@@ -289,19 +315,119 @@ func (s *Server) checkThreadFresh(ctx context.Context, username string, record s
 		log.Printf("新着チェック: %s DAT落ちの印付けられんかったわ: %v", record.URL, err)
 	}
 	outcome := freshOutcomeNone
+	var delta int64
 	if total > record.Count {
 		outcome = freshOutcomeNew
+		delta = total - record.Count
 	}
 	if _, err := s.store.UpdateThreadProgress(ctx, username, record.URL, record.Read, record.Now, total); err != nil {
 		log.Printf("新着チェック: %s 更新できんかったわ: %v", record.URL, err)
 		// DB ロック失敗だけ別分類にする。ctx キャンセルや
 		// その他の DB エラーは従来通り Failed とする。
 		if isFreshDBLockedError(err) {
-			return freshOutcomeDBError
+			return freshOutcomeDBError, 0, result
 		}
-		return freshOutcomeFailed
+		return freshOutcomeFailed, 0, result
 	}
-	return outcome
+	if updateReplies {
+		s.updateThreadRepliesFromDAT(ctx, username, record.URL, result.Thread.Posts, ownNums, ngSnap)
+	}
+	return outcome, delta, result
+}
+
+func (s *Server) cachedLastPostNumber(ctx context.Context, threadURL string) int {
+	if s.dat == nil || threadURL == "" {
+		return 0
+	}
+	cached, found, err := s.dat.FetchCached(ctx, threadURL)
+	if err != nil || !found || cached == nil || cached.Thread == nil {
+		return 0
+	}
+	return cached.Thread.LastPostNumber()
+}
+
+// refreshThreadAfterPost は書き込み成功後にそのスレの最新 DAT を再取得して
+// キャッシュと総レス数を更新し、送信本文に一致した自分のレス番号と取得結果を返す（特定不能時は 0）。
+// 失敗時は (0, nil) を返し、書き込み成功応答を妨げない。
+func (s *Server) refreshThreadAfterPost(ctx context.Context, username, threadURL, postedBody string, prevCachedLast int) (int, *dat.Result) {
+	if s.dat == nil || s.store == nil || threadURL == "" {
+		return 0, nil
+	}
+	record, found, err := s.store.GetThread(ctx, username, threadURL)
+	if err != nil {
+		log.Printf("書き込み後の再取得: スレ取得失敗 %s: %v", threadURL, err)
+		return 0, nil
+	}
+	if !found {
+		return 0, nil
+	}
+	_, _, result := s.checkThreadFreshInternal(ctx, username, record, nil, replyNGSnapshot{}, false)
+	if result == nil || result.Stale || result.Thread == nil {
+		return 0, nil
+	}
+	return dat.MatchPostedNumber(result.Thread.Posts, postedBody, prevCachedLast, dat.IsShitarabaURL(threadURL)), result
+}
+
+// handleSingleFreshCheck は登録済みスレ1件だけを対象に同期的に新着チェックを実行する。
+// 一括チェックの実行状態（s.fresh.running / s.fresh.status）には一切干渉しない。
+func (s *Server) handleSingleFreshCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	username, ok := s.authenticateSession(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+	threadURL := strings.TrimSpace(r.FormValue("url"))
+	if threadURL == "" {
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+	record, found, err := s.store.GetThread(r.Context(), username, threadURL)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		log.Printf("単一新着チェック: スレ取得失敗: %v", err)
+		return
+	}
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+
+	message := "新着チェックはこのサーバーでは使えんのや"
+	if s.dat != nil {
+		outcome, delta := s.checkThreadFreshWithDelta(r.Context(), username, record)
+		switch outcome {
+		case freshOutcomeNew:
+			message = fmt.Sprintf("新着チェックしたで（新着 %d 件や）", delta)
+		case freshOutcomeNone:
+			message = "新着チェックしたで（新着なしや）"
+		default:
+			message = "新着取れんかったわ…"
+		}
+		if latest, found, lerr := s.store.GetThread(r.Context(), username, threadURL); lerr == nil && found && latest.IsDead() {
+			if added := s.runAutoNextSearchForSingle(r.Context(), username, latest); len(added) > 0 {
+				if len(added) == 1 {
+					message += "（次スレ「" + added[0] + "」を自動追加したで）"
+				} else {
+					message += fmt.Sprintf("（次スレ %d 件を自動追加したで）", len(added))
+				}
+			}
+		}
+	}
+
+	base := "/thread?url=" + url.QueryEscape(threadURL)
+	filterKind := strings.TrimSpace(r.FormValue("filter"))
+	filterValue := r.FormValue("fv")
+	if filterValue != "" && (filterKind == "id" || filterKind == "watchoi" || filterKind == "name" || filterKind == "trip") {
+		base += "&filter=" + url.QueryEscape(filterKind) + "&fv=" + url.QueryEscape(filterValue)
+	}
+	redirectWithFlash(w, r, base, "message", message)
 }
 
 func (s *Server) handleFreshCheckStart(w http.ResponseWriter, r *http.Request) {

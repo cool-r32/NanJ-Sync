@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — 新規登録やで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
   <!--__THEME_STYLE_HTML__-->
   <style>
     * { box-sizing: border-box; }
@@ -43,6 +46,49 @@
       font-size: 0.92rem;
       color: var(--ink);
     }
+    .auth-guide {
+      margin: 0 0 14px;
+      padding: 12px;
+      border: 1px solid var(--line);
+      font-size: 0.88rem;
+      line-height: 1.55;
+      color: var(--ink);
+      max-width: 560px;
+      word-break: break-word;
+    }
+    .auth-guide p {
+      margin: 6px 0 0;
+    }
+    .auth-guide p:first-child {
+      margin-top: 0;
+    }
+    .terms-box {
+      margin: 0;
+      padding: 14px;
+      border: 1px solid var(--line);
+      font: inherit;
+      font-size: 0.9rem;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--ink);
+    }
+    .terms-details {
+      margin: 0 0 14px;
+      max-width: 560px;
+    }
+    .terms-details summary {
+      cursor: pointer;
+      font-size: 0.9rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .full-msg {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
     .auth-links {
       margin: 16px 0 0;
       font-size: 0.92rem;
@@ -53,9 +99,30 @@
   <main class="shell">
     <h1>なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></h1>
     <section class="panel">
+      {{if .Full}}
+      <p class="full-msg">満員やで。</p>
+      <p class="auth-links"><a href="/login">ログイン画面へ戻るで</a></p>
+      {{else if not .Agreed}}
       {{if .Error}}<p class="login-error" role="alert">{{.Error}}</p>{{end}}
+      <pre class="terms-box">{{.TermsText}}</pre>
+      <div style="margin-top: 16px;">
+        <a class="save-button" href="/signup?agreed=1" style="display: inline-block; text-decoration: none;">重要事項に同意して進むで</a>
+      </div>
+      <p class="auth-links"><a href="/login">ログイン画面へ戻るで</a></p>
+      {{else}}
+      {{if .Error}}<p class="login-error" role="alert">{{.Error}}</p>{{end}}
+      <details class="terms-details">
+        <summary>重要事項をもう一度見るで</summary>
+        <pre class="terms-box">{{.TermsText}}</pre>
+      </details>
+      <div class="auth-guide">
+        <p><strong>ユーザー名とメールアドレスは別物やで。</strong>WebUI のログインや ChMate の同期設定に入れるのはユーザー名や。メールアドレスではログインできへんで。</p>
+        <p><strong>ユーザー名に使える文字:</strong> 半角英字（A〜Z・a〜z）・半角数字（0〜9）・アンダースコア（_）・ハイフン（-）。先頭は英数字、1〜32 文字や。</p>
+        <p><strong>パスワードに使える文字:</strong> 半角英大文字（A〜Z）・半角英小文字（a〜z）・半角数字（0〜9）・半角記号 32 種（!"#$%&amp;'()*+,-./:;&lt;=&gt;?@[\]^_`{|}~）。空白・改行・制御文字・全角文字は使えへんで（12〜128 文字、4 文字種すべて必須や）。</p>
+      </div>
       <form method="post" action="/signup">
         <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <input type="hidden" name="agreed_terms" value="1">
         <div class="login-field">
           <label for="signup-username">ユーザー名（英数字と _ - 、32文字まで）</label>
           <input type="text" id="signup-username" name="username" value="{{.Username}}" autocomplete="username" autofocus required>
@@ -70,6 +137,7 @@
         </div>
       </form>
       <p class="auth-links"><a href="/login">ログイン画面へ戻るで</a></p>
+      {{end}}
     </section>
   </main>
 </body>

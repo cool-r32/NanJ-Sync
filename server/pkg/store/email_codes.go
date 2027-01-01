@@ -333,6 +333,12 @@ func (s *Store) LatestActiveEmailChangeCode(ctx context.Context, username string
 // CompleteSignup は検証済み招待コードの使用済み化とメールアドレス付き一般ユーザーの
 // 作成を同一トランザクションで原子的に実行する。
 func (s *Store) CompleteSignup(ctx context.Context, codeID int64, username, password, email, ip string) error {
+	return s.CompleteSignupWithLimit(ctx, codeID, username, password, email, ip, 0, nil)
+}
+
+// CompleteSignupWithLimit は登録ユーザー上限を同一トランザクション内で検査しつつ
+// サインアップを完了する。maxUsers <= 0 のときは上限検査を行わない。
+func (s *Store) CompleteSignupWithLimit(ctx context.Context, codeID int64, username, password, email, ip string, maxUsers int, isEnvCollision func(string) bool) error {
 	if !ValidUsername(username) {
 		return ErrInvalidUsername
 	}
@@ -371,7 +377,7 @@ func (s *Store) CompleteSignup(ctx context.Context, codeID int64, username, pass
 			!now.Before(rec.VerifiedAt.Add(EmailCodeVerifiedTTL)) {
 			return ErrCodeExpired
 		}
-		if err := s.createUserRowTx(ctx, tx, username, hash, salt, 0, sql.NullString{String: normEmail, Valid: true}, true); err != nil {
+		if err := s.createUserRowTx(ctx, tx, username, hash, salt, 0, sql.NullString{String: normEmail, Valid: true}, true, maxUsers, isEnvCollision); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `
@@ -391,6 +397,7 @@ func (s *Store) CompleteSignup(ctx context.Context, codeID int64, username, pass
 	})
 	if err != nil {
 		if errors.Is(err, ErrUserExists) || errors.Is(err, ErrUsernameCollision) ||
+			errors.Is(err, ErrUsernameWithdrawn) || errors.Is(err, ErrUserLimitReached) ||
 			errors.Is(err, ErrEmailExists) || errors.Is(err, ErrCodeExpired) {
 			return err
 		}

@@ -56,20 +56,22 @@ func RenderName(name string) string {
 			closeNameTag(&out, &stack, "span")
 		case nameFontClosePattern.MatchString(candidate):
 			closeNameTag(&out, &stack, "font")
-		default:
+		case nameSpanOpenPattern.MatchString(candidate):
 			if m := nameSpanOpenPattern.FindStringSubmatch(candidate); m != nil {
-				if color, ok := nameStyleColor(nameAttrValue(m[1], "style")); ok {
+				if color, ok := extractSafeStyleColor(nameAttrValue(m[1], "style")); ok {
 					out.WriteString(`<span style="color:` + color + `">`)
 					stack = append(stack, "span")
 				}
-			} else if m := nameFontOpenPattern.FindStringSubmatch(candidate); m != nil {
-				if color, ok := normalizeNameColor(nameAttrValue(m[1], "color")); ok {
+			}
+		case nameFontOpenPattern.MatchString(candidate):
+			if m := nameFontOpenPattern.FindStringSubmatch(candidate); m != nil {
+				if color, ok := normalizeSafeColor(nameAttrValue(m[1], "color")); ok {
 					out.WriteString(`<font color="` + color + `">`)
 					stack = append(stack, "font")
 				}
-			} else {
-				out.WriteString(renderNameText(candidate))
 			}
+		default:
+			out.WriteString(renderNameText(candidate))
 		}
 		rest = rest[loc[1]:]
 	}
@@ -130,18 +132,18 @@ func nameAttrValue(attrs, want string) string {
 	return ""
 }
 
-// nameStyleColor は style 属性値を単一の色宣言として検証し
+// extractSafeStyleColor は style 属性値を単一の色宣言として検証し
 // （"color: <color>"、末尾セミコロンは任意で1つまで）、正規化
 // された色を返す。それ以外 — 余分なプロパティ、url()、
 // expression() — は拒否される。
-func nameStyleColor(style string) (string, bool) {
+func extractSafeStyleColor(style string) (string, bool) {
 	s := strings.TrimSpace(style)
 	s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
 	prop, value, found := strings.Cut(s, ":")
 	if !found || !strings.EqualFold(strings.TrimSpace(prop), "color") {
 		return "", false
 	}
-	return normalizeNameColor(value)
+	return normalizeSafeColor(value)
 }
 
 var (
@@ -151,11 +153,11 @@ var (
 	nameRGBAColorPattern  = regexp.MustCompile(`(?i)^rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(0|1|0?\.\d+)\s*\)$`)
 )
 
-// normalizeNameColor は CSS の色を検証し、安全な文字だけで
+// normalizeSafeColor は CSS の色を検証し、安全な文字だけで
 // 組み立てた正規形式で返す（16進数字、英字、数字、および
 // rgb()/rgba() の句読点）。そのため結果は属性値に埋め込んでも
 // 常に安全である。
-func normalizeNameColor(value string) (string, bool) {
+func normalizeSafeColor(value string) (string, bool) {
 	v := strings.TrimSpace(value)
 	switch {
 	case nameHexColorPattern.MatchString(v):

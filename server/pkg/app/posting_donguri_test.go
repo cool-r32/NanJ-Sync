@@ -13,13 +13,12 @@ import (
 )
 
 // posting_donguri_test.go が検証するのは、書き込みフォームのレスごとの
-// どんぐりチェックボックス（WishList 12）：出るのは警備員●設定済みの
-// 5ch スレだけで、初期状態はチェックあり、読んだ人の選択が
-// そのまま poster に届く仕様。UPLIFT チェックボックス
-// （WishList 08）と同型。
+// どんぐりチェックボックス：出るのは警備員●設定済みの 5ch スレだけで、
+// 初回既定はチェックなし、読んだ人の選択がそのまま poster に届く仕様。
+// UPLIFT チェックボックスと同型。
 
 func TestPostFormDonguriCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
-	// 設定済み：チェックボックスが出て、デフォルトでチェックが入っている。
+	// 設定済み：チェックボックスが出て、初回既定はチェックなし。
 	poster := &stubPoster{donguriEnabled: true}
 	srv, _ := newPostingServer(t, poster)
 	rec := httptest.NewRecorder()
@@ -31,8 +30,8 @@ func TestPostFormDonguriCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
 	if !strings.Contains(body, `name="donguri"`) || !strings.Contains(body, "どんぐりで書き込む") {
 		t.Errorf("configured form should offer the donguri checkbox: %s", body)
 	}
-	if !strings.Contains(body, `name="donguri" value="1" checked`) {
-		t.Errorf("the checkbox should start checked: %s", body)
+	if strings.Contains(body, `name="donguri" value="1" checked`) {
+		t.Errorf("the checkbox should start unchecked by default: %s", body)
 	}
 
 	// 未設定：チェックボックスは出力されない。従来と同じ。

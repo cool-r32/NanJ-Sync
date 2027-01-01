@@ -97,7 +97,7 @@ func TestSignupEndToEndIPRestrictionAndAuth(t *testing.T) {
 	srv, sender := newMailEnabledServer(t)
 	h := srv.handler()
 
-	// 1. GET /signup に IP 記録の明示と固定 light テーマ・ボタン文言があること。
+	// 1. GET /signup（未同意）は重要事項全文と同意ボタンのみを出し、入力欄は出さない。
 	getReq := httptest.NewRequest(http.MethodGet, "http://example.local/signup", nil)
 	getRec := httptest.NewRecorder()
 	h.ServeHTTP(getRec, getReq)
@@ -107,23 +107,70 @@ func TestSignupEndToEndIPRestrictionAndAuth(t *testing.T) {
 	getBody := getRec.Body.String()
 	for _, want := range []string{
 		`data-theme="light"`,
-		`招待コードの発行にあたり、IP アドレスを記録しとるで`,
-		`コードを送るで`,
+		`【重要事項（登録前に必ず読んでや）】`,
+		`重要事項に同意して進むで`,
+		`/signup?agreed=1`,
 	} {
 		if !strings.Contains(getBody, want) {
 			t.Errorf("GET /signup missing %q", want)
 		}
 	}
+	if strings.Contains(getBody, `name="username"`) || strings.Contains(getBody, `name="email"`) {
+		t.Errorf("GET /signup before agreement must not render input fields")
+	}
 	if strings.Contains(getBody, `class="tabbar"`) || strings.Contains(getBody, `class="app-header"`) {
 		t.Errorf("GET /signup must not render tabbar or app-header")
 	}
 
-	// 2. POST /signup 成功 → クエリなしの /signup/verify へ 303 リダイレクト、メール送信。
-	const reqIP = "192.0.2.50:43210"
-	postForm := url.Values{
+	// 1b. GET /signup?agreed=1 で案内文・使用可能文字・IP 記録明示と入力フォームが表示される。
+	agreedReq := httptest.NewRequest(http.MethodGet, "http://example.local/signup?agreed=1", nil)
+	agreedRec := httptest.NewRecorder()
+	h.ServeHTTP(agreedRec, agreedReq)
+	if agreedRec.Code != http.StatusOK {
+		t.Fatalf("GET /signup?agreed=1 = %d, want 200", agreedRec.Code)
+	}
+	agreedBody := agreedRec.Body.String()
+	for _, want := range []string{
+		`ユーザー名とメールアドレスは別物やで`,
+		`メールアドレスではログインできへんで`,
+		`ユーザー名に使える文字:`,
+		`パスワードに使える文字:`,
+		`name="agreed_terms" value="1"`,
+		`招待コードの発行にあたり、IP アドレスを記録しとるで`,
+		`コードを送るで`,
+		`重要事項をもう一度見るで`,
+	} {
+		if !strings.Contains(agreedBody, want) {
+			t.Errorf("GET /signup?agreed=1 missing %q", want)
+		}
+	}
+
+	// 1c. 未同意の直接 POST /signup は 400 で拒否し、重要事項画面へ戻す。
+	unagreedForm := url.Values{
 		"csrf":     {"tok"},
 		"username": {"newuser"},
 		"email":    {"NewUser@Example.COM"},
+	}
+	unagreedReq := httptest.NewRequest(http.MethodPost, "http://example.local/signup", strings.NewReader(unagreedForm.Encode()))
+	unagreedReq.RemoteAddr = "192.0.2.50:43210"
+	unagreedReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	unagreedReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
+	unagreedRec := httptest.NewRecorder()
+	h.ServeHTTP(unagreedRec, unagreedReq)
+	if unagreedRec.Code != http.StatusBadRequest || !strings.Contains(unagreedRec.Body.String(), errMsgTermsRequired) {
+		t.Fatalf("unagreed POST /signup = %d body missing %q", unagreedRec.Code, errMsgTermsRequired)
+	}
+	if len(sender.Messages()) != 0 {
+		t.Fatalf("unagreed POST /signup must not send mail")
+	}
+
+	// 2. POST /signup（agreed_terms=1）成功 → クエリなしの /signup/verify へ 303 リダイレクト、メール送信。
+	const reqIP = "192.0.2.50:43210"
+	postForm := url.Values{
+		"csrf":         {"tok"},
+		"agreed_terms": {"1"},
+		"username":     {"newuser"},
+		"email":        {"NewUser@Example.COM"},
 	}
 	postReq := httptest.NewRequest(http.MethodPost, "http://example.local/signup", strings.NewReader(postForm.Encode()))
 	postReq.RemoteAddr = reqIP
@@ -198,12 +245,14 @@ func TestSignupEndToEndIPRestrictionAndAuth(t *testing.T) {
 	okVerifyReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 	okVerifyRec := httptest.NewRecorder()
 	h.ServeHTTP(okVerifyRec, okVerifyReq)
-	if okVerifyRec.Code != http.StatusOK || !strings.Contains(okVerifyRec.Body.String(), `パスワードを作るで`) {
+	if okVerifyRec.Code != http.StatusOK || !strings.Contains(okVerifyRec.Body.String(), `パスワードを作るで`) ||
+		!strings.Contains(okVerifyRec.Body.String(), `data-pw-meter`) {
 		t.Fatalf("valid code verify = %d body=%s", okVerifyRec.Code, okVerifyRec.Body.String())
 	}
 
-	// 6. パスワード不一致はエラー、異なる IP からの POST /signup/password は /signup/verify へ戻される。
-	otherPwForm := url.Values{"csrf": {"tok"}, "username": {"newuser"}, "email": {"newuser@example.com"}, "password": {"secret-pw"}, "password_confirm": {"secret-pw"}}
+	// 6. パスワード不一致・弱いパスワード・漏洩パスワードはエラー、異なる IP からの POST /signup/password は /signup/verify へ戻される。
+	const strongPW = "K9#mP2$vL7@q"
+	otherPwForm := url.Values{"csrf": {"tok"}, "username": {"newuser"}, "email": {"newuser@example.com"}, "password": {strongPW}, "password_confirm": {strongPW}}
 	otherPwReq := httptest.NewRequest(http.MethodPost, "http://example.local/signup/password", strings.NewReader(otherPwForm.Encode()))
 	otherPwReq.RemoteAddr = "198.51.100.88:12345"
 	otherPwReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -214,7 +263,7 @@ func TestSignupEndToEndIPRestrictionAndAuth(t *testing.T) {
 		t.Fatalf("other IP POST /signup/password = %d Location=%q, want 303 /signup/verify", otherPwRec.Code, otherPwRec.Header().Get("Location"))
 	}
 
-	mismatchForm := url.Values{"csrf": {"tok"}, "username": {"newuser"}, "email": {"newuser@example.com"}, "password": {"pw1"}, "password_confirm": {"pw2"}}
+	mismatchForm := url.Values{"csrf": {"tok"}, "username": {"newuser"}, "email": {"newuser@example.com"}, "password": {strongPW}, "password_confirm": {"other-pw"}}
 	mismatchReq := httptest.NewRequest(http.MethodPost, "http://example.local/signup/password", strings.NewReader(mismatchForm.Encode()))
 	mismatchReq.RemoteAddr = reqIP
 	mismatchReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -225,8 +274,21 @@ func TestSignupEndToEndIPRestrictionAndAuth(t *testing.T) {
 		t.Fatalf("mismatch password = %d body=%s", mismatchRec.Code, mismatchRec.Body.String())
 	}
 
+	for _, badPW := range []string{"secret-pw", "Password123!", "Qwerty123456!", "KmPvLqXr2948", "K9#mP2$ vL7@q"} {
+		badForm := url.Values{"csrf": {"tok"}, "username": {"newuser"}, "email": {"newuser@example.com"}, "password": {badPW}, "password_confirm": {badPW}}
+		badReq := httptest.NewRequest(http.MethodPost, "http://example.local/signup/password", strings.NewReader(badForm.Encode()))
+		badReq.RemoteAddr = reqIP
+		badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		badReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
+		badRec := httptest.NewRecorder()
+		h.ServeHTTP(badRec, badReq)
+		if badRec.Code != http.StatusBadRequest {
+			t.Errorf("weak/breached signup password %q = %d, want 400", badPW, badRec.Code)
+		}
+	}
+
 	// 7. 正常完了：ユーザー作成・自動ログインなし・フォームログインと同期 API の両方が通る・メールではログイン不可。
-	okPwForm := url.Values{"csrf": {"tok"}, "username": {"newuser"}, "email": {"newuser@example.com"}, "password": {"secret-pw"}, "password_confirm": {"secret-pw"}}
+	okPwForm := url.Values{"csrf": {"tok"}, "username": {"newuser"}, "email": {"newuser@example.com"}, "password": {strongPW}, "password_confirm": {strongPW}}
 	okPwReq := httptest.NewRequest(http.MethodPost, "http://example.local/signup/password", strings.NewReader(okPwForm.Encode()))
 	okPwReq.RemoteAddr = reqIP
 	okPwReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -254,12 +316,12 @@ func TestSignupEndToEndIPRestrictionAndAuth(t *testing.T) {
 	}
 
 	// フォームログイン成功（一般ユーザー扱い）。
-	sess := loginSessionCookie(t, srv, "newuser", "secret-pw")
+	sess := loginSessionCookie(t, srv, "newuser", strongPW)
 	if sess == nil {
 		t.Fatal("newuser form login failed")
 	}
 	// メールアドレスではログイン不可。
-	mailLoginForm := url.Values{"username": {"newuser@example.com"}, "password": {"secret-pw"}, "csrf": {"tok"}, "next": {"/"}}
+	mailLoginForm := url.Values{"username": {"newuser@example.com"}, "password": {strongPW}, "csrf": {"tok"}, "next": {"/"}}
 	mailLoginReq := httptest.NewRequest(http.MethodPost, "http://example.local/login", strings.NewReader(mailLoginForm.Encode()))
 	mailLoginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	mailLoginReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
@@ -269,7 +331,7 @@ func TestSignupEndToEndIPRestrictionAndAuth(t *testing.T) {
 		t.Fatalf("login with email = %d, want 401", mailLoginRec.Code)
 	}
 	// 同期 API Basic 認証成功。
-	syncReq := basicAuthedRequest(http.MethodPost, "/api/sync", "newuser", "secret-pw", nil)
+	syncReq := basicAuthedRequest(http.MethodPost, "/api/sync", "newuser", strongPW, nil)
 	syncRec := httptest.NewRecorder()
 	if u, ok := srv.authenticate(syncRec, syncReq); !ok || u != "newuser" {
 		t.Fatalf("Basic auth for newuser = (%q, %v), want (newuser, true)", u, ok)
@@ -292,7 +354,7 @@ func TestSignupValidationRateLimitAndLoggedInRedirect(t *testing.T) {
 
 	// 予約語・既存 DB ユーザー・環境変数アカウントと重なる名前はコード送信せず弾く。
 	for _, badUser := range []string{"admin", "Admin", "CUSTOM_RESERVED", "Alice", "Bob", "User", "日本語"} {
-		form := url.Values{"csrf": {"tok"}, "username": {badUser}, "email": {"ok@example.com"}}
+		form := url.Values{"csrf": {"tok"}, "agreed_terms": {"1"}, "username": {badUser}, "email": {"ok@example.com"}}
 		req := httptest.NewRequest(http.MethodPost, "http://example.local/signup", strings.NewReader(form.Encode()))
 		req.RemoteAddr = "192.0.2.10:1111"
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -311,7 +373,7 @@ func TestSignupValidationRateLimitAndLoggedInRedirect(t *testing.T) {
 	if err := srv.store.CreateUserWithEmail(context.Background(), "dave", "dave-pw", "dave@example.com"); err != nil {
 		t.Fatalf("CreateUserWithEmail: %v", err)
 	}
-	dupEmailForm := url.Values{"csrf": {"tok"}, "username": {"erin"}, "email": {"DAVE@example.com"}}
+	dupEmailForm := url.Values{"csrf": {"tok"}, "agreed_terms": {"1"}, "username": {"erin"}, "email": {"DAVE@example.com"}}
 	dupReq := httptest.NewRequest(http.MethodPost, "http://example.local/signup", strings.NewReader(dupEmailForm.Encode()))
 	dupReq.RemoteAddr = "192.0.2.11:1111"
 	dupReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -327,7 +389,7 @@ func TestSignupValidationRateLimitAndLoggedInRedirect(t *testing.T) {
 	rateSrv.SetMailSender(&recordingMailSender{})
 	rh := rateSrv.handler()
 	for i := 0; i < authFailMaxPerWindow; i++ {
-		form := url.Values{"csrf": {"tok"}, "username": {"bad name"}, "email": {"x@example.com"}}
+		form := url.Values{"csrf": {"tok"}, "agreed_terms": {"1"}, "username": {"bad name"}, "email": {"x@example.com"}}
 		req := httptest.NewRequest(http.MethodPost, "http://example.local/signup", strings.NewReader(form.Encode()))
 		req.RemoteAddr = "[2001:db8:aaaa:bbbb::1]:1234"
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -338,7 +400,7 @@ func TestSignupValidationRateLimitAndLoggedInRedirect(t *testing.T) {
 			t.Fatalf("attempt %d = %d, want 400", i+1, rec.Code)
 		}
 	}
-	form := url.Values{"csrf": {"tok"}, "username": {"validnew"}, "email": {"validnew@example.com"}}
+	form := url.Values{"csrf": {"tok"}, "agreed_terms": {"1"}, "username": {"validnew"}, "email": {"validnew@example.com"}}
 	req := httptest.NewRequest(http.MethodPost, "http://example.local/signup", strings.NewReader(form.Encode()))
 	req.RemoteAddr = "[2001:db8:aaaa:bbbb::99]:5678"
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -347,5 +409,106 @@ func TestSignupValidationRateLimitAndLoggedInRedirect(t *testing.T) {
 	rh.ServeHTTP(rec, req)
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("over-limit POST /signup = %d, want 429", rec.Code)
+	}
+}
+
+func TestSignupCapacityLimitAndReopen(t *testing.T) {
+	srv, sender := newMailEnabledServer(t)
+	h := srv.handler()
+	ctx := context.Background()
+
+	// multiUserServer には DB ユーザー alice (1人) と .env 管理者 user/bob (除外対象) がいる。
+	// あと 8 人足して計 9 人にする。
+	for i := 2; i <= 9; i++ {
+		name := "filler" + string(rune('0'+i))
+		if err := srv.store.CreateUser(ctx, name, "K9#mP2$vL7@q", false); err != nil {
+			t.Fatalf("CreateUser(%s): %v", name, err)
+		}
+	}
+
+	// 9 人時点ではサインアップ受付中。
+	get9 := httptest.NewRequest(http.MethodGet, "http://example.local/signup", nil)
+	rec9 := httptest.NewRecorder()
+	h.ServeHTTP(rec9, get9)
+	if rec9.Code != http.StatusOK || strings.Contains(rec9.Body.String(), errMsgUserLimitFull) {
+		t.Fatalf("9 users GET /signup = %d body=%s", rec9.Code, rec9.Body.String())
+	}
+
+	// 10 人目の確認コードを発行・検証しておく（同時完了レーステスト用にも使う）。
+	code10, err := srv.store.IssueEmailCode(ctx, "ten@example.com", "user10", "signup", "192.0.2.100")
+	if err != nil {
+		t.Fatalf("IssueEmailCode 10: %v", err)
+	}
+	if _, err := srv.store.VerifyEmailCode(ctx, "ten@example.com", "signup", code10); err != nil {
+		t.Fatalf("VerifyEmailCode 10: %v", err)
+	}
+
+	// 10 人目を追加して満員にする。
+	if err := srv.store.CreateUser(ctx, "tenth", "K9#mP2$vL7@q", false); err != nil {
+		t.Fatalf("CreateUser(tenth): %v", err)
+	}
+
+	// 満員時は GET /signup（?agreed=1 有無問わず）が「満員やで。」のみ表示する。
+	for _, target := range []string{"/signup", "/signup?agreed=1"} {
+		req := httptest.NewRequest(http.MethodGet, "http://example.local"+target, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), errMsgUserLimitFull) {
+			t.Errorf("full GET %s = %d body missing %q", target, rec.Code, errMsgUserLimitFull)
+		}
+		if strings.Contains(rec.Body.String(), `name="username"`) || strings.Contains(rec.Body.String(), `重要事項`) {
+			t.Errorf("full GET %s must hide terms and form", target)
+		}
+	}
+
+	// 満員時の POST /signup は 409 でメール送信なし。
+	fullForm := url.Values{"csrf": {"tok"}, "agreed_terms": {"1"}, "username": {"eleventh"}, "email": {"eleven@example.com"}}
+	fullReq := httptest.NewRequest(http.MethodPost, "http://example.local/signup", strings.NewReader(fullForm.Encode()))
+	fullReq.RemoteAddr = "192.0.2.101:1234"
+	fullReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	fullReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
+	fullRec := httptest.NewRecorder()
+	h.ServeHTTP(fullRec, fullReq)
+	if fullRec.Code != http.StatusConflict || !strings.Contains(fullRec.Body.String(), errMsgUserLimitFull) {
+		t.Fatalf("full POST /signup = %d body=%s", fullRec.Code, fullRec.Body.String())
+	}
+	if len(sender.Messages()) != 0 {
+		t.Fatalf("full POST /signup must not send mail")
+	}
+
+	// 満員時に検証済みコードで POST /signup/password しても 409 で弾かれる。
+	pwForm := url.Values{"csrf": {"tok"}, "username": {"user10"}, "email": {"ten@example.com"}, "password": {"K9#mP2$vL7@q"}, "password_confirm": {"K9#mP2$vL7@q"}}
+	pwReq := httptest.NewRequest(http.MethodPost, "http://example.local/signup/password", strings.NewReader(pwForm.Encode()))
+	pwReq.RemoteAddr = "192.0.2.100:1234"
+	pwReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	pwReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
+	pwRec := httptest.NewRecorder()
+	h.ServeHTTP(pwRec, pwReq)
+	if pwRec.Code != http.StatusConflict || !strings.Contains(pwRec.Body.String(), errMsgUserLimitFull) {
+		t.Fatalf("full POST /signup/password = %d body=%s", pwRec.Code, pwRec.Body.String())
+	}
+
+	// 管理画面からの手動追加も 10 人上限で弾かれる。
+	adminForm := url.Values{"action": {"create"}, "username": {"manual11"}, "password": {"K9#mP2$vL7@q"}, "csrf": {"tok"}}
+	adminReq := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", adminForm)
+	adminReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
+	adminRec := httptest.NewRecorder()
+	srv.handleUsers(adminRec, adminReq)
+	if _, found, _ := srv.store.GetUser(ctx, "manual11"); found {
+		t.Fatalf("admin manual create bypassed 10-user cap")
+	}
+	if !strings.Contains(adminRec.Header().Get("Location"), url.QueryEscape(errMsgUserLimitAdmin)) {
+		t.Fatalf("admin cap redirect = %q, want containing %q", adminRec.Header().Get("Location"), errMsgUserLimitAdmin)
+	}
+
+	// 1 人減ると先着で再開する。
+	if err := srv.store.DeleteUser(ctx, "tenth"); err != nil {
+		t.Fatalf("DeleteUser(tenth): %v", err)
+	}
+	reopenReq := httptest.NewRequest(http.MethodGet, "http://example.local/signup", nil)
+	reopenRec := httptest.NewRecorder()
+	h.ServeHTTP(reopenRec, reopenReq)
+	if reopenRec.Code != http.StatusOK || strings.Contains(reopenRec.Body.String(), errMsgUserLimitFull) {
+		t.Fatalf("reopened GET /signup = %d body=%s", reopenRec.Code, reopenRec.Body.String())
 	}
 }

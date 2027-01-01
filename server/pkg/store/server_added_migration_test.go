@@ -2,9 +2,10 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"path/filepath"
 	"testing"
+
+	"github.com/ncruces/go-sqlite3/driver"
 )
 
 // 本番データベースは server_added 列導入前の形式である。
@@ -15,7 +16,7 @@ import (
 func TestServerAddedMigrationOnProductionShapedDB(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "prod-shaped.db")
 
-	raw, err := sql.Open("sqlite", path)
+	raw, err := driver.Open(path)
 	if err != nil {
 		t.Fatalf("open raw db: %v", err)
 	}

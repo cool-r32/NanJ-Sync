@@ -183,13 +183,17 @@ func (u *Uplift) ua() string {
 // session は現在のメンバーシップ SID を返す。存在しない場合やキャッシュが古くなっている場合は、まずログインする。ok は
 // 今まさに利用できるセッションがない場合に false を返す（ログインが失敗したか、試行がペーシングされている場合）。呼び出し側はその場合、メンバーシップセッションなしで投稿する（UPLIFT 以前と同一）。環境からの静的 SID はログインが不要であり、このプロバイダの視点では決して期限切れにならない。
 func (u *Uplift) session(ctx context.Context) (sid string, ok bool) {
+	return u.sessionWithLog(ctx, "post uplift: ログインに失敗したわ。メンバーシップセッションなしで投稿するで")
+}
+
+func (u *Uplift) sessionWithLog(ctx context.Context, failLog string) (sid string, ok bool) {
 	if !u.Enabled() {
 		return "", false
 	}
 	if u.staticSID != "" {
 		return u.staticSID, true
 	}
-	return u.acquire(ctx, nil, u.login, errUpliftBudgetOrCanceled, "post uplift: ログインに失敗したわ。メンバーシップセッションなしで投稿するで")
+	return u.acquire(ctx, nil, u.login, errUpliftBudgetOrCanceled, failLog)
 }
 
 // invalidate は拒否された SID (rejected) が現在キャッシュ中の SID と一致する

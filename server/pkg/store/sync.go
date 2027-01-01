@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"sort"
 	"strings"
@@ -103,13 +104,19 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, username string, req syncxm
 	type snapshotOut struct {
 		records []ThreadRecord
 		state   ClientState
+		syncNow time.Time
 	}
 	out, err := withWriteTxResult(s, ctx, func(tx *sql.Tx) (snapshotOut, error) {
-		records, state, txErr := s.replaceSnapshotTx(ctx, tx, username, req, dailyLimit, dirByID)
-		return snapshotOut{records: records, state: state}, txErr
+		records, state, syncNow, txErr := s.replaceSnapshotTx(ctx, tx, username, req, dailyLimit, dirByID)
+		return snapshotOut{records: records, state: state, syncNow: syncNow}, txErr
 	})
 	if err != nil {
 		return nil, ClientState{}, err
+	}
+	if err := s.recordSyncLog(ctx, username, req.ClientName, req.ClientVer, req.OS, out.state.SyncNumber, out.syncNow); err != nil {
+		// ユーザー DB の同期トランザクションは確定済みのため、同期ログ書き込み失敗で
+		// クライアントに再試行させず警告ログのみ残す。
+		log.Printf("警告: 同期ログの書き込みに失敗した (ユーザー %s, sync %d): %v", username, out.state.SyncNumber, err)
 	}
 	return out.records, out.state, nil
 }
@@ -141,47 +148,41 @@ func collectDirIDs(dirs []syncxml.RequestDir, parent string, dirByID map[string]
 	}
 }
 
-func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username string, req syncxml.Request, dailyLimit int64, dirByID map[string]string) ([]ThreadRecord, ClientState, error) {
+func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username string, req syncxml.Request, dailyLimit int64, dirByID map[string]string) ([]ThreadRecord, ClientState, time.Time, error) {
 	if req.SyncNumber < 0 || req.SyncNumber == math.MaxInt64 {
-		return nil, ClientState{}, ErrInvalidSyncNumber
+		return nil, ClientState{}, time.Time{}, ErrInvalidSyncNumber
 	}
 
-	clientState, err := loadOrCreateClient(ctx, tx, username, req.ClientID, req.SyncNumber, req.ClientName, req.ClientVer, req.OS, dailyLimit, nowFunc())
+	syncNow := nowFunc()
+	clientState, err := loadOrCreateClient(ctx, tx, username, req.ClientID, req.SyncNumber, req.ClientName, req.ClientVer, req.OS, dailyLimit, syncNow)
 	if err != nil {
-		return nil, ClientState{}, err
-	}
-
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO sync_logs (username, client_name, client_version, os, sync_number, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, username, req.ClientName, req.ClientVer, req.OS, clientState.SyncNumber, nowFunc().UTC().Format(time.RFC3339Nano)); err != nil {
-		return nil, ClientState{}, fmt.Errorf("insert sync log: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM sync_logs
-		WHERE username = ?
-		  AND id NOT IN (
-			SELECT id FROM sync_logs
-			WHERE username = ?
-			ORDER BY created_at DESC, id DESC
-			LIMIT ?
-		  )
-	`, username, username, maxSyncLogsPerUser); err != nil {
-		return nil, ClientState{}, fmt.Errorf("prune sync logs: %w", err)
+		return nil, ClientState{}, time.Time{}, err
 	}
 
 	existing, err := loadExistingThreads(ctx, tx, username)
 	if err != nil {
-		return nil, ClientState{}, err
+		return nil, ClientState{}, time.Time{}, err
 	}
 	deleted, err := loadDeletedThreads(ctx, tx, username)
 	if err != nil {
-		return nil, ClientState{}, err
+		return nil, ClientState{}, time.Time{}, err
+	}
+	if _, err := s.saveSyncSnapshotTx(ctx, tx, username, snapshotCaptureInput{
+		Reason:        SnapshotReasonBeforeSync,
+		ClientName:    req.ClientName,
+		ClientVersion: req.ClientVer,
+		OS:            req.OS,
+		SyncNumber:    clientState.SyncNumber,
+		Threads:       existing,
+		Deleted:       deleted,
+		Now:           syncNow,
+	}); err != nil {
+		return nil, ClientState{}, time.Time{}, err
 	}
 
 	requestSyncNumber := req.SyncNumber
 	currentSyncNumber := clientState.SyncNumber
-	now := nowFunc().UTC().Format(time.RFC3339Nano)
+	now := syncNow.UTC().Format(time.RFC3339Nano)
 
 	recordsByURL := make(map[string]ThreadRecord, len(existing)+len(req.Entities.Threads))
 	deletedByURL := make(map[string]DeletedThreadRecord, len(deleted))
@@ -295,7 +296,7 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 
 	deletionEnabled, err := loadDeletionSyncEnabled(ctx, tx, username)
 	if err != nil {
-		return nil, ClientState{}, err
+		return nil, ClientState{}, time.Time{}, err
 	}
 	// 削除解釈はオプトイン (設定 deletion_sync_enabled、
 	// デフォルトは OFF) かつガード付きである。ChMate は差分を送るため、
@@ -355,7 +356,7 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM threads WHERE username = ?`, username); err != nil {
-		return nil, ClientState{}, fmt.Errorf("clear snapshot: %w", err)
+		return nil, ClientState{}, time.Time{}, fmt.Errorf("clear snapshot: %w", err)
 	}
 
 	stmt, err := tx.PrepareContext(ctx, `
@@ -363,7 +364,7 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
-		return nil, ClientState{}, fmt.Errorf("prepare insert thread: %w", err)
+		return nil, ClientState{}, time.Time{}, fmt.Errorf("prepare insert thread: %w", err)
 	}
 	defer stmt.Close()
 
@@ -373,12 +374,12 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 			recordUpdatedAt = now
 		}
 		if _, err := stmt.ExecContext(ctx, username, record.URL, record.Title, record.Dir, record.Folder, boolToInt64(record.Archived), record.Read, record.Now, record.Count, record.RT, record.PT, record.Sync, recordUpdatedAt, boolToInt64(record.ServerAdded)); err != nil {
-			return nil, ClientState{}, fmt.Errorf("insert thread: %w", err)
+			return nil, ClientState{}, time.Time{}, fmt.Errorf("insert thread: %w", err)
 		}
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM deleted_threads WHERE username = ?`, username); err != nil {
-		return nil, ClientState{}, fmt.Errorf("clear deleted threads: %w", err)
+		return nil, ClientState{}, time.Time{}, fmt.Errorf("clear deleted threads: %w", err)
 	}
 
 	deletedStmt, err := tx.PrepareContext(ctx, `
@@ -386,7 +387,7 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
-		return nil, ClientState{}, fmt.Errorf("prepare insert deleted thread: %w", err)
+		return nil, ClientState{}, time.Time{}, fmt.Errorf("prepare insert deleted thread: %w", err)
 	}
 	defer deletedStmt.Close()
 
@@ -396,12 +397,12 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 			recUpdatedAt = now
 		}
 		if _, err := deletedStmt.ExecContext(ctx, username, record.URL, record.Sync, recUpdatedAt, record.Title, record.Dir, record.Folder, boolToInt64(record.Archived), record.Read, record.Now, record.Count); err != nil {
-			return nil, ClientState{}, fmt.Errorf("insert deleted thread: %w", err)
+			return nil, ClientState{}, time.Time{}, fmt.Errorf("insert deleted thread: %w", err)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, ClientState{}, fmt.Errorf("commit tx: %w", err)
+		return nil, ClientState{}, time.Time{}, fmt.Errorf("commit tx: %w", err)
 	}
 
 	sort.Slice(records, func(i int, j int) bool {
@@ -411,7 +412,7 @@ func (s *Store) replaceSnapshotTx(ctx context.Context, tx *sql.Tx, username stri
 		return records[i].Dir < records[j].Dir
 	})
 
-	return records, clientState, nil
+	return records, clientState, syncNow, nil
 }
 
 func loadOrCreateClient(ctx context.Context, tx *sql.Tx, username string, requestedClientID int64, requestedSyncNumber int64, clientName, clientVer, osStr string, dailyLimit int64, now time.Time) (ClientState, error) {
@@ -505,31 +506,87 @@ func (s *Store) GetClientInfo(ctx context.Context, username string) (ClientInfo,
 	return info, nil
 }
 
-func (s *Store) GetRecentSyncLogs(ctx context.Context, username string, limit int) ([]SyncLog, error) {
-	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
-		return s.db.QueryContext(ctx, `
-			SELECT client_name, client_version, os, sync_number, created_at
-			FROM sync_logs
-			WHERE username = ?
-			ORDER BY created_at DESC
-			LIMIT ?
-		`, username, limit)
+func (s *Store) recordSyncLog(ctx context.Context, username, clientName, clientVer, osStr string, syncNumber int64, now time.Time) error {
+	day := dayForTime(now)
+	nowStr := now.UTC().Format(time.RFC3339Nano)
+	nowNs := now.UnixNano()
+	// 日付跨ぎ直後に前日分の同期ログが到着しても、当日 WAL 接続を閉じたり
+	// 前日ファイルを WAL モードで開き直したりしない。
+	wal := day == dayForTime(nowFunc())
+
+	return s.readPool.withWriteDB(ctx, day, wal, func(db *sql.DB) error {
+		if _, err := retryOnLocked(ctx, func() (sql.Result, error) {
+			return db.ExecContext(ctx, `
+				INSERT INTO sync_logs (username, client_name, client_version, os, sync_number, created_at, created_ns)
+				VALUES (?, ?, ?, ?, ?, ?, ?)
+			`, username, clientName, clientVer, osStr, syncNumber, nowStr, nowNs)
+		}); err != nil {
+			return fmt.Errorf("insert sync log: %w", err)
+		}
+		if _, err := retryOnLocked(ctx, func() (sql.Result, error) {
+			return db.ExecContext(ctx, `
+				DELETE FROM sync_logs
+				WHERE username = ?
+				  AND id NOT IN (
+					SELECT id FROM sync_logs
+					WHERE username = ?
+					ORDER BY created_ns DESC, id DESC
+					LIMIT ?
+				  )
+			`, username, username, maxSyncLogsPerUser)
+		}); err != nil {
+			return fmt.Errorf("prune sync logs: %w", err)
+		}
+		return nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("query sync logs: %w", err)
+}
+
+func (s *Store) GetRecentSyncLogs(ctx context.Context, username string, limit int) ([]SyncLog, error) {
+	if limit <= 0 {
+		return nil, nil
 	}
-	defer rows.Close()
+	if limit > maxSyncLogsPerUser {
+		limit = maxSyncLogsPerUser
+	}
+	days, err := s.readPool.listDaysDesc()
+	if err != nil {
+		return nil, fmt.Errorf("list read dbs: %w", err)
+	}
 
 	var logs []SyncLog
-	for rows.Next() {
-		var log SyncLog
-		if err := rows.Scan(&log.ClientName, &log.ClientVersion, &log.OS, &log.SyncNumber, &log.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan sync log: %w", err)
+	for _, day := range days {
+		remain := limit - len(logs)
+		if remain <= 0 {
+			break
 		}
-		logs = append(logs, log)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate sync logs: %w", err)
+		if _, err := s.readPool.withExistingReadDB(ctx, day, func(db *sql.DB) error {
+			rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
+				return db.QueryContext(ctx, `
+					SELECT client_name, client_version, os, sync_number, created_at
+					FROM sync_logs
+					WHERE username = ?
+					ORDER BY created_ns DESC, id DESC
+					LIMIT ?
+				`, username, remain)
+			})
+			if err != nil {
+				return fmt.Errorf("query sync logs (%s): %w", day, err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var entry SyncLog
+				if err := rows.Scan(&entry.ClientName, &entry.ClientVersion, &entry.OS, &entry.SyncNumber, &entry.CreatedAt); err != nil {
+					return fmt.Errorf("scan sync log (%s): %w", day, err)
+				}
+				logs = append(logs, entry)
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("iterate sync logs (%s): %w", day, err)
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
 	}
 	return logs, nil
 }

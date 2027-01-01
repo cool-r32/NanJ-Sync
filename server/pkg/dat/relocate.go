@@ -430,6 +430,33 @@ func (f *Fetcher) menuBoardSet(ctx context.Context, configuredRaw string) map[st
 	return set
 }
 
+// cachedMenuBoardSet は f.menus の既存キャッシュのみを参照して板キー集合を返す。
+// 外部 HTTP 通信および lastUsedAt の更新は行わない。
+func (f *Fetcher) cachedMenuBoardSet(configuredRaw string) map[string]bool {
+	urls := f.menuURLs(configuredRaw)
+	f.moveMu.Lock()
+	defer f.moveMu.Unlock()
+	if len(f.menus) == 0 {
+		return nil
+	}
+	set := make(map[string]bool)
+	for _, u := range urls {
+		entry := f.menus[u]
+		if entry == nil || entry.boards == nil {
+			continue
+		}
+		for _, locs := range entry.boards {
+			for _, loc := range locs {
+				set[BoardKey(loc.Host, loc.Board)] = true
+			}
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	return set
+}
+
 // pickBoardHome は、その板名に対するメニューの候補ホームから、
 // loc の板が今どこにあるかを選ぶ。保存済みホスト自身の
 // 上にある候補（移転無し）か excludeHost の上にある候補

@@ -21,13 +21,16 @@ type adminPageData struct {
 	Message        string
 	Client         store.ClientInfo
 	SyncLogs       []store.SyncLog
-	FreshAvailable bool
-	Fresh          freshCheckStatus
-	ShowArchived   bool
-	UnreadOnly     bool
-	TotalUnread    int64
-	TabBar         template.HTML
+	FreshAvailable     bool
+	SearchEnabled      bool
+	Fresh              freshCheckStatus
+	ShowArchived       bool
+	UnreadOnly         bool
+	TotalUnread        int64
+	UnreadReplyThreads int
+	TabBar             template.HTML
 	FontStyle      template.HTML
+	ForkCredit     template.HTML
 	Theme          string
 	CSRFToken      string
 	AppHeader      template.HTML
@@ -46,7 +49,7 @@ func buildAdminPageTemplate() string {
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__THREAD_CARDS_SCRIPT__*/", threadCardsScript)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__ADMIN_NOTICE_JS__*/", autoDismissNoticeJS("admin-message", "fresh-result"))
-	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
+	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", "{{.ForkCredit}}")
 }
 
 // dirStarRank は Dir 文字列に符号化された ChMate のお気に入り
@@ -321,14 +324,17 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		Message:        r.URL.Query().Get("message"),
 		Client:         clientInfo,
 		SyncLogs:       syncLogs,
-		FreshAvailable: s.dat != nil,
-		Fresh:          fresh,
-		ShowArchived:   showArchived,
-		UnreadOnly:     unreadOnly,
-		TotalUnread:    displayTotalUnread,
-		TabBar:         tabBarHTML(tab, totalUnread(threads)),
+		FreshAvailable:     s.dat != nil,
+		SearchEnabled:      s.searchAvailable(),
+		Fresh:              fresh,
+		ShowArchived:       showArchived,
+		UnreadOnly:         unreadOnly,
+		TotalUnread:        displayTotalUnread,
+		UnreadReplyThreads: countUnreadReplyThreads(threads),
+		TabBar:             tabBarHTML(tab, totalUnread(threads)),
 		AppHeader:      s.appHeader(r),
 		FontStyle:      s.fontStyle(r.Context()),
+		ForkCredit:     s.forkCredit(),
 		Theme:          s.themeName(r.Context()),
 		CSRFToken:      csrfTokenFromContext(r),
 	}, "管理画面描けんかったわ")

@@ -127,13 +127,34 @@ func TestPasswordResetFlowNonEnumerationAndSessionRevocation(t *testing.T) {
 	}
 	sender.err = nil
 
+	// 弱いパスワード・漏洩パスワードは確認コード消費前に 400 で弾く。
+	for _, badPW := range []string{"new-carol-pw", "Password123!", "Qwerty123456!"} {
+		weakForm := url.Values{
+			"csrf":             {"tok"},
+			"email":            {"carol@example.com"},
+			"code":             {code},
+			"password":         {badPW},
+			"password_confirm": {badPW},
+		}
+		weakReq := httptest.NewRequest(http.MethodPost, "http://example.local/password-reset/complete", strings.NewReader(weakForm.Encode()))
+		weakReq.RemoteAddr = "198.51.100.200:2222"
+		weakReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		weakReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
+		weakRec := httptest.NewRecorder()
+		h.ServeHTTP(weakRec, weakReq)
+		if weakRec.Code != http.StatusBadRequest {
+			t.Errorf("weak/breached reset password %q = %d, want 400", badPW, weakRec.Code)
+		}
+	}
+
 	// 別 IP からでも再設定を完了できること（IP 制限なし）。
+	const newStrongPW = "C9#rL2$mP7@v"
 	completeForm := url.Values{
 		"csrf":             {"tok"},
 		"email":            {"carol@example.com"},
 		"code":             {code},
-		"password":         {"new-carol-pw"},
-		"password_confirm": {"new-carol-pw"},
+		"password":         {newStrongPW},
+		"password_confirm": {newStrongPW},
 	}
 	compReq := httptest.NewRequest(http.MethodPost, "http://example.local/password-reset/complete", strings.NewReader(completeForm.Encode()))
 	compReq.RemoteAddr = "198.51.100.200:2222"
@@ -153,7 +174,7 @@ func TestPasswordResetFlowNonEnumerationAndSessionRevocation(t *testing.T) {
 	if checkOldRec.Code != http.StatusUnauthorized {
 		t.Fatalf("old session survived password reset: code=%d", checkOldRec.Code)
 	}
-	if loginSessionCookie(t, srv, "carol", "new-carol-pw") == nil {
+	if loginSessionCookie(t, srv, "carol", newStrongPW) == nil {
 		t.Fatal("new password login failed")
 	}
 	// 使用済みコードは再利用不可。

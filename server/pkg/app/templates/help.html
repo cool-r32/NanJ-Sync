@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="{{.Theme}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>なんJ Sync — ヘルプやで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
+  {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1d1a17;
+      --muted: #6b6258;
+      --line: rgba(77, 57, 36, 0.14);
+      --accent: #0f766e;
+      --accent-strong: #115e59;
+      --danger: #b42318;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding-bottom: 88px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif;
+      color: var(--ink);
+      background: #fbf6ee;
+    }
+
+    .panel {
+      border: 1px solid var(--line);
+      padding: 18px;
+      margin-top: 14px;
+    }
+    .panel h2 {
+      margin: 0 0 8px;
+      font-size: 1.1rem;
+    }
+    .panel p { margin: 8px 0; line-height: 1.7; }
+    .panel ul { margin: 8px 0; padding-left: 1.3em; line-height: 1.7; }
+    .panel li { margin: 4px 0; }
+    .toc {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      margin: 10px 0 4px;
+      font-size: 0.95rem;
+    }
+    .toc a { color: var(--accent-strong); font-weight: 700; }
+    .warn { color: var(--danger); font-weight: 700; }
+/*__APP_HEADER_CSS__*//*__TAB_BAR_CSS__*/  </style>
+</head>
+<body>
+  {{.AppHeader}}
+  <main class="shell">
+    <nav class="links"><a href="/" onclick="if (history.length > 1) { history.back(); return false; }">← 戻る</a></nav>
+    <h1>ヘルプやで</h1>
+    <p class="sub">このサーバーの機能の使い方やで。設定の変更は<a href="/settings">設定やで</a>のページからどうぞ。</p>
+    <nav class="toc">
+      <a href="#sync">同期のはなし</a>
+      <a href="#list">スレ一覧とカード</a>
+      <a href="#view">スレの見方</a>
+      <a href="#post">書き込み</a>
+      <a href="#search">保存ログ検索</a>
+      <a href="#history">履歴とゴミ箱</a>
+      <a href="#ng">NG とあぼーん</a>
+      <a href="#snapshot">スナップショット</a>
+      <a href="#next">次スレの自動登録</a>
+      <a href="#api">API パスワード</a>
+      <a href="#account">アカウント</a>
+      <a href="#display">表示の設定</a>
+      <a href="#limit">回数の上限</a>
+    </nav>
+
+    <section class="panel" id="sync">
+      <h2>同期のはなし</h2>
+      <p>お気に入りと既読位置を、スマホのブラウザ（ChMate / Siki）とこのサーバーで合わせるのが仕事やで。未読数は「総レス数 − 既読位置」で数えとる。</p>
+      <ul>
+        <li>ChMate の同期先 URL は、このサーバーの <strong>/api/sync</strong> やで。<span class="warn">間違えて /api/sync3 を入れるとお気に入りが消える</span>から気ぃつけてや。</li>
+        <li>Siki は <strong>/api/sync3</strong> でええ（Siki 用の入口が別にある）。</li>
+        <li>初めて同期した直後は、ChMate と Siki で未読数がズレることがある。それぞれのアプリでスレを一回開くと揃うで（仕様や）。</li>
+        <li>同期のたびに、直前の状態がスナップショットに自動で控えられる（「スナップショット」の節を見てや）。</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="list">
+      <h2>スレ一覧とカード</h2>
+      <ul>
+        <li>カードのボタンでフォルダ分けと星（お気に入りの中のお気に入り）ができるで。</li>
+        <li>新着チェックはボタン式や。押したときだけ各スレの新着を取りに行く（自動では回らへん）。</li>
+        <li>並び替えと絞り込みは一覧の上のバーから。DAT落ちしたスレの表示・非表示も切り替えられるで。</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="view">
+      <h2>スレの見方</h2>
+      <ul>
+        <li>レスはツリー表示もできるで。&gt;&gt;N をタップすると、そのレスがその場にポップアップで出る。</li>
+        <li>スレ内検索は表示中のスレの中だけを探す。サーバー全体の検索は「保存ログ検索」の節やで。</li>
+        <li>要約ボタンは、要約できる設定のサーバーでのみ出る。</li>
+        <li>既読は開いた分だけ進む。自分の書き込みに返信がついたスレは「返信あったスレやで」のページに集まるで。</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="post">
+      <h2>書き込み</h2>
+      {{if .PostUnavailable}}<p>このサーバーでは書き込み機能が無効になっとるから、ここからは書き込めへんで。</p>
+      {{else if not .PostAllowed}}<p>あんたのアカウントはまだ書き込み解禁されてへんから、このサーバーからは書き込めへんで。書き込みたいときは管理者に言うてや。</p>
+      {{else}}<ul>
+        <li>このサーバーから直接書き込めるで。書き込みには確認画面を挟む。一般ユーザー（DB ユーザー）が書き込むには、管理者による「書き込み解禁」が要るで（解禁前は投稿全般ができへん）。</li>
+        <li>UPLIFT や どんぐりの資格情報の扱いには、サーバー側（.env）に置く方式（.env アカウント用）と、ブラウザから毎回送って中継する方式（解禁された一般ユーザー用・サーバーには保存せえへん）がある。</li>
+        <li>UPLIFT／どんぐりのチェックは最初は両方 OFF や。前回どうしたかを覚える機能は .env アカウントだけが対象で、一般ユーザーは毎回 OFF から始まるで。</li>
+        <li>名前とメールは、スレ別・板別の既定値を覚えさせられる（書き込み画面で「覚える」を選んだときだけ保存される）。管理は設定ページから。</li>
+      </ul>
+      {{end}}
+    </section>
+
+    <section class="panel" id="search">
+      <h2>保存ログ検索</h2>
+      <ul>
+        <li>過去ログの本文を横断で検索できるで。キーワードは空白区切りの AND 検索。</li>
+        <li>対象はこのサーバーのキャッシュに残っとるスレだけや。WebUI で開いたスレや新着チェックしたスレがキャッシュに入る。<strong>キャッシュに無いスレはヒットせえへん</strong>から、「無い」と「キャッシュに無い」は区別できへんで。</li>
+        <li>NG に引っかかるレスは検索結果にも出えへん。</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="history">
+      <h2>履歴とゴミ箱</h2>
+      <ul>
+        <li>読んだスレ・書いたレスの履歴は「履歴」ページで見られるで。</li>
+        <li>ゴミ箱に入れたスレは「戻すで」で戻せる。「完全削除や」は完全削除で、戻せへんようになるから気ぃつけてや。</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="ng">
+      <h2>NG とあぼーん</h2>
+      <ul>
+        <li>NG ルールは 4 種類：言葉・ID・名前・ワッチョイ。引っかかったレスはあぼーん（非表示）になる。</li>
+        <li>連鎖あぼーんを ON にすると、NG レスに返信したレスも巻き添えで隠れる。ID 回数は、同じ ID が何回出たら自動で NG にするかの設定や。</li>
+        <li>ルールはテキストでまとめて取り込み・書き出しできる。1 行 1 件で、行頭に <code>word:</code> <code>id:</code> <code>name:</code> <code>watchoi:</code> のどれかを付ける（日本語の別名も使える）。</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="snapshot">
+      <h2>スナップショット</h2>
+      <ul>
+        <li>同期の直前と復元の直前に、お気に入りの状態が自動で控えられる。残るのは最新 30 件と、それより前は 1 日 1 件（30 日分・上限 60 件／5 MB）まで。</li>
+        <li>戻したいときは 設定 →「同期スナップショットやで」から復元するで。復元しても今の状態は「復元前」として控えられるから、やり直せる。</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="next">
+      <h2>次スレの自動登録</h2>
+      <ul>
+        <li>新着チェックのとき、DAT落ちしたお気に入りスレの次スレを板の中で探して、見つけたら自動でお気に入りに足すで（設定で OFF にもできる）。</li>
+        <li>探すのは新着チェックを押したときだけや。落ちた瞬間に探しには行かへん。</li>
+        <li>自分でゴミ箱に入れたスレや削除したスレが、自動で復活することはあらへん。</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="api">
+      <h2>API パスワード</h2>
+      <ul>
+        <li>同期専用の合言葉やで。ログイン用パスワードとは別にしとくと、スマホ側から漏れても WebUI まで乗っ取られへん。</li>
+        <li>発行は 設定 →「API 接続用パスワードやで」から。発行した時点で、同期は API パスワードでしかできなくなる。再発行すると前のものは即座に無効。取り消すとログイン用パスワードに戻る。</li>
+        <li>パスワードそのものが見られるのは発行した直後の一回だけやから、その場で端末に設定してや。</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="account">
+      <h2>アカウント</h2>
+      {{if .MailAccountEnabled}}<ul>
+        <li>メールアドレスの変更は、新しいアドレスに確認コードが届いてから確定する。</li>
+        <li>パスワードを忘れたら、ログイン画面の「パスワードを忘れた場合」から再設定できる（メールが使える場合）。</li>
+        <li>退会するとアカウントは消える。<strong>退会したユーザー名は二度と使われへん</strong>（別人の再登録もできへん）から、よう考えてからにしてや。</li>
+      </ul>
+      {{else}}<p>メールアドレス変更・退会・パスワード再設定は、メール送信の設定があるサーバーで、メールアドレスを登録しとる登録ユーザーだけが使えるで。</p>
+      {{end}}
+    </section>
+
+    <section class="panel" id="display">
+      <h2>表示の設定</h2>
+      <ul>
+        <li>テーマは ライト／ダーク／自動（端末に合わせる）／灰 の 4 種類。表示設定は端末ごとやのうて、アカウント全体で 1 つやで。</li>
+        <li>フォントサイズと、画像サムネイルの出し方も設定で変えられる。</li>
+      </ul>
+    </section>
+
+    <section class="panel" id="limit">
+      <h2>回数の上限</h2>
+      {{if .PublicMode}}<p>このサーバーでは、{{if ge .SyncDailyLimit 0}}同期は 1 日 {{.SyncDailyLimit}} 回まで（アカウント単位）、{{else}}同期の回数上限は無し、{{end}}解禁された一般ユーザーの書き込みは 1 日 {{.UnlockedPostLimit}} 件までやで。上限を超えたら日が変わるまで待ってや。</p>
+      {{else}}<p>サーバーの運用設定によっては、同期や書き込み解除に 1 日の回数上限が付くことがあるで。上限を超えたら日が変わるまで待ってや。</p>
+      {{end}}
+    </section>
+<!--__FORK_CREDIT_HTML__-->
+  </main>
+  {{.TabBar}}
+</body>
+</html>

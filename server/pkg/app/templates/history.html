@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — 履歴やで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
   {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
   <style>
     :root {
@@ -47,7 +50,7 @@
        .empty も同じく死にルール／ベースの規則と重なるため
        削除した（.empty はベースの F 規則に移した）。
        .row は padding・罫だけ残す。 */
-    .kind-switch { display: flex; gap: 8px; margin: 0 0 18px; }
+    .kind-switch { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
     /* 非選択側もボタン形にする（統一性レビュー F9）：一覧の
        ソートバー（B' 相当：入力欄色の地・本文色・罫）と形を
        揃える。地なし文字やと「押せる切替」に見えへんためや。
@@ -93,6 +96,8 @@
     <nav class="kind-switch">
       <a href="/history?kind=read"{{if eq .Kind "read"}} class="active" aria-current="page"{{end}}>読み込み履歴やん</a>
       <a href="/history?kind=post"{{if eq .Kind "post"}} class="active" aria-current="page"{{end}}>書き込み履歴やん</a>
+      <a href="/replies">返信あったスレやん</a>
+      {{if .SearchEnabled}}<a href="/search">保存ログ検索やん</a>{{end}}
     </nav>
     {{if .Rows}}
     <div class="rows">

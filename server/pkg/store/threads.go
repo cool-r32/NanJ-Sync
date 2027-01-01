@@ -69,6 +69,62 @@ type ThreadRecord struct {
 	// 証拠)。タイトルなしの送信では消えない。
 	// 内部の帳簿付け専用であり、同期応答に現れることはない。
 	ServerAdded bool
+	// ReplyNumbers は自分の確定済みレスへアンカーしている返信レス番号一覧（昇順）。
+	// thread_replies テーブルにのみ保持し、同期 API（ReplaceSnapshot）には現れない。
+	ReplyNumbers []int
+	// AutoAdded / NextThreadURL は thread_next_links から引く WebUI 表示用の補助値。
+	// 同期 API（ReplaceSnapshot）には現れない。
+	AutoAdded     bool
+	NextThreadURL string
+}
+
+// ShowAutoNextBadge は自動追加された次スレが未読（Read == 0）の間だけバッジを出すかを返す。
+func (r ThreadRecord) ShowAutoNextBadge() bool {
+	return r.AutoAdded && r.Read == 0
+}
+
+// UnreadReplyNumbers は既読位置 Read より後ろにある未読の返信レス番号を返す。
+func (r ThreadRecord) UnreadReplyNumbers() []int {
+	if len(r.ReplyNumbers) == 0 {
+		return nil
+	}
+	var out []int
+	for _, n := range r.ReplyNumbers {
+		if int64(n) > r.Read {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// UnreadReplies は既読位置 Read より後ろにある未読の返信件数を返す。
+func (r ThreadRecord) UnreadReplies() int {
+	count := 0
+	for _, n := range r.ReplyNumbers {
+		if int64(n) > r.Read {
+			count++
+		}
+	}
+	return count
+}
+
+// ReadReplyNumbers は既読位置 Read 以下の既読済み返信レス番号を返す。
+func (r ThreadRecord) ReadReplyNumbers() []int {
+	if len(r.ReplyNumbers) == 0 {
+		return nil
+	}
+	var out []int
+	for _, n := range r.ReplyNumbers {
+		if int64(n) <= r.Read {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// HasAnyReplies は既読・未読を問わず検出済みの返信レスが存在するかを返す。
+func (r ThreadRecord) HasAnyReplies() bool {
+	return len(r.ReplyNumbers) > 0
 }
 
 // Unread はこのスレの投稿のうち何件まだ読まれていないかを返す:
@@ -117,14 +173,20 @@ func scanThreadRow(sc rowScanner) (ThreadRecord, error) {
 	var record ThreadRecord
 	var serverAdded int64
 	var archived int64
+	var replyRes string
+	var nextURL string
+	var autoAdded int64
 	if err := sc.Scan(
 		&record.URL, &record.Title, &record.Dir, &record.Folder, &archived,
-		&record.Read, &record.Now, &record.Count, &record.Sync, &record.UpdatedAt, &serverAdded,
+		&record.Read, &record.Now, &record.Count, &record.Sync, &record.UpdatedAt, &serverAdded, &replyRes, &nextURL, &autoAdded,
 	); err != nil {
 		return ThreadRecord{}, err
 	}
 	record.Archived = archived != 0
 	record.ServerAdded = serverAdded != 0
+	record.ReplyNumbers = parseReplyNumbers(replyRes)
+	record.NextThreadURL = nextURL
+	record.AutoAdded = autoAdded != 0
 	return record, nil
 }
 
@@ -144,10 +206,15 @@ func scanDeletedThreadRow(sc rowScanner) (DeletedThreadRecord, error) {
 func (s *Store) ListThreads(ctx context.Context, username string) ([]ThreadRecord, error) {
 	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
 		return s.db.QueryContext(ctx, `
-			SELECT url, title, dir_name, folder, archived, read_value, now_value, count_value, modified_sync, updated_at, server_added
-			FROM threads
-			WHERE username = ?
-			ORDER BY updated_at DESC, url
+			SELECT t.url, t.title, t.dir_name, t.folder, t.archived, t.read_value, t.now_value, t.count_value, t.modified_sync, t.updated_at, t.server_added,
+			       COALESCE(tr.reply_res, ''),
+			       COALESCE(tnl_src.next_url, ''),
+			       EXISTS(SELECT 1 FROM thread_next_links tnl_dst WHERE tnl_dst.username = t.username AND tnl_dst.next_url = t.url AND tnl_dst.auto_added = 1)
+			FROM threads t
+			LEFT JOIN thread_replies tr ON tr.username = t.username AND tr.url = t.url
+			LEFT JOIN thread_next_links tnl_src ON tnl_src.username = t.username AND tnl_src.source_url = t.url AND tnl_src.resolved = 1
+			WHERE t.username = ?
+			ORDER BY t.updated_at DESC, t.url
 		`, username)
 	})
 	if err != nil {
@@ -176,9 +243,14 @@ func (s *Store) GetThread(ctx context.Context, username, threadURL string) (Thre
 	err := retryOnLockedErr(ctx, func() error {
 		var scanErr error
 		record, scanErr = scanThreadRow(s.db.QueryRowContext(ctx, `
-			SELECT url, title, dir_name, folder, archived, read_value, now_value, count_value, modified_sync, updated_at, server_added
-			FROM threads
-			WHERE username = ? AND url = ?
+			SELECT t.url, t.title, t.dir_name, t.folder, t.archived, t.read_value, t.now_value, t.count_value, t.modified_sync, t.updated_at, t.server_added,
+			       COALESCE(tr.reply_res, ''),
+			       COALESCE(tnl_src.next_url, ''),
+			       EXISTS(SELECT 1 FROM thread_next_links tnl_dst WHERE tnl_dst.username = t.username AND tnl_dst.next_url = t.url AND tnl_dst.auto_added = 1)
+			FROM threads t
+			LEFT JOIN thread_replies tr ON tr.username = t.username AND tr.url = t.url
+			LEFT JOIN thread_next_links tnl_src ON tnl_src.username = t.username AND tnl_src.source_url = t.url AND tnl_src.resolved = 1
+			WHERE t.username = ? AND t.url = ?
 		`, username, threadURL))
 		return scanErr
 	})
@@ -702,21 +774,30 @@ func (s *Store) addThreadTx(ctx context.Context, tx *sql.Tx, username string, th
 
 // PurgeTrashedThread は墓石を永久に取り除く。
 func (s *Store) PurgeTrashedThread(ctx context.Context, username, threadURL string) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	threadURL = strings.TrimSpace(threadURL)
 	if threadURL == "" {
 		return false, nil
 	}
-	result, err := retryOnLocked(ctx, func() (sql.Result, error) {
-		return s.db.ExecContext(ctx, `DELETE FROM deleted_threads WHERE username = ? AND url = ?`, username, threadURL)
+	return withWriteTxResult(s, ctx, func(tx *sql.Tx) (bool, error) {
+		result, err := tx.ExecContext(ctx, `DELETE FROM deleted_threads WHERE username = ? AND url = ?`, username, threadURL)
+		if err != nil {
+			return false, fmt.Errorf("purge trashed thread: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return false, fmt.Errorf("purge rows affected: %w", err)
+		}
+		if affected > 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM thread_replies WHERE username = ? AND url = ?`, username, threadURL); err != nil {
+				return false, fmt.Errorf("purge thread replies: %w", err)
+			}
+			if err := deleteThreadPostDefaultByURLTx(ctx, tx, username, threadURL); err != nil {
+				return false, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return false, fmt.Errorf("commit purge tx: %w", err)
+		}
+		return affected > 0, nil
 	})
-	if err != nil {
-		return false, fmt.Errorf("purge trashed thread: %w", err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("purge rows affected: %w", err)
-	}
-	return affected > 0, nil
 }

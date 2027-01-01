@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 
 	"github.com/romtenma/monasync/pkg/store"
 )
@@ -17,11 +18,13 @@ import (
 // いずれかのスレ経由で /board?from= として遷移する) と、その板の
 // 保存済みスレ全体のお気に入り数/未読数を持つ。
 type boardIndexEntry struct {
-	Board   string
-	Host    string
-	From    string // この板の代表スレ URL
-	Threads int
-	Unread  int64
+	Board        string
+	Host         string
+	From         string // この板の代表スレ URL
+	Threads      int
+	Unread       int64
+	SearchTitles string // 絞り込み検索用にその板のお気に入りスレタイトルを改行で連結した文字列
+	searchTitles []string
 }
 
 // aggregateBoards はお気に入りリストを板ごとに集約する。
@@ -42,16 +45,26 @@ func aggregateBoards(threads []store.ThreadRecord) []boardIndexEntry {
 		if i, ok := index[key]; ok {
 			boards[i].Threads++
 			boards[i].Unread += thread.Unread()
+			if thread.Title != "" {
+				boards[i].searchTitles = append(boards[i].searchTitles, thread.Title)
+			}
 			continue
 		}
 		index[key] = len(boards)
-		boards = append(boards, boardIndexEntry{
+		entry := boardIndexEntry{
 			Board:   link.Board,
 			Host:    link.Host,
 			From:    thread.URL,
 			Threads: 1,
 			Unread:  thread.Unread(),
-		})
+		}
+		if thread.Title != "" {
+			entry.searchTitles = []string{thread.Title}
+		}
+		boards = append(boards, entry)
+	}
+	for i := range boards {
+		boards[i].SearchTitles = strings.Join(boards[i].searchTitles, "\n")
 	}
 	sort.Slice(boards, func(i, j int) bool {
 		if boards[i].Board != boards[j].Board {
@@ -63,11 +76,13 @@ func aggregateBoards(threads []store.ThreadRecord) []boardIndexEntry {
 }
 
 type boardsPageData struct {
-	Boards    []boardIndexEntry
-	TabBar    template.HTML
-	AppHeader template.HTML
-	FontStyle template.HTML
-	Theme     string
+	Boards     []boardIndexEntry
+	TabBar     template.HTML
+	AppHeader  template.HTML
+	FontStyle  template.HTML
+	ForkCredit template.HTML
+	Theme      string
+	PublicMode bool
 }
 
 //go:embed templates/boards.html
@@ -80,7 +95,7 @@ func buildBoardsPageTemplate() string {
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
-	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
+	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", "{{.ForkCredit}}")
 }
 
 // handleBoardsPage はお気に入りに出てくる板の一覧を出す
@@ -107,10 +122,12 @@ func (s *Server) handleBoardsPage(w http.ResponseWriter, r *http.Request) {
 	sortThreadsForDisplay(threads)
 
 	renderHTML(w, http.StatusOK, true, boardsPageTmpl, boardsPageData{
-		Boards:    aggregateBoards(threads),
-		TabBar:    tabBarHTML(tabBoards, totalUnread(threads)),
-		AppHeader: s.appHeader(r),
-		FontStyle: s.fontStyle(r.Context()),
-		Theme:     s.themeName(r.Context()),
+		Boards:     aggregateBoards(threads),
+		TabBar:     tabBarHTML(tabBoards, totalUnread(threads)),
+		AppHeader:  s.appHeader(r),
+		FontStyle:  s.fontStyle(r.Context()),
+		ForkCredit: s.forkCredit(),
+		Theme:      s.themeName(r.Context()),
+		PublicMode: s.cfg.PublicMode,
 	}, "板一覧画面描けんかったわ")
 }

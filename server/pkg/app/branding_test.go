@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/romtenma/monasync/pkg/config"
+	"github.com/romtenma/monasync/pkg/dat"
 )
 
 // WishList 01: WebUI は「なんJ Sync やで — MonaSync のフォークや」と名乗る。
@@ -88,6 +89,20 @@ func TestPagesCarrySync2chServerBranding(t *testing.T) {
 	if !strings.Contains(unread, "<title>なんJ Sync — 未読やで</title>") {
 		t.Errorf("unread page title not renamed")
 	}
+
+	srv.dat = headerTestDat{}
+	search := get("/search", srv.handleSearchPage)
+	for _, want := range []string{
+		"<title>なんJ Sync — 保存ログ検索やで</title>",
+		`<header class="app-header">`,
+		`<a class="app-header-brand" href="/">なんJ Sync`,
+		`href="https://github.com/romtenma/monasync"`,
+		`href="https://github.com/cool-r32/NanJ-Sync"`,
+	} {
+		if !strings.Contains(search, want) {
+			t.Errorf("search page missing %q", want)
+		}
+	}
 }
 
 // ヒーローの見出しは顔文字の途中で折れてはいけない。
@@ -143,5 +158,178 @@ func TestHeroTitleDoesNotBreakKaomoji(t *testing.T) {
 	}
 	if !strings.Contains(unread, ".hero") || !strings.Contains(unread, "display: block; margin-bottom: 20px;") {
 		t.Errorf("unread mode should stack the hero via the base .hero display:block rule")
+	}
+}
+
+func TestFooterWordingByPublicMode(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	check := func(publicMode bool, want, forbid string) {
+		t.Helper()
+		srv := New(config.Config{
+			User:       "user",
+			Password:   "pass",
+			DailyLimit: 30,
+			PublicMode: publicMode,
+		}, st)
+		srv.subject = stubSubjectFetcher{threads: []dat.SubjectThread{
+			{Key: "100", Title: "viewer thread", Count: 5},
+		}}
+		srv.menu = &stubMenuFetcher{sections: []dat.MenuSource{
+			{URL: "https://menu.example/bbsmenu.html", Categories: []dat.MenuCategory{
+				{Name: "テスト", Boards: []dat.MenuBoard{
+					{Name: "板", Location: dat.Location{Scheme: "https", Host: "example.com", Board: "board"}},
+				}},
+			}},
+		}}
+		seedViewerThread(t, srv)
+		pages := []struct {
+			name    string
+			path    string
+			handler http.HandlerFunc
+		}{
+			{"admin", "/", srv.handleAdminPage},
+			{"unread", "/?unread=1", srv.handleAdminPage},
+			{"board", "/board?from=" + viewerThreadURL, srv.handleBoardPage},
+			{"menu", "/boards/menu", srv.handleMenuPage},
+			{"settings", "/settings", srv.handleSettingsPage},
+			{"boards", "/boards", srv.handleBoardsPage},
+			{"trash", "/trash", srv.handleTrashPage},
+			{"history", "/history", srv.handleHistoryPage},
+			{"replies", "/replies", srv.handleRepliesPage},
+			{"search", "/search", srv.handleSearchPage},
+			{"snapshots", "/settings/snapshots", srv.handleSnapshotsPage},
+			{"api_password", "/settings/api-password", srv.handleAPIPassword},
+			{"users", "/settings/users", srv.handleUsers},
+		}
+		for _, tc := range pages {
+			if tc.name == "search" {
+				srv.dat = headerTestDat{}
+			}
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			attachDefaultSession(t, srv, req)
+			rec := httptest.NewRecorder()
+			tc.handler(rec, req)
+			if tc.name == "search" {
+				srv.dat = nil
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("publicMode=%v %s: status = %d, want 200", publicMode, tc.name, rec.Code)
+			}
+			body := rec.Body.String()
+			if !strings.Contains(body, want) {
+				t.Errorf("publicMode=%v %s: missing %q", publicMode, tc.name, want)
+			}
+			if strings.Contains(body, forbid) {
+				t.Errorf("publicMode=%v %s: must not contain %q", publicMode, tc.name, forbid)
+			}
+			if !strings.Contains(body, `· v`+Version+` · <a href="/about" style="color: var(--accent-strong); font-weight: 700;">このサイトについてやで</a></footer>`) {
+				t.Errorf("publicMode=%v %s: missing version footer", publicMode, tc.name)
+			}
+		}
+	}
+
+	check(false, `ソースは <a href="https://github.com/cool-r32/NanJ-Sync"`, `自分で立てるローカル版は`)
+	check(true, `自分で立てるローカル版は <a href="https://github.com/cool-r32/NanJ-Sync"`, `ソースは <a href="https://github.com/cool-r32/NanJ-Sync"`)
+}
+
+// WishList 67 (バッチ6): MONASYNC_PUBLIC_MODE が有効な場合に限り、
+// スレッド追加の導線（板ページ両モード・BBSメニュー・板一覧）に
+// machi.to と open2ch が取得できない旨の注意書きを表示し、
+// 非公開モードおよび他画面では一切表示しない。既存の公開モード切替
+// （フッター文言・ユーザー管理の .env 案内非表示）とも衝突しないことを確認する。
+func TestThreadAddPagesDisclaimerByPublicMode(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	const disclaimer = `<div class="sub">このサーバーからは machi.to と open2ch のスレは取れへんで</div>`
+	const disclaimerSubstr = "machi.to と open2ch のスレは取れへんで"
+
+	for _, publicMode := range []bool{false, true} {
+		srv := New(config.Config{
+			User:       "user",
+			Password:   "pass",
+			DailyLimit: 30,
+			PublicMode: publicMode,
+			EnvAccounts: []config.EnvAccount{
+				{Username: "user", Password: "pass", IsSuperAdmin: true},
+			},
+		}, st)
+		srv.subject = stubSubjectFetcher{threads: []dat.SubjectThread{
+			{Key: "100", Title: "viewer thread", Count: 5},
+			{Key: "200", Title: "new thread", Count: 12},
+		}}
+		srv.menu = &stubMenuFetcher{sections: []dat.MenuSource{
+			{URL: "https://menu.example/bbsmenu.html", Categories: []dat.MenuCategory{
+				{Name: "テスト", Boards: []dat.MenuBoard{
+					{Name: "板", Location: dat.Location{Scheme: "https", Host: "example.com", Board: "board"}},
+				}},
+			}},
+		}}
+		seedViewerThread(t, srv)
+
+		pages := []struct {
+			name         string
+			path         string
+			handler      http.HandlerFunc
+			isThreadAdd  bool
+			wantUplift   bool
+		}{
+			{"board (from)", "/board?from=" + viewerThreadURL, srv.handleBoardPage, true, false},
+			{"board (boardurl)", "/board?boardurl=https%3A%2F%2Fexample.com%2Fboard%2F", srv.handleBoardPage, true, false},
+			{"menu", "/boards/menu", srv.handleMenuPage, true, false},
+			{"boards", "/boards", srv.handleBoardsPage, true, false},
+			{"admin", "/", srv.handleAdminPage, false, false},
+			{"unread", "/?unread=1", srv.handleAdminPage, false, false},
+			{"settings", "/settings", srv.handleSettingsPage, false, false},
+			{"trash", "/trash", srv.handleTrashPage, false, false},
+			{"history", "/history", srv.handleHistoryPage, false, false},
+			{"replies", "/replies", srv.handleRepliesPage, false, false},
+			{"search", "/search", srv.handleSearchPage, false, false},
+			{"snapshots", "/settings/snapshots", srv.handleSnapshotsPage, false, false},
+			{"api_password", "/settings/api-password", srv.handleAPIPassword, false, false},
+			{"users", "/settings/users", srv.handleUsers, false, !publicMode},
+		}
+
+		for _, tc := range pages {
+			if tc.name == "search" {
+				srv.dat = headerTestDat{}
+			}
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			attachDefaultSession(t, srv, req)
+			rec := httptest.NewRecorder()
+			tc.handler(rec, req)
+			if tc.name == "search" {
+				srv.dat = nil
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("publicMode=%v %s: status = %d, want 200", publicMode, tc.name, rec.Code)
+			}
+			body := rec.Body.String()
+			wantDisclaimer := publicMode && tc.isThreadAdd
+			if wantDisclaimer {
+				if !strings.Contains(body, disclaimer) {
+					t.Errorf("publicMode=%v %s: missing disclaimer %q", publicMode, tc.name, disclaimer)
+				}
+			} else if strings.Contains(body, disclaimerSubstr) {
+				t.Errorf("publicMode=%v %s: must not contain disclaimer %q", publicMode, tc.name, disclaimerSubstr)
+			}
+			// 既存の公開モード文言切替と衝突しないこと。
+			if publicMode {
+				if !strings.Contains(body, `自分で立てるローカル版は <a href="https://github.com/cool-r32/NanJ-Sync"`) {
+					t.Errorf("publicMode=true %s: missing public footer wording", tc.name)
+				}
+			} else {
+				if !strings.Contains(body, `ソースは <a href="https://github.com/cool-r32/NanJ-Sync"`) {
+					t.Errorf("publicMode=false %s: missing local footer wording", tc.name)
+				}
+			}
+			if tc.name == "users" {
+				if got := strings.Contains(body, "UPLIFT_EMAIL_"); got != tc.wantUplift {
+					t.Errorf("publicMode=%v users: UPLIFT_EMAIL_ hint = %v, want %v", publicMode, got, tc.wantUplift)
+				}
+			}
+		}
 	}
 }

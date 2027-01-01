@@ -84,11 +84,11 @@ func TestAuthenticateDBAndEnvFallback(t *testing.T) {
 		wantOK             bool
 		wantAdmin          bool
 	}{
-		{"user", "pass", true, true},               // 環境変数の主ペア（スーパー管理者）
-		{"bob", "bob-pass", true, true},            // 環境変数の連番ペア（管理者）
-		{"alice", "alice-pass", true, false},       // DB の一般ユーザー
-		{"dbadmin", "dbadmin-pass", true, false},   // DB の is_admin=1 は特権にならない
-		{"alice", "pass", false, false},            // 他人のパスワードは不可
+		{"user", "pass", true, true},             // 環境変数の主ペア（スーパー管理者）
+		{"bob", "bob-pass", true, true},          // 環境変数の連番ペア（管理者）
+		{"alice", "alice-pass", true, false},     // DB の一般ユーザー
+		{"dbadmin", "dbadmin-pass", true, false}, // DB の is_admin=1 は特権にならない
+		{"alice", "pass", false, false},          // 他人のパスワードは不可
 		{"alice", "wrong", false, false},
 		{"nobody", "alice-pass", false, false},
 		{"user", "wrong", false, false},
@@ -196,7 +196,8 @@ func TestUsersPageAdminOnly(t *testing.T) {
 	}
 
 	// CSRF トークン無しの POST は 403。
-	form := url.Values{"action": {"create"}, "username": {"carol"}, "password": {"carol-pass"}}
+	const carolPW = "C9#rL2$mP7@v"
+	form := url.Values{"action": {"create"}, "username": {"carol"}, "password": {carolPW}}
 	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 	rec = httptest.NewRecorder()
 	srv.handleUsers(rec, req)
@@ -207,7 +208,17 @@ func TestUsersPageAdminOnly(t *testing.T) {
 		t.Fatalf("carol created without CSRF: found %v, err %v", found, err)
 	}
 
-	// トークン付きなら作成できる。作成したユーザーはすぐログインできる。
+	// トークン付きでも弱い・漏洩パスワードは拒否する。
+	weakForm := url.Values{"action": {"create"}, "username": {"carol"}, "password": {"Password123!"}, "csrf": {csrf}}
+	weakReq := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", weakForm)
+	weakReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
+	weakRec := httptest.NewRecorder()
+	srv.handleUsers(weakRec, weakReq)
+	if _, found, err := srv.store.GetUser(context.Background(), "carol"); err != nil || found {
+		t.Fatalf("carol created with weak password: found %v, err %v", found, err)
+	}
+
+	// トークン付きなら強いパスワードで作成できる。作成したユーザーはすぐログインできる。
 	form.Set("csrf", csrf)
 	req = usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 	req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
@@ -216,8 +227,17 @@ func TestUsersPageAdminOnly(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("POST create carol = %d, want 303: %s", rec.Code, rec.Body.String())
 	}
-	if c := loginSessionCookie(t, srv, "carol", "carol-pass"); c == nil {
+	if c := loginSessionCookie(t, srv, "carol", carolPW); c == nil {
 		t.Fatalf("carol cannot log in after creation")
+	}
+
+	// パスワード変更も弱い・漏洩パスワードは拒否し、強いパスワードなら通る。
+	badChg := url.Values{"action": {"password"}, "username": {"carol"}, "password": {"Qwerty123456!"}, "csrf": {csrf}}
+	badChgReq := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", badChg)
+	badChgReq.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
+	srv.handleUsers(httptest.NewRecorder(), badChgReq)
+	if _, ok, _ := srv.store.VerifyUserPassword(context.Background(), "carol", "Qwerty123456!"); ok {
+		t.Fatalf("admin password change accepted breached password")
 	}
 
 	// 通常ユーザーの POST も 403 (CSRF が一致していても同様)。
@@ -313,6 +333,13 @@ func TestMenuPageUsesRequesterSetting(t *testing.T) {
 // キャッシュされ、確認トークンは自分のサービスでしか通用しない。
 func TestPosterSeparatedPerUser(t *testing.T) {
 	srv := multiUserServer(t)
+	// 未解禁の一般 DB ユーザーは posterFor が nil を返す。
+	if srv.posterFor("alice") != nil {
+		t.Fatalf("disabled DB user alice unexpectedly got poster")
+	}
+	if err := srv.store.SetUserPostEnabled(context.Background(), "alice", true); err != nil {
+		t.Fatalf("SetUserPostEnabled(alice): %v", err)
+	}
 	made := map[string]*stubPoster{}
 	srv.poster.factory = func(username string) (threadPoster, error) {
 		poster := &stubPoster{}
@@ -333,6 +360,9 @@ func TestPosterSeparatedPerUser(t *testing.T) {
 
 	// factory が失敗した場合はそのユーザーの書き込みだけ無効。
 	srv2 := multiUserServer(t)
+	if err := srv2.store.SetUserPostEnabled(context.Background(), "alice", true); err != nil {
+		t.Fatalf("SetUserPostEnabled(alice): %v", err)
+	}
 	srv2.poster.factory = func(username string) (threadPoster, error) {
 		if username == "alice" {
 			return nil, errors.New("jar unwritable")
@@ -527,7 +557,7 @@ func TestCreateUserBlockedByLeftoverJar(t *testing.T) {
 
 	create := func(name string) {
 		t.Helper()
-		form := url.Values{"action": {"create"}, "username": {name}, "password": {"x"}, "csrf": {"tok"}}
+		form := url.Values{"action": {"create"}, "username": {name}, "password": {"K9#mP2$vL7@q"}, "csrf": {"tok"}}
 		req := usersAuthedRequest(t, srv, http.MethodPost, "/settings/users", "bob", "bob-pass", form)
 		req.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "tok"})
 		srv.handleUsers(httptest.NewRecorder(), req)
@@ -574,6 +604,9 @@ func TestCreateUserBlockedByLeftoverJar(t *testing.T) {
 // 作られない (残存 jar を読み込んで同名再作成に渡さないため)。
 func TestDeleteUserInvalidatesPoster(t *testing.T) {
 	srv := multiUserServer(t)
+	if err := srv.store.SetUserPostEnabled(context.Background(), "alice", true); err != nil {
+		t.Fatalf("SetUserPostEnabled(alice): %v", err)
+	}
 	dir := t.TempDir()
 	srv.cfg.PostCookiePath = dir + "/post_cookies.json"
 	stub := &stubPoster{}
@@ -596,5 +629,47 @@ func TestDeleteUserInvalidatesPoster(t *testing.T) {
 	// 有効なユーザーは従来通り作成できる。
 	if got := srv.posterFor("bob"); got == nil {
 		t.Errorf("posterFor(bob) = nil, want poster")
+	}
+}
+
+func TestUsersPageEnvHintsByPublicMode(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	const adminHint = "管理者の追加・変更は .env の書き換えと再起動で行うで"
+	const upliftHint = "UPLIFT_EMAIL_"
+
+	for _, tc := range []struct {
+		name           string
+		publicMode     bool
+		wantUpliftHint bool
+	}{
+		{"normal mode shows both", false, true},
+		{"public mode hides uplift hint and keeps admin hint", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := New(config.Config{
+				User:       "user",
+				Password:   "pass",
+				DailyLimit: 99,
+				PublicMode: tc.publicMode,
+				EnvAccounts: []config.EnvAccount{
+					{Username: "user", Password: "pass", IsSuperAdmin: true},
+				},
+			}, st)
+			req := usersAuthedRequest(t, srv, http.MethodGet, "/settings/users", "user", "pass", nil)
+			rec := httptest.NewRecorder()
+			srv.handleUsers(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			body := rec.Body.String()
+			if !strings.Contains(body, adminHint) {
+				t.Errorf("admin hint should stay visible in both modes")
+			}
+			if got := strings.Contains(body, upliftHint); got != tc.wantUpliftHint {
+				t.Errorf("uplift hint present = %v, want %v", got, tc.wantUpliftHint)
+			}
+		})
 	}
 }

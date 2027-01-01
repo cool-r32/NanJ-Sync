@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -503,5 +504,95 @@ func TestFreshRunningBannerBackgroundUnified(t *testing.T) {
 	_, _, trashBody := doGet(t, srv, "/trash?error=err", srv.handleTrashPage)
 	if strings.Contains(trashBody, "fresh-checking") {
 		t.Errorf("trash page must not carry fresh-checking class or rule")
+	}
+}
+
+func TestHandleSingleFreshCheck(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	srv.dat = mapDatFetcher{
+		results: map[string]*dat.Result{
+			freshThreadNew:   datResultWithPosts(5), // count 2 -> 5 (+3)
+			freshThreadKnown: datResultWithPosts(8), // count 8 -> 8 (+0)
+		},
+		errs: map[string]error{
+			freshThreadErr: errors.New("boom"),
+		},
+	}
+	seedFreshThreads(t, srv)
+
+	// 一括新着チェックが実行中であっても、単一チェックは独立して動作し一括状態を変更しない。
+	srv.fresh.mu.Lock()
+	srv.fresh.running = true
+	srv.fresh.status = map[string]freshCheckStatus{
+		"user": {Running: true, Total: 5, Checked: 1},
+	}
+	srv.fresh.mu.Unlock()
+
+	postCheck := func(form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/threads/check-fresh-one", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		attachDefaultSession(t, srv, req)
+		rec := httptest.NewRecorder()
+		srv.handleSingleFreshCheck(rec, req)
+		return rec
+	}
+
+	// 新着あり（+3件）＋抽出条件の維持確認。
+	rec := postCheck(url.Values{"url": {freshThreadNew}, "filter": {"id"}, "fv": {"ABC123"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("new thread status = %d, want 303", rec.Code)
+	}
+	loc := rec.Header().Get("Location")
+	if !strings.Contains(loc, "filter=id&fv=ABC123") {
+		t.Errorf("redirect should preserve filter params: %q", loc)
+	}
+	if !strings.Contains(loc, "%E6%96%B0%E7%9D%80+3+%E4%BB%B6") {
+		t.Errorf("redirect should report 3 new posts: %q", loc)
+	}
+	record, found, err := st.GetThread(context.Background(), "user", freshThreadNew)
+	if err != nil || !found || record.Count != 5 || record.Read != 2 {
+		t.Fatalf("after single check: found=%v err=%v record=%+v", found, err, record)
+	}
+	// 一括ステータスが変わっていないこと。
+	bulk := srv.freshStatusSnapshot("user")
+	if !bulk.Running || bulk.Total != 5 || bulk.Checked != 1 {
+		t.Errorf("bulk status was disturbed: %+v", bulk)
+	}
+
+	// 新着なし。
+	recNoNew := postCheck(url.Values{"url": {freshThreadKnown}})
+	if recNoNew.Code != http.StatusSeeOther {
+		t.Fatalf("no-new status = %d, want 303", recNoNew.Code)
+	}
+	if !strings.Contains(recNoNew.Header().Get("Location"), "%E6%96%B0%E7%9D%80%E3%81%AA%E3%81%97") {
+		t.Errorf("redirect should report no new posts: %q", recNoNew.Header().Get("Location"))
+	}
+
+	// 取得失敗。
+	recErr := postCheck(url.Values{"url": {freshThreadErr}})
+	if recErr.Code != http.StatusSeeOther {
+		t.Fatalf("error status = %d, want 303", recErr.Code)
+	}
+	if !strings.Contains(recErr.Header().Get("Location"), "%E6%96%B0%E7%9D%80%E5%8F%96%E3%82%8C%E3%82%93%E3%81%8B%E3%81%A3%E3%81%9F") {
+		t.Errorf("redirect should report fetch failure: %q", recErr.Header().Get("Location"))
+	}
+
+	// 未登録スレは 404（オープンプロキシ化防止）。
+	recNotFound := postCheck(url.Values{"url": {"https://example.com/test/read.cgi/board/999/"}})
+	if recNotFound.Code != http.StatusNotFound {
+		t.Errorf("unregistered thread status = %d, want 404", recNotFound.Code)
+	}
+
+	// 未認証は 401。
+	unauthReq := httptest.NewRequest(http.MethodPost, "/threads/check-fresh-one", strings.NewReader("url="+freshThreadNew))
+	unauthReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	unauthRec := httptest.NewRecorder()
+	srv.handleSingleFreshCheck(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Errorf("unauth status = %d, want 401", unauthRec.Code)
 	}
 }

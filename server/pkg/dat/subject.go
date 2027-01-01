@@ -66,7 +66,12 @@ func ParseSubject(raw []byte) []SubjectThread {
 		if !found {
 			continue
 		}
-		key := strings.TrimSuffix(strings.TrimSpace(keyPart), ".dat")
+		key := strings.TrimSpace(keyPart)
+		if strings.HasSuffix(key, ".dat") {
+			key = strings.TrimSuffix(key, ".dat")
+		} else {
+			key = strings.TrimSuffix(key, ".cgi")
+		}
 		if !isValidSegment(key) {
 			continue
 		}
@@ -190,9 +195,86 @@ func (s *Service) FetchSubjectForBoard(ctx context.Context, loc Location) ([]Sub
 	return s.fetchSubjectAt(ctx, loc)
 }
 
+// SubjectBoardResult は板の subject.txt 取得結果と、移転解決後の板に応じた
+// 正規スレ URL 組み立て関数を束ねる。
+type SubjectBoardResult struct {
+	BoardKey       string
+	Threads        []SubjectThread
+	BuildThreadURL func(key string) (string, bool)
+}
+
+// NextThreadBoardGroupKey は同一板の subject.txt を 1 回に集約するための正規化キーを返す。
+// 5ch.net / 5ch.io は同一ファミリーとして束ね、BBSPINK や他ホストとは区別する。
+func NextThreadBoardGroupKey(threadURL string) (string, bool) {
+	if sloc, ok := ParseShitarabaURL(threadURL); ok {
+		return "jbbs:" + strings.ToLower(sloc.Host) + "/" + sloc.Category + "/" + sloc.Board, true
+	}
+	loc, ok := ParseThreadURL(threadURL)
+	if !ok {
+		return "", false
+	}
+	if Is5chHost(loc.Host) {
+		return "fam:" + hostFamily(loc.Host) + "/" + loc.Board, true
+	}
+	return "host:" + strings.ToLower(loc.Host) + "/" + loc.Board, true
+}
+
+// FetchSubjectResolved は FetchSubject と同じ手順で subject.txt を取得しつつ、
+// 板移転が解決された場合は移転先ホストでスレ URL を組み立てる関数を返す。
+func (s *Service) FetchSubjectResolved(ctx context.Context, threadURL string) (SubjectBoardResult, error) {
+	boardKey, _ := NextThreadBoardGroupKey(threadURL)
+	if sloc, ok := ParseShitarabaURL(threadURL); ok {
+		var client *http.Client
+		userAgent := ""
+		if s.Fetcher != nil {
+			client = s.Fetcher.Client
+			userAgent = s.Fetcher.userAgent()
+		}
+		threads, err := FetchShitarabaSubject(ctx, client, userAgent, sloc)
+		if err != nil {
+			return SubjectBoardResult{}, err
+		}
+		return SubjectBoardResult{
+			BoardKey: boardKey,
+			Threads:  threads,
+			BuildThreadURL: func(key string) (string, bool) {
+				return ShitarabaThreadURL(threadURL, key)
+			},
+		}, nil
+	}
+	origLoc, ok := ParseThreadURL(threadURL)
+	if !ok {
+		return SubjectBoardResult{}, fmt.Errorf("cannot derive board from %q", threadURL)
+	}
+	threads, resolvedLoc, err := s.fetchSubjectResolvedAt(ctx, origLoc)
+	if err != nil {
+		return SubjectBoardResult{}, err
+	}
+	moved := !strings.EqualFold(resolvedLoc.Host, origLoc.Host) || !strings.EqualFold(resolvedLoc.Scheme, origLoc.Scheme)
+	return SubjectBoardResult{
+		BoardKey: boardKey,
+		Threads:  threads,
+		BuildThreadURL: func(key string) (string, bool) {
+			key = strings.TrimSpace(key)
+			if !isValidSegment(key) {
+				return "", false
+			}
+			if moved {
+				return resolvedLoc.ThreadURL(key), true
+			}
+			return ThreadURL(threadURL, key)
+		},
+	}, nil
+}
+
 // fetchSubjectAt は解決済みの板 location から始める、FetchSubject の
 // 5ch フロー。
 func (s *Service) fetchSubjectAt(ctx context.Context, origLoc Location) ([]SubjectThread, error) {
+	threads, _, err := s.fetchSubjectResolvedAt(ctx, origLoc)
+	return threads, err
+}
+
+func (s *Service) fetchSubjectResolvedAt(ctx context.Context, origLoc Location) ([]SubjectThread, Location, error) {
 	var client *http.Client
 	userAgent := ""
 	if s.Fetcher != nil {
@@ -200,12 +282,14 @@ func (s *Service) fetchSubjectAt(ctx context.Context, origLoc Location) ([]Subje
 		userAgent = s.Fetcher.userAgent()
 	}
 	var threads []SubjectThread
+	resolvedLoc := origLoc
 	err := s.Fetcher.withBoardRelocation(ctx, origLoc, subjectBudget, func(target Location, _ bool) error {
 		t, ferr := FetchSubject(ctx, client, userAgent, target)
 		if ferr == nil {
 			threads = t
+			resolvedLoc = target
 		}
 		return ferr
 	})
-	return threads, err
+	return threads, resolvedLoc, err
 }

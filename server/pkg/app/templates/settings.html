@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — 設定やで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
   {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
   <style>
     :root {
@@ -40,6 +43,55 @@
       border: 1px solid var(--line);
       padding: 18px;
     }
+    .panel h2 {
+      margin: 0 0 8px;
+      font-size: 1.1rem;
+    }
+    .settings-group {
+      margin-top: 22px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+    .settings-group:first-of-type {
+      margin-top: 14px;
+      padding-top: 0;
+      border-top: 0;
+    }
+    .settings-group-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--ink);
+      margin: 0 0 12px;
+      padding-bottom: 4px;
+      border-bottom: 1px dashed var(--line);
+    }
+    .setting-item {
+      margin-top: 18px;
+    }
+    .settings-group-title + .setting-item {
+      margin-top: 0;
+    }
+    .setting-item-title {
+      display: block;
+      font-size: 1.02rem;
+      font-weight: 700;
+      color: var(--ink);
+      margin: 0 0 4px;
+    }
+    .setting-desc {
+      display: block;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    #post-defaults input::placeholder {
+      color: var(--muted);
+      opacity: 1;
+    }
+    #ng-rules input::placeholder,
+    #ng-rules textarea::placeholder {
+      color: var(--muted);
+      opacity: 1;
+    }
 /*__APP_HEADER_CSS__*//*__TAB_BAR_CSS__*/  </style>
 </head>
 <body>
@@ -50,159 +102,308 @@
          上部構造は リンク → h1 → .sub → メッセージ の順で
          統一する。設定には .sub が無い（同レビュー F11 の
          意図的な例外）。 -->
-    {{if .IsAdmin}}<nav class="links"><a href="/settings/users">ユーザー管理やで（管理者だけや）</a></nav>{{end}}
+    <nav class="links">{{if .IsAdmin}}<a href="/settings/users">ユーザー管理やで（管理者だけや） →</a>{{end}}<a href="/help">ヘルプやで →</a></nav>
     <h1>設定やで</h1>
     {{if .Message}}<p class="notice" id="settings-message">{{.Message}}</p>{{end}}
     <section class="panel">
+      <h2>基本設定やで</h2>
       <form method="post" action="/settings">
         <input type="hidden" name="csrf" value="{{.CSRFToken}}">
         <input type="hidden" name="return" value="settings">
-        <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer;">
-          <input type="checkbox" name="deletion_sync_enabled" value="1" {{if .DeletionSyncEnabled}}checked{{end}} style="margin-top: 4px;">
-          <span>
-            <strong>削除同期やで</strong><br>
-            <span style="color: var(--muted); font-size: 0.92rem;">
-              ON にすると、ある端末で消したお気に入りは、別の端末が同期したときに
-              「もう無い」と判断されて削除扱いになるで（同期 # が 0 やなくて、スレが1件以上送られてきた場合や）。
-              消えたスレは消えっぱなしやなくゴミ箱に入って、戻すこともできるで。
-              OFF（既定）やと、今まで通り無いスレは全部残るで。
+        <div class="settings-group">
+          <div class="settings-group-title">表示</div>
+          <div class="setting-item">
+            <span class="setting-item-title">既定の表示やで</span>
+            <span class="setting-desc">
+              全スレ共通の表示モードはこれ1つだけや。スレ画面の 通常表示やで / ツリー表示やで
+              の切り替えもこの同じ設定を書き換えるから、どのスレ開いても同じ表示になるで。
             </span>
-          </span>
-        </label>
-        <div style="margin-top: 18px;">
-          <strong>既定の表示やで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            全スレ共通の表示モードはこれ1つだけや。スレ画面の 通常表示やで / ツリー表示やで
-            の切り替えもこの同じ設定を書き換えるから、どのスレ開いても同じ表示になるで。
-          </span>
-          <div style="margin-top: 8px; display: flex; gap: 18px;">
-            <label style="display: flex; gap: 6px; align-items: center; cursor: pointer;">
-              <input type="radio" name="default_view" value="normal" {{if not .DefaultViewTree}}checked{{end}}>
-              <span>通常表示やで</span>
+            <div style="margin-top: 8px; display: flex; gap: 18px;">
+              <label style="display: flex; gap: 6px; align-items: center; cursor: pointer;">
+                <input type="radio" name="default_view" value="normal" {{if not .DefaultViewTree}}checked{{end}}>
+                <span>通常表示やで</span>
+              </label>
+              <label style="display: flex; gap: 6px; align-items: center; cursor: pointer;">
+                <input type="radio" name="default_view" value="tree" {{if .DefaultViewTree}}checked{{end}}>
+                <span>ツリー表示やで</span>
+              </label>
+            </div>
+          </div>
+          <div class="setting-item">
+            <span class="setting-item-title">フォントサイズやで</span>
+            <span class="setting-desc">
+              この WebUI の全画面に効くサイズはこれ1つだけや。ページごとの設定はあらへん。
+              100% が標準で、5% 刻みで小さい方は 50% までやで。
+            </span>
+            <div style="margin-top: 8px; display: flex; gap: 10px; align-items: center;">
+              <input type="range" name="font_size" min="50" max="100" step="5" value="{{.FontSizePercent}}" oninput="document.getElementById('font-size-value').textContent = this.value + '%'" style="flex: 1; max-width: 280px;">
+              <output id="font-size-value">{{.FontSizePercent}}%</output>
+            </div>
+          </div>
+          <div class="setting-item">
+            <span class="setting-item-title">テーマやで</span>
+            <span class="setting-desc">
+              この WebUI の全画面に効く見た目はこれ1つだけや。ページごとの設定はあらへん。
+              自動は端末の設定に合わせるで。
+            </span>
+            <div style="margin-top: 8px;">
+              <select id="theme-select" name="theme" style="font: inherit; padding: 6px 10px;">
+                {{range .ThemeChoices}}<option value="{{.Value}}"{{if eq .Value $.Theme}} selected{{end}}>{{.Label}}</option>{{end}}
+              </select>
+              <p id="effective-theme" style="color: var(--muted); font-size: 0.92rem; margin: 6px 0 0;"></p>
+            </div>
+          </div>
+          <div class="setting-item">
+            <span class="setting-item-title">画像サムネイルやで</span>
+            <span class="setting-desc">
+              スレ本文の画像 URL の下にサムネイルを出すで。画像はこのサーバーが
+              中継するから、ブラウザが画像ホストへ直接繋ぐことはあらへん。
+              ChMate の「サムネイル・画像」「セーフモード」と同型の設定やで。
+            </span>
+            <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
+              <input type="checkbox" name="thumb_enabled" value="1" {{if .ThumbEnabled}}checked{{end}} style="margin-top: 4px;">
+              <span>サムネイルを表示するで</span>
             </label>
-            <label style="display: flex; gap: 6px; align-items: center; cursor: pointer;">
-              <input type="radio" name="default_view" value="tree" {{if .DefaultViewTree}}checked{{end}}>
-              <span>ツリー表示やで</span>
-            </label>
-          </div>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>フォントサイズやで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            この WebUI の全画面に効くサイズはこれ1つだけや。ページごとの設定はあらへん。
-            100% が標準で、5% 刻みで小さい方は 50% までやで。
-          </span>
-          <div style="margin-top: 8px; display: flex; gap: 10px; align-items: center;">
-            <input type="range" name="font_size" min="50" max="100" step="5" value="{{.FontSizePercent}}" oninput="document.getElementById('font-size-value').textContent = this.value + '%'" style="flex: 1; max-width: 280px;">
-            <output id="font-size-value">{{.FontSizePercent}}%</output>
-          </div>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>テーマやで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            この WebUI の全画面に効く見た目はこれ1つだけや。ページごとの設定はあらへん。
-            自動は端末の設定に合わせるで。
-          </span>
-          <div style="margin-top: 8px;">
-            <select id="theme-select" name="theme" style="font: inherit; padding: 6px 10px;">
-              {{range .ThemeChoices}}<option value="{{.Value}}"{{if eq .Value $.Theme}} selected{{end}}>{{.Label}}</option>{{end}}
-            </select>
-            <p id="effective-theme" style="color: var(--muted); font-size: 0.92rem; margin: 6px 0 0;"></p>
-          </div>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>画像サムネイルやで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            スレ本文の画像 URL の下にサムネイルを出すで。画像はこのサーバーが
-            中継するから、ブラウザが画像ホストへ直接繋ぐことはあらへん。
-            ChMate の「サムネイル・画像」「セーフモード」と同型の設定やで。
-          </span>
-          <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
-            <input type="checkbox" name="thumb_enabled" value="1" {{if .ThumbEnabled}}checked{{end}} style="margin-top: 4px;">
-            <span>サムネイルを表示するで</span>
-          </label>
-          <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
-            <input type="checkbox" name="thumb_mosaic" value="1" {{if .ThumbMosaic}}checked{{end}} style="margin-top: 4px;">
-            <span>
-              モザイクで伏せるで（セーフモードや）<br>
-              <span style="color: var(--muted); font-size: 0.92rem;">
-                ON（既定）やとぼかして出して、クリックで鮮明化、もう1回で原寸を開くで。
+            <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
+              <input type="checkbox" name="thumb_mosaic" value="1" {{if .ThumbMosaic}}checked{{end}} style="margin-top: 4px;">
+              <span>
+                モザイクで伏せるで（セーフモードや）<br>
+                <span style="color: var(--muted); font-size: 0.92rem;">
+                  ON（既定）やとぼかして出して、クリックで鮮明化、もう1回で原寸を開くで。
+                </span>
               </span>
+            </label>
+          </div>
+        </div>
+        <div class="settings-group">
+          <div class="settings-group-title">同期とスレ</div>
+          <div class="setting-item">
+            <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer;">
+              <input type="checkbox" name="deletion_sync_enabled" value="1" {{if .DeletionSyncEnabled}}checked{{end}} style="margin-top: 4px;">
+              <span>
+                <span class="setting-item-title">削除同期やで</span>
+                <span class="setting-desc">
+                  ON にすると、ある端末で消したお気に入りは、別の端末が同期したときに
+                  「もう無い」と判断されて削除扱いになるで（同期 # が 0 やなくて、スレが1件以上送られてきた場合や）。
+                  消えたスレは消えっぱなしやなくゴミ箱に入って、戻すこともできるで。
+                  OFF（既定）やと、今まで通り無いスレは全部残るで。
+                </span>
+              </span>
+            </label>
+          </div>
+          <div class="setting-item">
+            <span class="setting-item-title">スレを開いたときの新着チェックやで</span>
+            <span class="setting-desc">
+              スレを開いたときに差分を取りに行くかどうかや。OFF（既定）やと保存しとる
+              dat だけ表示して、新着チェックは新着チェックボタンだけがやるで。
+              ON やと今まで通り、開くときに差分だけ取りに行くで。
             </span>
-          </label>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>スレを開いたときの新着チェックやで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            スレを開いたときに差分を取りに行くかどうかや。OFF（既定）やと保存しとる
-            dat だけ表示して、新着チェックは新着チェックボタンだけがやるで。
-            ON やと今まで通り、開くときに差分だけ取りに行くで。
-          </span>
-          <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
-            <input type="checkbox" name="check_fresh_on_open" value="1" {{if .CheckFreshOnOpen}}checked{{end}} style="margin-top: 4px;">
-            <span>スレを開いたときに新着チェックするで</span>
-          </label>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>連鎖あぼーんやで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            親レスが NG のとき、その子孫レスも一緒にあぼーんするかどうかや。
-            OFF（既定）やと親だけあぼーんして、子レスは残るで。ON やと親子ごとあぼーんするで。
-          </span>
-          <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
-            <input type="checkbox" name="ng_chain_aboon" value="1" {{if .NGChainAboon}}checked{{end}} style="margin-top: 4px;">
-            <span>連鎖あぼーんするで</span>
-          </label>
-        </div>
-        <div style="margin-top: 18px;">
-          <strong>ID 回数による自動あぼーんやで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            同じ ID のスレ内合計回数が指定した回数以上のレスを、NG ルール登録なしで自動あぼーんするで。
-            0（既定）および 1 は無効、2 以上で有効になるで。連鎖あぼーんが ON やと子孫もあぼーんするで。
-          </span>
-          <div style="margin-top: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-            <label for="ng-id-count-threshold" style="font-size: 0.92rem; color: var(--muted);">自動あぼーん閾値（回以上）</label>
-            <input id="ng-id-count-threshold" type="number" name="ng_id_count_threshold" min="0" step="1" inputmode="numeric" value="{{.NGIDCountThreshold}}" style="font: inherit; width: 6em; padding: 6px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: inherit;">
+            <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
+              <input type="checkbox" name="check_fresh_on_open" value="1" {{if .CheckFreshOnOpen}}checked{{end}} style="margin-top: 4px;">
+              <span>スレを開いたときに新着チェックするで</span>
+            </label>
+          </div>
+          <div class="setting-item">
+            <span class="setting-item-title">次スレの自動お気に入り登録やで</span>
+            <span class="setting-desc">
+              お気に入りスレが DAT落ち（1000レス到達・過去ログ落ち）したとき、新着チェックで同じ板から次スレを探して自動でお気に入りに入れるで。星とフォルダも引き継いで、次の同期で端末にも届くで。ゴミ箱に入れたスレは勝手に戻さへんで。{{if .PublicMode}}このサーバーから取れん板（machi.to・open2ch）は対象外やで。{{end}}
+            </span>
+            <input type="hidden" name="auto_next_thread_present" value="1">
+            <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
+              <input type="checkbox" name="auto_next_thread" value="1" {{if .AutoNextThread}}checked{{end}} style="margin-top: 4px;">
+              <span>DAT落ちしたら次スレを自動でお気に入りに入れるで</span>
+            </label>
           </div>
         </div>
-        <div style="margin-top: 18px;">
-          <strong>bbsmenu の URL やで</strong><br>
-          <span style="color: var(--muted); font-size: 0.92rem;">
-            板が別サーバーへ引っ越したときと、メニューから板を探すときに見る BBS メニューや。
-            ChMate と同じで最大5件まで、上から順に見るで。
-            何も設定しとらん間は、1番目の欄に既定の https://menu.5ch.io/bbsmenu.html が出るし、
-            全部空にして保存したら既定に戻るで。http/https の URL として使えんもんは無視されるで。
-          </span>
-          {{range .BBSMenuSlots}}
-          <div style="margin-top: 8px;">
-            <label style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">{{.Label}}</label>
-            <input type="url" name="{{.Name}}" value="{{.Value}}" placeholder="https://menu.5ch.io/bbsmenu.html" style="font: inherit; width: 100%; max-width: 560px; padding: 8px 10px; border: 1px solid var(--line); background: var(--input-bg); color: inherit;">
+        <div class="settings-group">
+          <div class="settings-group-title">あぼーん</div>
+          <div class="setting-item">
+            <span class="setting-item-title">連鎖あぼーんやで</span>
+            <span class="setting-desc">
+              親レスが NG のとき、その子孫レスも一緒にあぼーんするかどうかや。
+              OFF（既定）やと親だけあぼーんして、子レスは残るで。ON やと親子ごとあぼーんするで。
+            </span>
+            <label style="display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-top: 8px;">
+              <input type="checkbox" name="ng_chain_aboon" value="1" {{if .NGChainAboon}}checked{{end}} style="margin-top: 4px;">
+              <span>連鎖あぼーんするで</span>
+            </label>
           </div>
-          {{end}}
+          <div class="setting-item">
+            <span class="setting-item-title">ID 回数による自動あぼーんやで</span>
+            <span class="setting-desc">
+              同じ ID のスレ内合計回数が指定した回数以上のレスを、NG ルール登録なしで自動あぼーんするで。
+              0（既定）および 1 は無効、2 以上で有効になるで。連鎖あぼーんが ON やと子孫もあぼーんするで。
+            </span>
+            <div style="margin-top: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <label for="ng-id-count-threshold" style="font-size: 0.92rem; color: var(--muted);">自動あぼーん閾値（回以上）</label>
+              <input id="ng-id-count-threshold" type="number" name="ng_id_count_threshold" min="0" step="1" inputmode="numeric" value="{{.NGIDCountThreshold}}" style="font: inherit; width: 6em; padding: 6px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: inherit;">
+            </div>
+          </div>
         </div>
-        <div style="margin-top: 12px;">
+        <div class="settings-group">
+          <div class="settings-group-title">接続</div>
+          <div class="setting-item">
+            <span class="setting-item-title">bbsmenu の URL やで</span>
+            <span class="setting-desc">
+              板が別サーバーへ引っ越したときと、メニューから板を探すときに見る BBS メニューや。
+              ChMate と同じで最大5件まで、上から順に見るで。
+              何も設定しとらん間は、1番目の欄に既定の https://menu.5ch.io/bbsmenu.html が出るし、
+              全部空にして保存したら既定に戻るで。http/https の URL として使えんもんは無視されるで。
+            </span>
+            {{range .BBSMenuSlots}}
+            <div style="margin-top: 8px;">
+              <label style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">{{.Label}}</label>
+              <input type="url" name="{{.Name}}" value="{{.Value}}" placeholder="https://menu.5ch.io/bbsmenu.html" style="font: inherit; width: 100%; max-width: 560px; padding: 8px 10px; border: 1px solid var(--line); background: var(--input-bg); color: inherit;">
+            </div>
+            {{end}}
+          </div>
+        </div>
+        <div style="margin-top: 16px;">
           <button type="submit" class="save-button">保存するで</button>
         </div>
       </form>
     </section>
-    <section class="panel" style="margin-top: 18px;">
+    <section class="panel" id="api-password" style="margin-top: 18px;">
+      <h2 style="margin: 0 0 8px; font-size: 1.1rem;">API 接続用パスワードやで</h2>
+      {{if .IsEnvAccount}}
+        {{if .EnvAPIPasswordSet}}
+        <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">環境変数で API 接続用パスワードを分離済みやで。変えるときはサーバーの .env を直して再起動してや。</p>
+        {{else if .PublicMode}}
+        <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">今は管理者パスワードを同期にも使っとるで。WebUI からは変えられへん（運用者側で管理しとるで）。</p>
+        {{else}}
+        <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">今は .env の管理者パスワードを同期にも使っとるで。分けたいときは MONASYNC_API_PASSWORD（連番管理者は MONASYNC_ADMIN1_API_PASSWORD 等）を .env に書いて再起動してや。</p>
+        {{end}}
+      {{else if .HasAPIPassword}}
+      <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">専用パスワードを発行済みやで（発行日時: {{.APIPasswordIssuedAt}}）。同期には専用パスワードだけ使えるで。</p>
+      {{else}}
+      <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">今はログイン用と同期用で同じパスワードを使っとるで。専用パスワードを発行したら、端末から漏れても Web ログインは無事や。</p>
+      {{end}}
+      <nav class="links" style="margin: 0;"><a href="/settings/api-password">API パスワードを管理するで →</a></nav>
+    </section>
+    <section class="panel" id="sync-snapshots" style="margin-top: 18px;">
+      <h2 style="margin: 0 0 8px; font-size: 1.1rem;">同期スナップショットやで</h2>
+      <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">
+        同期の直前と復元の直前に、お気に入りの状態を自動で控えとるで。一括で壊れたときはここから戻せるで。
+      </p>
+      <nav class="links" style="margin: 0;"><a href="/settings/snapshots">スナップショットを見るで →</a></nav>
+    </section>
+    <section class="panel" id="post-defaults" style="margin-top: 18px;">
+      <h2 style="margin: 0 0 8px; font-size: 1.1rem;">書き込みの名前・メール既定値やで</h2>
+      <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">
+        板ごと・スレごとに覚えた名前欄とメール欄（sage 等）の初期値やで。両方あるときは「スレ別 ＞ 板別」の順で入るで。UPLIFT やどんぐりの認証情報はここには一切保存せえへん。
+      </p>
+      <form method="post" action="/settings/post-defaults/save" style="display: flex; flex-direction: column; gap: 8px; max-width: 560px;">
+        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <div>
+          <label for="pd-url" style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">板またはスレの URL やで</label>
+          <input id="pd-url" type="url" name="url" placeholder="https://eagle.5ch.io/livejupiter/" required style="font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink);">
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <div style="flex: 1; min-width: 160px;">
+            <label for="pd-name" style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">名前やで</label>
+            <input id="pd-name" type="text" name="name" maxlength="128" autocomplete="off" style="font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink);">
+          </div>
+          <div style="flex: 1; min-width: 160px;">
+            <label for="pd-mail" style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">メールやで（sage 等）</label>
+            <input id="pd-mail" type="text" name="mail" maxlength="128" autocomplete="off" style="font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink);">
+          </div>
+        </div>
+        <div>
+          <button type="submit" class="save-button">板の既定を保存するで</button>
+        </div>
+      </form>
+      {{if .PostDefaults}}
+      <ul style="margin: 14px 0 0; padding: 0; list-style: none;">
+        {{range .PostDefaults}}
+        <li style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line);">
+          <div style="flex: 1; min-width: 200px; overflow-wrap: anywhere;">
+            <strong>{{if eq .Scope "board"}}[板]{{else}}[スレ]{{end}} {{.Label}}</strong><br>
+            <span style="color: var(--muted); font-size: 0.9rem;">名前: {{if .Name}}{{.Name}}{{else}}（空欄）{{end}} ／ メール: {{if .Mail}}{{.Mail}}{{else}}（空欄）{{end}}</span>
+          </div>
+          <form method="post" action="/settings/post-defaults/delete" style="margin: 0;">
+            <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
+            <input type="hidden" name="scope" value="{{.Scope}}">
+            <input type="hidden" name="key" value="{{.Key}}">
+            <button type="submit" class="delete-button btn-s">消すで</button>
+          </form>
+        </li>
+        {{end}}
+      </ul>
+      {{else}}
+      <p style="margin: 14px 0 0; color: var(--muted); font-size: 0.92rem;">まだ覚えとる名前・メールの既定値はあらへんわ</p>
+      {{end}}
+    </section>
+    <section class="panel" id="ng-rules" style="margin-top: 18px;">
       <h2 style="margin: 0 0 8px; font-size: 1.1rem;">NG やで</h2>
       <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">
         NGワードは本文に部分一致、NG ID・NGネーム・NGワッチョイは完全一致で、あぼーん（「あぼーんやで」と表示）するで。
         ワードとネームは別々に管理するから、ワードに「荒らし」を入れても名前の「荒らし太郎」は消えへんし、
-        ネームに「荒らし」を入れたらその名前の人だけが消えるで。ルールは最大200件までや。
+        ネームに「荒らし」を入れたらその名前の人だけが消えるで。ルールは最大{{.NGMaxRules}}件までや。
+        いま <strong>{{len .NGRules}} / {{.NGMaxRules}} 件</strong>登録しとるで。
       </p>
       <form method="post" action="/settings/ng/add" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
         <input type="hidden" name="csrf" value="{{.CSRFToken}}">
-        <select name="kind" style="font: inherit; padding: 6px 10px;">
+        <select class="btn-m" name="kind" style="font: inherit; line-height: 1.5; padding: 8px 10px;">
           <option value="word">ワード</option>
           <option value="id">ID</option>
           <option value="name">ネーム</option>
           <option value="watchoi">ワッチョイ</option>
         </select>
-        <input type="text" name="value" placeholder="NGにする言葉・ID・名前・ワッチョイ" style="font: inherit; flex: 1; min-width: 180px; padding: 8px 10px; border: 1px solid var(--line); background: var(--input-bg); color: inherit;">
-        <button type="submit" class="save-button">追加するで</button>
+        <input class="btn-m" type="text" name="value" placeholder="NGにする言葉・ID・名前・ワッチョイ" style="font: inherit; flex: 1; min-width: 180px; padding: 8px 10px; border: 1px solid var(--line); background: var(--input-bg); color: inherit;">
+        <button type="submit" class="save-button btn-m">追加するで</button>
       </form>
+      <details id="ng-bulk-box" style="margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px;"{{if .NGBulkOpen}} open{{end}}>
+        <summary style="cursor: pointer; font-weight: 700;">テキストでまとめて取り込み・書き出しするで</summary>
+        <div style="margin-top: 12px;">
+          {{if .NGImportReport}}
+          <div id="ng-import-report" class="notice-state{{if .NGImportReport.IsError}} warn{{end}}" {{if .NGImportReport.IsError}}role="alert"{{else}}role="status"{{end}} style="margin: 0 0 12px;">
+            <strong>{{.NGImportReport.Heading}}</strong>
+            {{if .NGImportReport.CountsLine}}<p style="margin: 6px 0 0;">{{.NGImportReport.CountsLine}}</p>{{end}}
+            {{if .NGImportReport.OverLimitNote}}<p style="margin: 6px 0 0; font-size: 0.92rem;">{{.NGImportReport.OverLimitNote}}</p>{{end}}
+            {{if .NGImportReport.InvalidItems}}
+            <ul style="margin: 8px 0 0; padding-left: 20px; font-size: 0.9rem;">
+              {{range .NGImportReport.InvalidItems}}<li>{{.}}</li>{{end}}
+            </ul>
+            {{if gt .NGImportReport.MoreInvalidCount 0}}<p style="margin: 6px 0 0; font-size: 0.9rem;">ほか {{.NGImportReport.MoreInvalidCount}} 件スキップしたで</p>{{end}}
+            {{end}}
+          </div>
+          {{end}}
+          <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 10px;">
+            1 行 1 件で貼り付けてや。「word:」「id:」「name:」「watchoi:」で種別を混ぜられるで（日本語や全角コロンも OK）。指定がない行は下の既定種別で入るで。空行と「# 」で始まるコメント行は無視するで。
+          </p>
+          <form method="post" action="/settings/ng/import" style="display: flex; flex-direction: column; gap: 8px;">
+            <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+            <div>
+              <label for="ng-import-default-kind" style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">種別指定がない行の扱いやで</label>
+              <select id="ng-import-default-kind" name="default_kind" style="font: inherit; padding: 6px 10px;">
+                <option value="word"{{if eq .NGImportDefaultKind "word"}} selected{{end}}>ワード（既定）</option>
+                <option value="id"{{if eq .NGImportDefaultKind "id"}} selected{{end}}>ID</option>
+                <option value="name"{{if eq .NGImportDefaultKind "name"}} selected{{end}}>ネーム</option>
+                <option value="watchoi"{{if eq .NGImportDefaultKind "watchoi"}} selected{{end}}>ワッチョイ</option>
+              </select>
+            </div>
+            <div>
+              <label for="ng-import-lines" style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">取り込む NG リストやで</label>
+              <textarea id="ng-import-lines" name="lines" rows="6" placeholder="word:スパムワード&#10;id:abcd1234&#10;name:荒らし太郎&#10;watchoi:1234-abcd" style="font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.9rem;">{{.NGImportLines}}</textarea>
+            </div>
+            <div>
+              <button type="submit" class="save-button">まとめて取り込むで</button>
+            </div>
+          </form>
+          {{if .NGRules}}
+          <div style="margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line);">
+            <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 8px;">いまの NG ルールを書き出すで（そのまま別の環境へ貼り付けられる形式や）</p>
+            <label for="ng-export-text" style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">現在の NG ルール一覧（読み取り専用）</label>
+            <textarea id="ng-export-text" readonly rows="5" style="font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.9rem;">{{.NGExportText}}</textarea>
+            <div style="margin-top: 8px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+              <button type="button" class="save-button btn-m" id="copy-ng-export">コピーするで</button>
+              <a href="/settings/ng/export" class="btn-link btn-m">テキストファイルで保存するで</a>
+            </div>
+            <p id="copy-ng-export-feedback" role="status" aria-live="polite" hidden style="margin: 6px 0 0; font-size: 0.92rem; font-weight: 700;"></p>
+          </div>
+          {{end}}
+        </div>
+      </details>
       {{if .NGRules}}
       <ul style="margin: 14px 0 0; padding: 0; list-style: none;">
         {{range .NGRules}}
@@ -212,7 +413,7 @@
             <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
             <input type="hidden" name="kind" value="{{.Kind}}">
             <input type="hidden" name="value" value="{{.Value}}">
-            <button type="submit" class="delete-button">消すで</button>
+            <button type="submit" class="delete-button btn-s">消すで</button>
           </form>
         </li>
         {{end}}
@@ -220,7 +421,7 @@
       {{end}}
     </section>{{if .EmailChangeEnabled}}
     <section class="panel" id="email-change" style="margin-top: 18px;">
-      <h2 style="margin: 0 0 8px; font-size: 1.1rem;">メールアドレス変更</h2>
+      <h2 style="margin: 0 0 8px; font-size: 1.1rem;">メールアドレス変更やで</h2>
       <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">
         現在のメールアドレス: <strong>{{.CurrentEmail}}</strong>
       </p>
@@ -255,6 +456,27 @@
         </div>
       </form>
       {{end}}
+    </section>{{end}}{{if .WithdrawSectionVisible}}
+    <section class="panel" id="account-withdraw" style="margin-top: 18px;">
+      <h2 style="margin: 0 0 8px; font-size: 1.1rem;">退会やで（セルフ退会）</h2>
+      {{if .WithdrawEmailRegistered}}
+      <p style="color: var(--muted); font-size: 0.92rem; margin: 0 0 12px;">
+        退会するとユーザー情報・お気に入り・既読位置・設定は消えるで。ただし、退会前に記録された読み込み履歴・書き込み履歴（書き込み時の IP アドレス等の記録を含む）や同期ログは、不正利用対策のためサーバー側のログとして残るで。確認メールの URL を開いて確定ボタンを押した時点でのみ実行されるで。
+      </p>
+      {{if .WithdrawError}}<p role="alert" style="margin: 0 0 12px; color: var(--danger); font-weight: 700;">{{.WithdrawError}}</p>{{end}}
+      <form method="post" action="/settings/withdraw">
+        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <div>
+          <label for="withdraw-current-password" style="display: block; font-size: 0.92rem; color: var(--muted); margin-bottom: 4px;">現在のパスワード</label>
+          <input id="withdraw-current-password" type="password" name="current_password" autocomplete="current-password" required style="font: inherit; width: 100%; max-width: 560px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink);">
+        </div>
+        <div style="margin-top: 12px;">
+          <button type="submit" class="delete-button">退会確認メールを送るで</button>
+        </div>
+      </form>
+      {{else}}
+      <p style="color: var(--muted); font-size: 0.92rem; margin: 0;">メールアドレスが未登録やから、管理者へ削除を依頼してや</p>
+      {{end}}
     </section>{{end}}
 <!--__FORK_CREDIT_HTML__-->
   </main>
@@ -283,6 +505,76 @@
         mq.addListener(update);
       }
       update();
+    })();
+    (() => {
+      const btn = document.getElementById('copy-ng-export');
+      const exportEl = document.getElementById('ng-export-text');
+      const feedbackEl = document.getElementById('copy-ng-export-feedback');
+      if (!btn || !exportEl) {
+        return;
+      }
+      const selectExport = () => {
+        try {
+          exportEl.focus();
+          exportEl.select();
+          if (typeof exportEl.setSelectionRange === 'function') {
+            exportEl.setSelectionRange(0, exportEl.value.length);
+          }
+          return exportEl.value.length > 0;
+        } catch (e) {
+          return false;
+        }
+      };
+      const onCopySuccess = () => {
+        btn.textContent = 'コピーしたで';
+        if (feedbackEl) {
+          feedbackEl.hidden = true;
+          feedbackEl.textContent = '';
+        }
+      };
+      const onCopyFallbackFailed = () => {
+        btn.textContent = 'コピーするで';
+        const selected = selectExport();
+        if (feedbackEl) {
+          feedbackEl.textContent = selected
+            ? '選択したから長押しでコピーしてや'
+            : 'コピーできへんかったわ。上の文字を長押しでコピーしてや';
+          feedbackEl.hidden = false;
+        }
+      };
+      const tryExecCommandCopy = () => {
+        if (!selectExport()) {
+          onCopyFallbackFailed();
+          return;
+        }
+        let copied = false;
+        try {
+          copied = typeof document.execCommand === 'function' && document.execCommand('copy') === true;
+        } catch (e) {
+          copied = false;
+        }
+        if (copied) {
+          onCopySuccess();
+        } else {
+          onCopyFallbackFailed();
+        }
+      };
+      btn.addEventListener('click', () => {
+        const text = exportEl.value || '';
+        if (!text) {
+          onCopyFallbackFailed();
+          return;
+        }
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          try {
+            Promise.resolve(navigator.clipboard.writeText(text)).then(onCopySuccess, tryExecCommandCopy);
+          } catch (e) {
+            tryExecCommandCopy();
+          }
+          return;
+        }
+        tryExecCommandCopy();
+      });
     })();
   </script>
 </body>

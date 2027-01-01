@@ -63,7 +63,7 @@ func TestThemeSettingAppliesToEveryPage(t *testing.T) {
 			t.Errorf("GET %s does not carry data-theme=\"light\" by default", path)
 		}
 	}
-	if body := get("/", srv.handleAdminPage); !strings.Contains(body, "· v1.8.1</footer>") {
+	if body := get("/", srv.handleAdminPage); !strings.Contains(body, `· v1.9.0 · <a href="/about"`) {
 		t.Errorf("admin page footer does not show the app version")
 	}
 
@@ -301,8 +301,8 @@ func TestThemeDarkButtonContrast(t *testing.T) {
 		t.Errorf("theme fragment still carries the unscoped button catch-all that made ghost buttons unreadable in dark mode")
 	}
 	for _, want := range []string{
-		// B 規則のセレクタに含まれるため残る期待値。
-		"table.users button:not(.danger):not(.sub)",
+		// B 規則のセレクタに含まれる期待値（danger -> delete-button 統一済み）。
+		"table.users button:not(.delete-button):not(.sub)",
 		// 代わりにベースの B 規則（§4.1 TestTopbarRoleStyles と同じ
 		// 決め方）を確かめる：主操作はアクセント塗り＋ --on-accent。
 		"background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); border-radius: 0; padding: 10px 18px;",
@@ -405,6 +405,22 @@ func TestThemeOnRemainingPages(t *testing.T) {
 	probeWantTheme(t, "history page (read)", code, body)
 	code, body = probeGet(t, hsrv, hsrv.handleHistoryPage, "/history?kind=post")
 	probeWantTheme(t, "history page (post)", code, body)
+	code, body = probeGet(t, hsrv, hsrv.handleRepliesPage, "/replies")
+	probeWantTheme(t, "replies page", code, body)
+	code, body = probeGet(t, hsrv, hsrv.handleRepliesPage, "/replies?all=1")
+	probeWantTheme(t, "replies page (all)", code, body)
+	code, body = probeGet(t, hsrv, hsrv.handleSearchPage, "/search")
+	probeWantTheme(t, "search page (unavailable)", code, body)
+	hsrv.dat = headerTestDat{}
+	code, body = probeGet(t, hsrv, hsrv.handleSearchPage, "/search")
+	probeWantTheme(t, "search page", code, body)
+	hsrv.dat = nil
+	code, body = probeGet(t, hsrv, hsrv.handleSnapshotsPage, "/settings/snapshots")
+	probeWantTheme(t, "snapshots page", code, body)
+	code, body = probeGet(t, hsrv, hsrv.handleAPIPassword, "/settings/api-password")
+	probeWantTheme(t, "api password page", code, body)
+	code, body = probeGet(t, hsrv, hsrv.handleHelpPage, "/help")
+	probeWantTheme(t, "help page", code, body)
 
 	poster := &stubPoster{postResult: &post.Result{
 		Kind:      post.KindConfirmation,
@@ -470,7 +486,7 @@ func TestThemeOnRemainingPages(t *testing.T) {
 
 	// 設定画面フッターのバージョン表示。
 	_, sbody := probeGet(t, bsrv, bsrv.handleSettingsPage, "/settings")
-	if !strings.Contains(sbody, "· v1.8.1</footer>") {
+	if !strings.Contains(sbody, `· v1.9.0 · <a href="/about"`) {
 		t.Errorf("settings page footer does not show the app version")
 	}
 

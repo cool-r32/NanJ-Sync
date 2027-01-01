@@ -3,14 +3,13 @@ package dat
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/romtenma/monasync/pkg/dbopen"
 )
 
 // Cache は生の DAT ファイルを専用の SQLite データベースファイルに
@@ -51,32 +50,16 @@ const (
 )
 
 func OpenCache(path string) (*Cache, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("create dat cache dir: %w", err)
-	}
+	return OpenCacheWithKey(path, nil)
+}
 
-	dsn := path
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	if !strings.Contains(dsn, "busy_timeout") {
-		dsn += sep + "_pragma=busy_timeout(10000)"
-		sep = "&"
-	}
-	if !strings.Contains(dsn, "journal_mode") {
-		dsn += sep + "_pragma=journal_mode(WAL)"
-		sep = "&"
-	}
-	if !strings.Contains(dsn, "synchronous") {
-		dsn += sep + "_pragma=synchronous(NORMAL)"
-	}
-
-	db, err := sql.Open("sqlite", dsn)
+// OpenCacheWithKey は派生済み暗号化鍵（nil なら平文）を使って DAT キャッシュを開く。
+// 使い捨てキャッシュのため、鍵有効時に平文キャッシュが残っていれば削除して作り直す。
+func OpenCacheWithKey(path string, key []byte) (*Cache, error) {
+	db, err := dbopen.Open(path, dbopen.Options{Key: key, CacheMode: true})
 	if err != nil {
 		return nil, fmt.Errorf("open dat cache: %w", err)
 	}
-	db.SetMaxOpenConns(1)
 
 	cache := &Cache{db: db, MaxBytes: DefaultMaxCacheBytes, hasLRU: true}
 	if _, err := db.ExecContext(context.Background(), `
@@ -175,15 +158,93 @@ func (c *Cache) Get(ctx context.Context, threadURL string) (Entry, bool, error) 
 	return Entry{}, false, fmt.Errorf("get dat cache: %w", err)
 }
 
-// isDatCacheLockedError は DB ロック失敗かどうか。store 層の
-// isDatabaseLockedError と同じ判定文字列（dat→store の依存を
-// 避けるため直書きしている。変えるときは両方いっしょに変える）。
-func isDatCacheLockedError(err error) bool {
-	if err == nil {
-		return false
+// ErrStopScan は ScanRawByURLs のコールバックから正常に走査を打ち切るための番兵エラー。
+var ErrStopScan = errors.New("dat: stop scan")
+
+const datCacheScanChunkSize = 64
+
+// ScanRawByURLs は指定 URL 群に一致するキャッシュエントリを 64 件チャンクで読み出し、
+// last_used_at を更新せずにコールバック fn へ順番に渡す。
+// 読み取り専用のため、LRU 順序や WAL 書き込みロックには影響しない。
+// fn が ErrStopScan を返した場合は残りの走査を打ち切って nil を返す。
+func (c *Cache) ScanRawByURLs(ctx context.Context, urls []string, fn func(Entry) error) error {
+	if c == nil || c.db == nil || fn == nil || len(urls) == 0 {
+		return nil
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "SQLITE_BUSY")
+	unique := make([]string, 0, len(urls))
+	seen := make(map[string]bool, len(urls))
+	for _, raw := range urls {
+		u := strings.TrimSpace(raw)
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		unique = append(unique, u)
+	}
+	if len(unique) == 0 {
+		return nil
+	}
+
+	for start := 0; start < len(unique); start += datCacheScanChunkSize {
+		end := start + datCacheScanChunkSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		chunk := unique[start:end]
+		if err := c.scanRawChunk(ctx, chunk, fn); err != nil {
+			if errors.Is(err, ErrStopScan) {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Cache) scanRawChunk(ctx context.Context, chunk []string, fn func(Entry) error) error {
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+	query := `SELECT url, body, last_modified, source, updated_at FROM dat_cache WHERE url IN (` + placeholders + `)`
+	args := make([]any, len(chunk))
+	for i, u := range chunk {
+		args[i] = u
+	}
+
+	var rows *sql.Rows
+	var err error
+	for attempt := 0; attempt <= datCachePutRetries; attempt++ {
+		rows, err = c.db.QueryContext(ctx, query, args...)
+		if err == nil {
+			break
+		}
+		if !isDatCacheLockedError(err) || attempt == datCachePutRetries {
+			return fmt.Errorf("scan dat cache: %w", err)
+		}
+		select {
+		case <-time.After(datCachePutRetryInterval):
+		case <-ctx.Done():
+			return fmt.Errorf("scan dat cache: %w", ctx.Err())
+		}
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var entry Entry
+		if err := rows.Scan(&entry.URL, &entry.Body, &entry.LastModified, &entry.Source, &entry.UpdatedAt); err != nil {
+			return fmt.Errorf("scan dat cache row: %w", err)
+		}
+		if err := fn(entry); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate dat cache rows: %w", err)
+	}
+	return nil
+}
+
+// isDatCacheLockedError は DB ロック失敗かどうかを判定する。
+func isDatCacheLockedError(err error) bool {
+	return dbopen.IsBusy(err)
 }
 
 // datCachePutRetries は Put のリトライ回数。DSN の busy_timeout(10s)

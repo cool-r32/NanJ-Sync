@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="{{.Theme}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>なんJ Sync — 保存ログ検索やで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
+  {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1d1a17;
+      --muted: #6b6258;
+      --line: rgba(77, 57, 36, 0.14);
+      --accent: #0f766e;
+      --accent-strong: #115e59;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding-bottom: 88px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif;
+      color: var(--ink);
+      background: #fbf6ee;
+    }
+
+    .shell {
+      width: min(900px, calc(100% - 20px));
+      margin: 16px auto 48px;
+    }
+
+    .log-search-form {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin: 14px 0 18px;
+    }
+    .log-search-form .search-label {
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+    .log-search-form input[type="search"] {
+      flex: 1 1 260px;
+      min-width: 0;
+      font: inherit;
+      line-height: 1.5;
+      min-height: calc(1.5em + 18px);
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      background: var(--input-bg);
+      color: var(--ink);
+    }
+    .log-search-form input[type="search"]::placeholder {
+      color: var(--muted);
+      opacity: 1;
+    }
+    .log-search-form .clear-link {
+      display: inline-flex;
+      align-items: center;
+      font: inherit;
+      line-height: 1.5;
+      min-height: calc(1.5em + 18px);
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      background: var(--input-bg);
+      color: var(--ink);
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .search-summary {
+      margin: 0 0 14px;
+      color: var(--muted);
+      font-size: 0.95rem;
+      font-weight: 700;
+    }
+
+    .rows { display: flex; flex-direction: column; gap: 12px; }
+    .row {
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+    }
+    .row-title {
+      font-weight: 700;
+      font-size: 1.02rem;
+      overflow-wrap: break-word;
+    }
+    .row a.title {
+      color: var(--accent-strong);
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .row a.title:hover { text-decoration: underline; }
+    .row-meta {
+      margin-top: 6px;
+      color: var(--muted);
+      font-size: 0.88rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 10px;
+      align-items: center;
+    }
+    .row-meta a {
+      color: var(--accent-strong);
+      text-decoration: none;
+    }
+    .row-meta a:hover { text-decoration: underline; }
+    .state-badge {
+      display: inline-block;
+      padding: 1px 8px;
+      border: 1px solid var(--muted);
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .hit-badge {
+      display: inline-block;
+      padding: 1px 8px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 0.78rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .excerpts {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+    .excerpt-item {
+      padding: 6px 0;
+    }
+    .excerpt-item + .excerpt-item {
+      border-top: 1px dashed var(--line);
+      padding-top: 8px;
+    }
+    .excerpt-head {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 10px;
+      align-items: baseline;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    .excerpt-head a.res-link {
+      color: var(--accent-strong);
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .excerpt-head a.res-link:hover { text-decoration: underline; }
+    .excerpt-head .res-author {
+      color: var(--ink);
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+    .excerpt-snippet {
+      margin-top: 4px;
+      color: var(--ink);
+      font-size: 0.94rem;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+    .more-hits {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 0.86rem;
+      font-weight: 700;
+    }
+
+    mark {
+      background: var(--accent);
+      color: var(--on-accent);
+      padding: 0 3px;
+      font-weight: 700;
+    }
+
+    .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; }
+    .pager a {
+      padding: 8px 16px;
+      border: 1px solid var(--line);
+      color: var(--accent-strong);
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .pager a.disabled { visibility: hidden; }
+    .pager .range { color: var(--muted); font-size: 0.9rem; text-align: center; }
+/*__APP_HEADER_CSS__*//*__TAB_BAR_CSS__*/  </style>
+</head>
+<body>
+  {{.AppHeader}}
+  <main class="shell">
+    <nav class="links"><a href="/">← スレ一覧やで</a></nav>
+    <h1>保存ログ検索やで</h1>
+    <p class="sub">サーバーに残っとる取得済み DAT から言葉を横断検索するで。新しく取りには行かへん（キャッシュに残っとる分だけや）</p>
+
+    <form class="log-search-form" method="get" action="/search">
+      <label class="search-label" for="log-search-input">探す言葉やで:</label>
+      <input class="btn-m" type="search" id="log-search-input" name="q" value="{{.Query}}" maxlength="200" placeholder="スペース区切りで AND 検索やで（本文・スレタイ・名前）"{{if .Disabled}} disabled{{end}}>
+      <button class="save-button btn-m" type="submit"{{if .Disabled}} disabled{{end}}>検索するで</button>
+      {{if .Query}}<a class="clear-link btn-m" href="/search">クリア</a>{{end}}
+    </form>
+
+    {{if .ErrorMessage}}
+    <p class="notice notice-state warn">{{.ErrorMessage}}</p>
+    {{else if not .HasQuery}}
+    <div class="empty">探したい言葉を入れて「検索するで」を押してや（キャッシュ済みのスレが対象やで）</div>
+    {{else if .Rows}}
+    <p class="search-summary">「{{.Query}}」で {{.TotalThreads}} スレ（{{.TotalHits}} 件）見つかったで（キャッシュ済み {{.ScannedThreads}} スレ中）</p>
+    {{if .Truncated}}
+    <p class="notice notice-state">200 スレ以上ヒットしたから、お気に入り優先・新しい順に 200 スレまで出しとるで。言葉を足して絞ってや</p>
+    {{end}}
+    <div class="rows">
+      {{range .Rows}}
+      <article class="row">
+        <div class="row-title"><a class="title" href="{{.ThreadHref}}">{{.TitleHTML}}</a></div>
+        <div class="row-meta">
+          {{with .Board}}<span>板やで: <a href="/board?from={{urlquery .From}}">{{.Board}}</a> ({{.Host}})</span>{{end}}
+          {{if eq .Origin "trash"}}<span class="state-badge">ゴミ箱</span>{{else if eq .Origin "history"}}<span class="state-badge">履歴</span>{{end}}
+          {{if .IsDead}}<span class="state-badge">DAT落ち</span>{{end}}
+          {{if .TitleOnly}}<span class="hit-badge">スレタイ一致</span>{{else}}<span class="hit-badge">{{.PostHitCount}} 件ヒット</span>{{end}}
+        </div>
+        {{if .Excerpts}}
+        <div class="excerpts">
+          {{range .Excerpts}}
+          <div class="excerpt-item">
+            <div class="excerpt-head">
+              <a class="res-link" href="{{.ResHref}}">&gt;&gt;{{.Number}}</a>
+              {{if .AuthorHTML}}<span class="res-author">{{.AuthorHTML}}</span>{{end}}
+              {{if .DateMain}}<span class="res-date">{{.DateMain}}</span>{{end}}
+            </div>
+            {{if .SnippetHTML}}<div class="excerpt-snippet">{{.SnippetHTML}}</div>{{end}}
+          </div>
+          {{end}}
+        </div>
+        {{end}}
+        {{if gt .RemainingHits 0}}<div class="more-hits">ほか {{.RemainingHits}} 件このスレでヒットしとるで</div>{{end}}
+      </article>
+      {{end}}
+    </div>
+    <nav class="pager">
+      {{if .HasPrev}}<a href="/search?q={{urlquery .Query}}&amp;page={{sub .Page 1}}">前へ</a>{{else}}<a class="disabled" aria-hidden="true">前へ</a>{{end}}
+      <span class="range">{{.Page}} ページ目 / 全 {{.TotalPages}} ページ（{{.TotalThreads}} スレ）</span>
+      {{if .HasNext}}<a href="/search?q={{urlquery .Query}}&amp;page={{add .Page 1}}">次へ</a>{{else}}<a class="disabled" aria-hidden="true">次へ</a>{{end}}
+    </nav>
+    {{else}}
+    <p class="search-summary">「{{.Query}}」で 0 スレ（0 件）見つかったで（キャッシュ済み {{.ScannedThreads}} スレ中）</p>
+    <div class="empty">「{{.Query}}」に合うレスはキャッシュに見つからんかったわ</div>
+    {{end}}
+<!--__FORK_CREDIT_HTML__-->
+  </main>
+  {{.TabBar}}
+</body>
+</html>

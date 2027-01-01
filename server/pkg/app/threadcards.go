@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"html/template"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/romtenma/monasync/pkg/store"
@@ -37,9 +38,21 @@ type threadCardData struct {
 //go:embed templates/threadcard.html
 var rawThreadCardTmpl string
 
+func joinIntsCSV(nums []int) string {
+	if len(nums) == 0 {
+		return ""
+	}
+	parts := make([]string, len(nums))
+	for i, n := range nums {
+		parts[i] = strconv.Itoa(n)
+	}
+	return strings.Join(parts, ",")
+}
+
 var threadCardTmpl = template.Must(template.New("thread-card").Funcs(template.FuncMap{
 	"urlquery":  url.QueryEscape,
 	"boardlink": boardLink,
+	"joinints":  joinIntsCSV,
 }).Parse(normalizeLF(rawThreadCardTmpl)))
 
 // renderThreadCard はスレ1件をカード HTML にする。ページの

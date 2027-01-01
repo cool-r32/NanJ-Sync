@@ -48,8 +48,11 @@ type viewerPost struct {
 	NGID      string
 	NGWatchoi string
 	BodyHTML  template.HTML
-	IsNew     bool // この表示の前の既読位置より後に投稿されたレス
-	Depth     int  // ツリー表示のインデント深さ; ツリー表示以外では 0
+	// IsNew はこの表示の前の既読位置より後に投稿されたレス
+	IsNew       bool
+	IsMine      bool // 自分の確定済みレス
+	IsReplyToMe bool // 自分の確定済みレスへの返信レス（NG・文脈コピーは除外）
+	Depth       int  // ツリー表示のインデント深さ; ツリー表示以外では 0
 	// Context はツリー表示で新しいレスの隣に出る、グレー表示の
 	// アンカー先コピーを示す (ChMate の配置)。コピーは
 	// ページ上の本物のレスではない: id="resN" を持たず (本物が
@@ -97,6 +100,7 @@ type viewerPageData struct {
 	// 一番近いお気に入りへのリンク; その側に無いときは nil
 	PrevUnread *viewerNavLink
 	NextUnread *viewerNavLink
+	AutoNext   *viewerNavLink
 	// Tree はツリー表示 (レスが返信構造順で、Depth でインデント)
 	// のとき true。既定の時系列表示とは異なる
 	Tree bool
@@ -111,6 +115,11 @@ type viewerPageData struct {
 	// Filter は有効な投稿者抽出 (WishList 03)。ページがスレ
 	// 全体を出しているときは nil
 	Filter *viewerFilterInfo
+	// FilterKind / FilterValue は抽出条件を維持したまま単一スレ新着チェックを行うためにフォームへ埋め込む。
+	FilterKind  string
+	FilterValue string
+	// CanCheckFresh はスレ単位の新着チェックボタンを出すかどうかを示す（お気に入り登録済みかつ DAT 取得有効）。
+	CanCheckFresh bool
 	// NG はあぼーんした件数 (WishList 22)。あぼーんが無いときは nil
 	NG *viewerNGInfo
 	// Message はスレ画面の上の注意バナー。返信ポップアップからの
@@ -401,7 +410,7 @@ func (st *threadViewState) loadThread() bool {
 	if err != nil {
 		message := "DAT 取れんかったわ…"
 		if errors.Is(err, dat.ErrForbidden) {
-			message = "5ch 側に取得を拒否されたわ（403）。このスレはスマホで読んでや"
+			message = forbiddenHostPrefix(st.threadURL, "") + "取得を拒否されたわ（403）。このスレはスマホで読んでや"
 		} else if errors.Is(err, dat.ErrNotFound) {
 			message = "DAT があらへんかったわ（DAT落ち先にも無いわ）"
 		}
@@ -607,6 +616,7 @@ func (st *threadViewState) buildPageData() viewerPageData {
 	// ルールと閾値をそれぞれ独立に読み込み、片方が取れなくてもページは壊さない。
 	// 抽出フィルタのあとに、スレ全体集計 (idCounts) を使ってあぼーんを適用する。
 	var ngInfo *viewerNGInfo
+	var hidden map[int]bool
 	rules, rerr := st.s.store.ListNGRules(st.r.Context(), st.username)
 	if rerr != nil {
 		log.Printf("viewer: NGルール取れんかったわ: %v", rerr)
@@ -616,16 +626,40 @@ func (st *threadViewState) buildPageData() viewerPageData {
 		log.Printf("viewer: ID回数あぼーん閾値取れんかったわ: %v", terr)
 		idThreshold = 0
 	}
+	chain := false
 	if len(rules) > 0 || idThreshold >= ngIDCountMinActiveThreshold {
-		chain, cerr := st.s.store.NGChainAboon(st.r.Context(), st.username)
+		var cerr error
+		chain, cerr = st.s.store.NGChainAboon(st.r.Context(), st.username)
 		if cerr != nil {
 			log.Printf("viewer: 連鎖あぼーん設定取れんかったわ: %v", cerr)
 		}
-		hidden := computeAboonSetWithIDThreshold(st.result.Thread.Posts, rules, chain, idCounts, idThreshold)
+		hidden = computeAboonSetWithIDThreshold(st.result.Thread.Posts, rules, chain, idCounts, idThreshold)
 		var ngCount int
 		posts, ngCount = applyAboon(posts, hidden)
 		if ngCount > 0 {
 			ngInfo = &viewerNGInfo{Count: ngCount}
+		}
+	}
+
+	// お気に入りスレのみ自分の確定済みレス・返信レスを判定して目印を付与する。
+	if st.isFavorite {
+		ownNums, oerr := st.s.store.ListUserThreadPostNumbers(st.r.Context(), st.username, st.threadURL)
+		if oerr != nil {
+			log.Printf("viewer: 自分のレス番号取得失敗 %s: %v", st.threadURL, oerr)
+		}
+		ownSet, replySet, replyNums := computeThreadReplies(st.threadURL, st.result.Thread.Posts, ownNums, hidden)
+		if sameOriginRequest(st.r) {
+			if serr := st.s.store.SetThreadReplies(st.r.Context(), st.username, st.threadURL, replyNums); serr != nil {
+				log.Printf("viewer: 返信検出結果保存失敗 %s: %v", st.threadURL, serr)
+			}
+		}
+		if len(ownSet) > 0 {
+			for i := range posts {
+				posts[i].IsMine = ownSet[posts[i].Number]
+				if !posts[i].Context && !posts[i].Aboon {
+					posts[i].IsReplyToMe = replySet[posts[i].Number]
+				}
+			}
 		}
 	}
 
@@ -662,6 +696,11 @@ func (st *threadViewState) buildPageData() viewerPageData {
 		}
 	}
 
+	_, canPostUser, _, err := st.s.postAccess(st.r.Context(), st.username)
+	if err != nil {
+		log.Printf("書き込み権限判定でエラーや: %v", err)
+		canPostUser = false
+	}
 	data := viewerPageData{
 		Title:              title,
 		URL:                st.threadURL,
@@ -675,7 +714,8 @@ func (st *threadViewState) buildPageData() viewerPageData {
 		Tree:               st.treeMode && !st.filterActive,
 		IsFavorite:         st.isFavorite,
 		LinkSig:            st.linkSig,
-		CanPost:            st.isFavorite && st.s.poster.factory != nil && post.PostableThreadURL(st.threadURL),
+		CanPost:            st.isFavorite && canPostUser && post.PostableThreadURL(st.threadURL),
+		CanCheckFresh:      st.isFavorite && st.s.dat != nil,
 		Filter:             filterInfo,
 		NG:                 ngInfo,
 		Message:            st.r.URL.Query().Get("message"),
@@ -687,12 +727,16 @@ func (st *threadViewState) buildPageData() viewerPageData {
 		FontStyle:          st.s.fontStyle(st.r.Context()),
 		Theme:              st.s.themeName(st.r.Context()),
 	}
+	if st.filterActive {
+		data.FilterKind = st.filterKind
+		data.FilterValue = st.filterValue
+	}
 	// 次スレは 5ch の板だけ (したらばはスレ立てに対応していない)。
 	// スレキーの長さは関係ない (新しく立てるスレのため)。
 	if st.isFavorite {
 		if loc, ok := dat.ParseThreadURL(st.threadURL); ok && !dat.IsShitarabaURL(st.threadURL) {
 			data.BoardURL = loc.BoardURL()
-			data.CanNextThread = st.s.poster.factory != nil
+			data.CanNextThread = canPostUser
 		}
 	}
 	if st.prevUnread != nil {
@@ -700,6 +744,9 @@ func (st *threadViewState) buildPageData() viewerPageData {
 	}
 	if st.nextUnread != nil {
 		data.NextUnread = &viewerNavLink{URL: st.nextUnread.URL, Title: st.nextUnread.Title}
+	}
+	if st.isFavorite && st.record.NextThreadURL != "" {
+		data.AutoNext = st.s.findLinkedNextThread(st.r.Context(), st.username, st.record.NextThreadURL)
 	}
 	return data
 }

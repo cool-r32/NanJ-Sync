@@ -12,6 +12,7 @@ import (
 
 	"github.com/romtenma/monasync/pkg/dat"
 	"github.com/romtenma/monasync/pkg/post"
+	"github.com/romtenma/monasync/pkg/store"
 )
 
 // 書き込みエンドポイントは WebUI から板 (5ch と したらば) への
@@ -29,28 +30,40 @@ import (
 type postFormData struct {
 	Title   string
 	URL     string
-	Name    string
-	Mail    string
-	Message string
-	Notice  string
+	Name                string
+	Mail                string
+	Message             string
+	DefaultAction       string
+	AppliedDefaultScope string
+	HasThreadDefault    bool
+	HasBoardDefault     bool
+	Notice              string
 	Detail  string
 	// ShowUplift は「UPLIFT で書き込むで」チェックボックスを
-	// 出すかどうか (WishList 08): 会員が設定済みの 5ch 対象
-	// のときだけ。UseUplift はチェックボックスの状態 —
-	// 既定はチェック済み、エラー再表示でも保持されるため、
-	// リトライ時は読み手の選択通りに送信される。
+	// 出すかどうか: 会員が設定済みの 5ch 対象のときだけ。
+	// UseUplift はチェックボックスの状態 — 初回既定は OFF で、
+	// GET 時はユーザーごとの前回選択を復元し、エラー再表示では
+	// その回の送信値を保持する。
 	ShowUplift bool
 	UseUplift  bool
 	// ShowDonguri は「どんぐりで書き込むで」チェックボックスを
-	// 出すかどうか (WishList 12): 警備員●が設定済みの 5ch 対象
-	// のときだけ。UseDonguri はチェックボックスの状態 —
-	// 既定はチェック済み、エラー再表示でも保持される。
+	// 出すかどうか: 警備員●が設定済みの 5ch 対象のときだけ。
+	// UseDonguri はチェックボックスの状態 — 初回既定は OFF で、
+	// GET 時はユーザーごとの前回選択を復元し、エラー再表示では
+	// その回の送信値を保持する。
 	ShowDonguri bool
 	UseDonguri  bool
-	AppHeader   template.HTML
-	FontStyle   template.HTML
-	Theme       string
-	CSRFToken   string
+	// BrowserCredentials は解禁された一般 DB ユーザーの 5ch 投稿時に true となり、
+	// UPLIFT・どんぐりのブラウザ側入力欄（既定 OFF・非保存）を表示する。
+	BrowserCredentials bool
+	DailyPostLimit     int
+	DailyPostCount     int
+	DailyRemain        int
+	DailyLimitReached  bool
+	AppHeader          template.HTML
+	FontStyle          template.HTML
+	Theme              string
+	CSRFToken          string
 }
 
 //go:embed templates/post_form.html
@@ -126,12 +139,26 @@ func (s *Server) handlePostForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	threadURL := strings.TrimSpace(r.URL.Query().Get("url"))
-	title, _, ok := s.postTarget(w, r, username, threadURL)
+	isEnv, ok := s.checkPostAccessOrRender(w, r, username)
 	if !ok {
 		return
 	}
-	form := postFormData{Title: title, URL: threadURL, UseUplift: true, UseDonguri: true}
+	threadURL := strings.TrimSpace(r.URL.Query().Get("url"))
+	title, _, ok := s.postTarget(w, r, isEnv, username, threadURL)
+	if !ok {
+		return
+	}
+	useUplift, useDonguri := s.loadPostToggleDefaults(r.Context(), isEnv, username, threadURL)
+	form := postFormData{Title: title, URL: threadURL, UseUplift: useUplift, UseDonguri: useDonguri, DefaultAction: postDefaultActionKeep}
+	if resolved, err := s.store.ResolvePostDefaultForThread(r.Context(), username, threadURL); err == nil {
+		form.Name = resolved.Name
+		form.Mail = resolved.Mail
+		form.AppliedDefaultScope = string(resolved.AppliedScope)
+		form.HasThreadDefault = resolved.HasThreadDefault
+		form.HasBoardDefault = resolved.HasBoardDefault
+	} else {
+		log.Printf("書き込み: 名前・メール既定値取れんかったわ %s: %v", threadURL, err)
+	}
 	// 返信 (WishList 14): ?reply=N で本文欄に >>N を、&quote=1
 	// なら参照レスの本文を "> " 付きで足して開く。N が範囲外や
 	// DAT が取得できないときは replyPrefill がエラーを描き、
@@ -143,7 +170,7 @@ func (s *Server) handlePostForm(w http.ResponseWriter, r *http.Request) {
 		}
 		form.Message = message
 	}
-	s.renderPostForm(w, r, form)
+	s.renderPostForm(w, r, http.StatusOK, isEnv, form)
 }
 
 // replyPrefill は返信プリフィルの本文を作る (WishList 14):
@@ -214,6 +241,51 @@ func (s *Server) donguriCheckboxOffered(username string, threadURL string) bool 
 	return poster.DonguriEnabled()
 }
 
+// loadPostToggleDefaults は初回フォーム表示（GET）時のチェックボックス初期値を返す。
+// 一般 DB ユーザーは常に OFF（settings を参照しない）。.env アカウントは提示対象のみ
+// ユーザー別の記憶値を読み出し、未設定または読み出しエラー時は OFF とする。
+func (s *Server) loadPostToggleDefaults(ctx context.Context, isEnv bool, username, targetURL string) (useUplift, useDonguri bool) {
+	if !isEnv || s.store == nil || username == "" {
+		return false, false
+	}
+	if s.upliftCheckboxOffered(username, targetURL) {
+		v, err := s.store.PostUseUplift(ctx, username)
+		if err != nil {
+			log.Printf("書き込み: UPLIFT 選択状態取れんかったわ: %v", err)
+		} else {
+			useUplift = v
+		}
+	}
+	if s.donguriCheckboxOffered(username, targetURL) {
+		v, err := s.store.PostUseDonguri(ctx, username)
+		if err != nil {
+			log.Printf("書き込み: どんぐり選択状態取れんかったわ: %v", err)
+		} else {
+			useDonguri = v
+		}
+	}
+	return useUplift, useDonguri
+}
+
+// savePostToggleChoices は事前検証通過後の掲示板送信直前に、提示されているチェックボックスの
+// 選択状態のみをユーザー別に記憶する。resolvePostOptions が未提示時に返す true を
+// 保存しないよう、提示可否を個別に確認したうえでフォーム値を読み取る。
+func (s *Server) savePostToggleChoices(ctx context.Context, isEnv bool, username, targetURL string, r *http.Request) {
+	if !isEnv || s.store == nil || username == "" || r == nil {
+		return
+	}
+	if s.upliftCheckboxOffered(username, targetURL) {
+		if err := s.store.SetPostUseUplift(ctx, username, r.FormValue("uplift") == "1"); err != nil {
+			log.Printf("書き込み: UPLIFT 選択状態保存できんかったわ: %v", err)
+		}
+	}
+	if s.donguriCheckboxOffered(username, targetURL) {
+		if err := s.store.SetPostUseDonguri(ctx, username, r.FormValue("donguri") == "1"); err != nil {
+			log.Printf("書き込み: どんぐり選択状態保存できんかったわ: %v", err)
+		}
+	}
+}
+
 const confirmPageCSP = "default-src 'self'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self'; object-src 'none'; base-uri 'none'"
 
 type postConfirmer interface {
@@ -236,8 +308,112 @@ func (s *Server) resolvePostOptions(r *http.Request, username, targetURL string)
 	return useUplift, useDonguri
 }
 
+func (s *Server) checkPostAccessOrRender(w http.ResponseWriter, r *http.Request, username string) (isEnv bool, ok bool) {
+	isEnv, allowed, unavailable, err := s.postAccess(r.Context(), username)
+	if err != nil {
+		log.Printf("書き込み権限確認でエラーや: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return false, false
+	}
+	if unavailable {
+		s.renderPostUnavailable(w, r)
+		return false, false
+	}
+	if !allowed {
+		s.renderPostForbidden(w, r)
+		return false, false
+	}
+	return isEnv, true
+}
+
+func (s *Server) checkDailyPostLimit(w http.ResponseWriter, r *http.Request, username string) bool {
+	count, err := s.store.CountTodayPostHistory(r.Context(), username)
+	if err != nil {
+		log.Printf("書き込み上限カウントでエラーや: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return false
+	}
+	if count >= store.UnlockedUserDailyPostLimit {
+		s.renderPostDailyLimit(w, r)
+		return false
+	}
+	return true
+}
+
+func (s *Server) buildBrowserPostOptions(r *http.Request, isEnv bool, username, targetURL string) (opts post.PostOptions, useUplift, useDonguri bool, errMsg string) {
+	if isEnv {
+		useUplift, useDonguri = s.resolvePostOptions(r, username, targetURL)
+		return post.PostOptions{NoUplift: !useUplift, NoDonguri: !useDonguri}, useUplift, useDonguri, ""
+	}
+	if dat.IsShitarabaURL(targetURL) || dat.IsShitarabaHost(targetURL) {
+		return post.PostOptions{StrictCredentials: true, NoUplift: true, NoDonguri: true}, false, false, ""
+	}
+	useUplift = r.FormValue("uplift") == "1"
+	useDonguri = r.FormValue("donguri") == "1"
+	opts = post.PostOptions{
+		StrictCredentials: true,
+		NoUplift:          !useUplift,
+		NoDonguri:         !useDonguri,
+	}
+	if useUplift {
+		uEmail := strings.TrimSpace(r.FormValue("uplift_email"))
+		uPass := r.FormValue("uplift_password")
+		uSID := strings.TrimSpace(r.FormValue("uplift_sid"))
+		if uSID == "" && (uEmail == "" || uPass == "") {
+			return opts, useUplift, useDonguri, "UPLIFT で書くにはメールアドレスとパスワード、または SID を入れてや"
+		}
+		if uSID != "" && !post.ValidCookieTokenValue(uSID) {
+			return opts, useUplift, useDonguri, "UPLIFT SID の形式が不正やで"
+		}
+		opts.EphemeralUplift = &post.UpliftConfig{
+			Email:    uEmail,
+			Password: uPass,
+			SID:      uSID,
+		}
+	}
+	if useDonguri {
+		dEmail := strings.TrimSpace(r.FormValue("donguri_email"))
+		dPass := r.FormValue("donguri_password")
+		dAcorn := strings.TrimSpace(r.FormValue("donguri_acorn"))
+		if dAcorn == "" && (dEmail == "" || dPass == "") {
+			return opts, useUplift, useDonguri, "どんぐりで書くにはメールアドレスとパスワード、または acorn を入れてや"
+		}
+		if dAcorn != "" && !post.ValidCookieTokenValue(dAcorn) {
+			return opts, useUplift, useDonguri, "どんぐり acorn の形式が不正やで"
+		}
+		opts.EphemeralDonguri = &post.DonguriConfig{
+			Email:    dEmail,
+			Password: dPass,
+			Acorn:    dAcorn,
+		}
+	}
+	return opts, useUplift, useDonguri, ""
+}
+
+func (s *Server) dailyPostQuota(ctx context.Context, isEnv bool, username string) (limit, count, remain int, reached bool) {
+	if isEnv || s.store == nil {
+		return 0, 0, 0, false
+	}
+	limit = store.UnlockedUserDailyPostLimit
+	var err error
+	count, err = s.store.CountTodayPostHistory(ctx, username)
+	if err != nil {
+		log.Printf("書き込み件数取得でエラーや: %v", err)
+		count = 0
+	}
+	remain = limit - count
+	if remain < 0 {
+		remain = 0
+	}
+	return limit, count, remain, count >= limit
+}
+
 func (s *Server) handlePostSubmit(w http.ResponseWriter, r *http.Request) {
 	username, ok := s.authenticateSession(w, r)
+	if !ok {
+		return
+	}
+	isEnv, ok := s.checkPostAccessOrRender(w, r, username)
 	if !ok {
 		return
 	}
@@ -246,38 +422,55 @@ func (s *Server) handlePostSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	threadURL := strings.TrimSpace(r.FormValue("url"))
-	title, poster, ok := s.postTarget(w, r, username, threadURL)
+	if !isEnv {
+		unlock := s.lockUserPost(username)
+		defer unlock()
+		if !s.checkDailyPostLimit(w, r, username) {
+			return
+		}
+	}
+	title, poster, ok := s.postTarget(w, r, isEnv, username, threadURL)
 	if !ok {
 		return
 	}
+	defaultAction := normalizePostDefaultAction(r.FormValue("default_action"))
 	form := postFormData{
-		Title:   title,
-		URL:     threadURL,
-		Name:    r.FormValue("name"),
-		Mail:    r.FormValue("mail"),
-		Message: r.FormValue("message"),
+		Title:         title,
+		URL:           threadURL,
+		Name:          r.FormValue("name"),
+		Mail:          r.FormValue("mail"),
+		Message:       r.FormValue("message"),
+		DefaultAction: defaultAction,
 	}
-	useUplift, useDonguri := s.resolvePostOptions(r, username, threadURL)
+	opts, useUplift, useDonguri, credErr := s.buildBrowserPostOptions(r, isEnv, username, threadURL)
 	form.UseUplift = useUplift
-	// どんぐりチェックボックス (WishList 12) も同じ扱い:
-	// フォームが出したときだけ存在し、出したのに欄が無いのは
-	// 読み手がチェックを外したということ。
 	form.UseDonguri = useDonguri
-	if strings.TrimSpace(form.Message) == "" {
-		form.Notice = "本文入れてや"
-		s.renderPostForm(w, r, form)
+	if credErr != "" {
+		form.Notice = credErr
+		s.renderPostForm(w, r, http.StatusBadRequest, isEnv, form)
 		return
 	}
+	if msg := validatePostDefaultSubmission(defaultAction, form.Name, form.Mail); msg != "" {
+		form.Notice = msg
+		s.renderPostForm(w, r, http.StatusBadRequest, isEnv, form)
+		return
+	}
+	if strings.TrimSpace(form.Message) == "" {
+		form.Notice = "本文入れてや"
+		s.renderPostForm(w, r, http.StatusOK, isEnv, form)
+		return
+	}
+	opts.DefaultAction = defaultAction
+	s.savePostToggleChoices(r.Context(), isEnv, username, threadURL, r)
 
-	result, err := poster.PostWithOptions(r.Context(), threadURL, form.Name, form.Mail, form.Message,
-		post.PostOptions{NoUplift: !useUplift, NoDonguri: !useDonguri})
+	result, err := poster.PostWithOptions(r.Context(), threadURL, form.Name, form.Mail, form.Message, opts)
 	if err != nil {
 		log.Printf("書き込み送信あかんかったわ %s: %v", threadURL, err)
 		form.Notice = "投稿送れんかったわ（通信エラー等や）。時間おいてもう一回やってや"
-		s.renderPostForm(w, r, form)
+		s.renderPostForm(w, r, http.StatusOK, isEnv, form)
 		return
 	}
-	s.renderPostOutcome(w, r, username, result, &form)
+	s.renderPostOutcome(w, r, isEnv, username, result, &form)
 }
 
 // handlePostConfirm は、読み手がボタンを押したときに中継
@@ -292,9 +485,20 @@ func (s *Server) handlePostConfirm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	isEnv, ok := s.checkPostAccessOrRender(w, r, username)
+	if !ok {
+		return
+	}
+	if !isEnv {
+		unlock := s.lockUserPost(username)
+		defer unlock()
+		if !s.checkDailyPostLimit(w, r, username) {
+			return
+		}
+	}
 	poster := s.posterFor(username)
 	if poster == nil {
-		s.renderPostUnavailable(w, r)
+		s.renderPostForbidden(w, r)
 		return
 	}
 	if err := r.ParseForm(); err != nil {
@@ -319,7 +523,7 @@ func (s *Server) handlePostConfirm(w http.ResponseWriter, r *http.Request) {
 		s.renderPostResult(w, r, postResultData{Message: "確認の送信に失敗したわ（通信エラー等や）"})
 		return
 	}
-	s.renderPostOutcome(w, r, username, result, nil)
+	s.renderPostOutcome(w, r, isEnv, username, result, nil)
 }
 
 // renderPostOutcome は分類済みの書き込み結果を1つ描く:
@@ -328,10 +532,36 @@ func (s *Server) handlePostConfirm(w http.ResponseWriter, r *http.Request) {
 // 分かっている間は (新規送信) その値で書き込みフォームを描き
 // 直し、分からない場合は (確認の送信 — 欄は設計上サーバー側に
 // 残っている) 結果ページを描く。
-func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, username string, result *post.Result, form *postFormData) {
+func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, isEnv bool, username string, result *post.Result, form *postFormData) {
 	switch result.Kind {
 	case post.KindSuccess:
-		s.recordPostHistory(r.Context(), username, result, form)
+		prevCachedLast := s.cachedLastPostNumber(r.Context(), result.ThreadURL)
+		postNum, freshRes := s.refreshThreadAfterPost(r.Context(), username, result.ThreadURL, result.PostedBody, prevCachedLast)
+		s.recordPostHistoryWithNumber(r.Context(), r, username, result, form, postNum)
+		action := result.DefaultAction
+		postedName := result.PostedName
+		postedMail := result.PostedMail
+		threadTitle := ""
+		if form != nil {
+			action = form.DefaultAction
+			postedName = form.Name
+			postedMail = form.Mail
+			threadTitle = form.Title
+		} else if rec, found, gerr := s.store.GetThread(r.Context(), username, result.ThreadURL); gerr == nil && found {
+			threadTitle = rec.Title
+		}
+		s.applyPostDefaultOutcome(r.Context(), username, action, result.ThreadURL, "", threadTitle, postedName, postedMail)
+		if freshRes != nil && freshRes.Thread != nil {
+			ownNums, oerr := s.store.ListUserThreadPostNumbers(r.Context(), username, result.ThreadURL)
+			if oerr != nil {
+				log.Printf("書き込み後の返信検出: 自分のレス番号取得失敗 %s: %v", result.ThreadURL, oerr)
+			}
+			var ngSnap replyNGSnapshot
+			if len(ownNums) > 0 {
+				ngSnap = s.loadReplyNGSnapshot(r.Context(), username)
+			}
+			s.updateThreadRepliesFromDAT(r.Context(), username, result.ThreadURL, freshRes.Thread.Posts, ownNums, ngSnap)
+		}
 		http.Redirect(w, r, "/thread?url="+url.QueryEscape(result.ThreadURL), http.StatusSeeOther)
 	case post.KindConfirmation:
 		title := result.ThreadURL
@@ -353,12 +583,12 @@ func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, usern
 			data.Token = result.Confirmation.Token
 			data.SubmitLabel = result.Confirmation.SubmitLabel
 		}
-		renderHTML(w, http.StatusOK, false, postConfirmTmpl, data, "書き込み確認画面描けんかったわ")
+		renderHTML(w, http.StatusOK, true, postConfirmTmpl, data, "書き込み確認画面描けんかったわ")
 	default:
 		if form != nil {
 			form.Notice = result.Message
 			form.Detail = result.Detail
-			s.renderPostForm(w, r, *form)
+			s.renderPostForm(w, r, http.StatusOK, isEnv, *form)
 			return
 		}
 		s.renderPostResult(w, r, postResultData{
@@ -369,12 +599,16 @@ func (s *Server) renderPostOutcome(w http.ResponseWriter, r *http.Request, usern
 	}
 }
 
-// recordPostHistory は書き込み成功を書き込み履歴へ残す
-// (WishList 18)。タイトルはフォームが持っていればそちら、
-// 確認経由 (form が nil) は保存済みスレから取る。抜粋は送った
-// 本文の先頭 100 文字のみ。履歴の失敗で書き込み自体を
-// 壊してはならないため、エラーはログ出力のみ行う。
-func (s *Server) recordPostHistory(ctx context.Context, username string, result *post.Result, form *postFormData) {
+// recordPostHistory は書き込み成功をレス番号未確定（0）で書き込み履歴へ残す互換入口。
+func (s *Server) recordPostHistory(ctx context.Context, r *http.Request, username string, result *post.Result, form *postFormData) {
+	s.recordPostHistoryWithNumber(ctx, r, username, result, form, 0)
+}
+
+// recordPostHistoryWithNumber は書き込み成功を確定済みレス番号付きで書き込み履歴へ残す。
+// タイトルはフォームが持っていればそちら、確認経由 (form が nil) は保存済みスレから取る。
+// 抜粋は送った本文の先頭 100 文字のみ。IP は (*Server).clientIPKey で全書き込みに記録する。
+// 履歴の失敗で書き込み自体を壊してはならないため、エラーはログ出力のみ行う。
+func (s *Server) recordPostHistoryWithNumber(ctx context.Context, r *http.Request, username string, result *post.Result, form *postFormData, postNumber int) {
 	title := ""
 	if form != nil {
 		title = form.Title
@@ -384,7 +618,11 @@ func (s *Server) recordPostHistory(ctx context.Context, username string, result 
 			title = record.Title
 		}
 	}
-	if err := s.store.RecordPost(ctx, username, result.ThreadURL, title, excerptOf(result.PostedBody)); err != nil {
+	ip := ""
+	if r != nil {
+		ip = s.clientIPKey(r)
+	}
+	if err := s.store.RecordPostWithMeta(ctx, username, result.ThreadURL, title, excerptOf(result.PostedBody), ip, postNumber); err != nil {
 		log.Printf("書き込み履歴残せんかったわ %s: %v", result.ThreadURL, err)
 	}
 }
@@ -394,10 +632,15 @@ func (s *Server) recordPostHistory(ctx context.Context, username string, result 
 // でなければならない — viewer と同じガードのため、このエンド
 // ポイントが任意スレへの書き込みプロキシにはならない。
 // 失敗は自身で描き、進めてよいかどうかを返す。
-func (s *Server) postTarget(w http.ResponseWriter, r *http.Request, username, threadURL string) (title string, poster threadPoster, ok bool) {
+func (s *Server) postTarget(w http.ResponseWriter, r *http.Request, isEnv bool, username, threadURL string) (title string, poster threadPoster, ok bool) {
 	poster = s.posterFor(username)
 	if poster == nil {
-		s.renderPostUnavailable(w, r)
+		if !isEnv {
+			// checkPostAccessOrRender 通過後に管理者の post_disable と競合した場合の防御。
+			s.renderPostForbidden(w, r)
+		} else {
+			s.renderPostUnavailable(w, r)
+		}
 		return "", nil, false
 	}
 	if threadURL == "" {
@@ -424,28 +667,39 @@ func (s *Server) postTarget(w http.ResponseWriter, r *http.Request, username, th
 	return threadURL, poster, true
 }
 
-func (s *Server) renderPostForm(w http.ResponseWriter, r *http.Request, data postFormData) {
-	// 呼び出し側ではなくここで導くため、フォームのどの描画
-	// (初回表示、エラー再表示、結果の再表示) でも UPLIFT・
-	// どんぐりのチェックボックスは同じ条件で表示される。
-	data.ShowUplift = s.upliftCheckboxOffered(usernameFromContext(r.Context()), data.URL)
-	data.ShowDonguri = s.donguriCheckboxOffered(usernameFromContext(r.Context()), data.URL)
+func (s *Server) renderPostForm(w http.ResponseWriter, r *http.Request, status int, isEnv bool, data postFormData) {
+	username := usernameFromContext(r.Context())
+	data.DefaultAction = normalizePostDefaultAction(data.DefaultAction)
+	if !data.HasThreadDefault && !data.HasBoardDefault && s.store != nil {
+		if resolved, err := s.store.ResolvePostDefaultForThread(r.Context(), username, data.URL); err == nil {
+			data.HasThreadDefault = resolved.HasThreadDefault
+			data.HasBoardDefault = resolved.HasBoardDefault
+		}
+	}
+	if isEnv {
+		data.ShowUplift = s.upliftCheckboxOffered(username, data.URL)
+		data.ShowDonguri = s.donguriCheckboxOffered(username, data.URL)
+	} else {
+		data.BrowserCredentials = !dat.IsShitarabaURL(data.URL) && !dat.IsShitarabaHost(data.URL)
+		data.DailyPostLimit, data.DailyPostCount, data.DailyRemain, data.DailyLimitReached = s.dailyPostQuota(r.Context(), false, username)
+	}
 	data.AppHeader = s.appHeader(r)
 	data.FontStyle = s.fontStyle(r.Context())
 	data.Theme = s.themeName(r.Context())
 	data.CSRFToken = csrfTokenFromContext(r)
-	renderHTML(w, http.StatusOK, false, postFormTmpl, data, "書き込みフォーム描けんかったわ")
+	renderHTML(w, status, true, postFormTmpl, data, "書き込みフォーム描けんかったわ")
 }
 
+// renderPostResult は書き込み系専用の結果画面を Cache-Control: no-store 付きで描く。
 func (s *Server) renderPostResult(w http.ResponseWriter, r *http.Request, data postResultData) {
 	data.AppHeader = s.appHeader(r)
 	data.FontStyle = s.fontStyle(r.Context())
 	data.Theme = s.themeName(r.Context())
-	renderHTML(w, http.StatusOK, false, postResultTmpl, data, "書き込み結果画面描けんかったわ")
+	renderHTML(w, http.StatusOK, true, postResultTmpl, data, "書き込み結果画面描けんかったわ")
 }
 
 func (s *Server) renderPostUnsupported(w http.ResponseWriter, r *http.Request) {
-	renderHTML(w, http.StatusBadRequest, false, postResultTmpl, postResultData{
+	renderHTML(w, http.StatusBadRequest, true, postResultTmpl, postResultData{
 		Message:   "この掲示板の形式には書き込み対応しとらんのや",
 		AppHeader: s.appHeader(r),
 		FontStyle: s.fontStyle(r.Context()),
@@ -454,10 +708,28 @@ func (s *Server) renderPostUnsupported(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderPostUnavailable(w http.ResponseWriter, r *http.Request) {
-	renderHTML(w, http.StatusServiceUnavailable, false, postResultTmpl, postResultData{
+	renderHTML(w, http.StatusServiceUnavailable, true, postResultTmpl, postResultData{
 		Message:   "書き込みはこのサーバーでは使えんのや",
 		AppHeader: s.appHeader(r),
 		FontStyle: s.fontStyle(r.Context()),
 		Theme:     s.themeName(r.Context()),
 	}, "書き込み無効画面描けんかったわ")
+}
+
+func (s *Server) renderPostForbidden(w http.ResponseWriter, r *http.Request) {
+	renderHTML(w, http.StatusForbidden, true, postResultTmpl, postResultData{
+		Message:   "このアカウントはまだ書き込みが解禁されとらへんで。管理者にお願いしてや",
+		AppHeader: s.appHeader(r),
+		FontStyle: s.fontStyle(r.Context()),
+		Theme:     s.themeName(r.Context()),
+	}, "書き込み未解禁画面描けんかったわ")
+}
+
+func (s *Server) renderPostDailyLimit(w http.ResponseWriter, r *http.Request) {
+	renderHTML(w, http.StatusTooManyRequests, true, postResultTmpl, postResultData{
+		Message:   "今日の書き込み上限（10 件）に達したで。また明日書いてや",
+		AppHeader: s.appHeader(r),
+		FontStyle: s.fontStyle(r.Context()),
+		Theme:     s.themeName(r.Context()),
+	}, "書き込み上限画面描けんかったわ")
 }

@@ -3,7 +3,6 @@ package app
 import (
 	_ "embed"
 	"errors"
-	"html/template"
 	"log"
 	"net/http"
 	"strings"
@@ -26,7 +25,7 @@ type passwordResetPageData struct {
 //go:embed templates/password_reset.html
 var rawPasswordResetPageTmpl string
 
-var passwordResetPageTmpl = template.Must(template.New("password-reset-page").Parse(buildAuthFlowTemplate(rawPasswordResetPageTmpl)))
+var passwordResetPageTmpl = buildAuthFlowWithMeterTemplate(rawPasswordResetPageTmpl)
 
 func (s *Server) handlePasswordReset(w http.ResponseWriter, r *http.Request) {
 	if !s.mailEnabled() {
@@ -53,7 +52,7 @@ func (s *Server) handlePasswordReset(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}
-		ip := clientIPKey(r.RemoteAddr)
+		ip := s.clientIPKey(r)
 		if s.authRateLimited(ip) {
 			w.Header().Set("Retry-After", "60")
 			http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
@@ -156,6 +155,10 @@ func (s *Server) handlePasswordResetComplete(w http.ResponseWriter, r *http.Requ
 		renderErr(http.StatusBadRequest, normEmail, errMsgPasswordMismatch)
 		return
 	}
+	if msg, ok := validateStrongPassword("", normEmail, password); !ok {
+		renderErr(http.StatusBadRequest, normEmail, msg)
+		return
+	}
 
 	verified, err := s.store.VerifyEmailCode(r.Context(), normEmail, store.EmailCodePurposeReset, code)
 	if err != nil {
@@ -180,6 +183,10 @@ func (s *Server) handlePasswordResetComplete(w http.ResponseWriter, r *http.Requ
 	}
 	if !found || s.cfg.IsEnvAccount(user.Username) {
 		renderErr(http.StatusBadRequest, normEmail, errMsgCodeExpired)
+		return
+	}
+	if msg, ok := validateStrongPassword(user.Username, normEmail, password); !ok {
+		renderErr(http.StatusBadRequest, normEmail, msg)
 		return
 	}
 

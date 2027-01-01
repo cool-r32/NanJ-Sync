@@ -50,7 +50,7 @@ func (s *Server) handleSettingsEmail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
-	ip := clientIPKey(r.RemoteAddr)
+	ip := s.clientIPKey(r)
 	if s.authRateLimited(ip) {
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)

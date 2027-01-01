@@ -293,6 +293,19 @@ func (s *Store) SetShowArchivedThreads(ctx context.Context, username string, sho
 	return s.setBoolSetting(ctx, username, SettingShowArchivedThreads, show)
 }
 
+// SettingAutoNextThread は DAT 落ち時に次スレを自動検索・お気に入り登録する設定キー。
+const SettingAutoNextThread = "auto_next_thread"
+
+// AutoNextThreadEnabled は次スレの自動お気に入り登録が有効かどうかを返す。既定は true。
+func (s *Store) AutoNextThreadEnabled(ctx context.Context, username string) (bool, error) {
+	return s.getBoolSetting(ctx, username, SettingAutoNextThread, boolDefaultTrueStrict)
+}
+
+// SetAutoNextThreadEnabled は次スレの自動お気に入り登録設定を保存する。
+func (s *Store) SetAutoNextThreadEnabled(ctx context.Context, username string, enabled bool) error {
+	return s.setBoolSetting(ctx, username, SettingAutoNextThread, enabled)
+}
+
 // SettingNGChainAboon は連鎖あぼーん (WishList 22) の設定キー。
 const SettingNGChainAboon = "ng_chain_aboon"
 
@@ -410,4 +423,32 @@ func (s *Store) BBSMenuURLs(ctx context.Context, username string) (string, error
 // SetBBSMenuURLs は BBS メニュー URL リストを保存する。
 func (s *Store) SetBBSMenuURLs(ctx context.Context, username string, raw string) error {
 	return s.SetSetting(ctx, username, SettingBBSMenuURLs, strings.TrimSpace(raw))
+}
+
+// SettingPostUseUplift / SettingPostUseDonguri はサーバー側資格情報チェックボックスの
+// 前回選択状態をユーザーごとに記憶する設定キー。既定は両方 OFF（未設定または "1" 以外は false）。
+// 記憶するのはチェック状態（"1" / "0"）のみで、資格情報そのものは保存しない。
+const (
+	SettingPostUseUplift  = "post_use_uplift"
+	SettingPostUseDonguri = "post_use_donguri"
+)
+
+// PostUseUplift はサーバー側 UPLIFT チェックボックスの記憶状態を返す。既定は false。
+func (s *Store) PostUseUplift(ctx context.Context, username string) (bool, error) {
+	return s.getBoolSetting(ctx, username, SettingPostUseUplift, boolDefaultFalse)
+}
+
+// SetPostUseUplift はサーバー側 UPLIFT チェックボックスの記憶状態を保存する。
+func (s *Store) SetPostUseUplift(ctx context.Context, username string, enabled bool) error {
+	return s.setBoolSetting(ctx, username, SettingPostUseUplift, enabled)
+}
+
+// PostUseDonguri はサーバー側どんぐりチェックボックスの記憶状態を返す。既定は false。
+func (s *Store) PostUseDonguri(ctx context.Context, username string) (bool, error) {
+	return s.getBoolSetting(ctx, username, SettingPostUseDonguri, boolDefaultFalse)
+}
+
+// SetPostUseDonguri はサーバー側どんぐりチェックボックスの記憶状態を保存する。
+func (s *Store) SetPostUseDonguri(ctx context.Context, username string, enabled bool) error {
+	return s.setBoolSetting(ctx, username, SettingPostUseDonguri, enabled)
 }

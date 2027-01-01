@@ -13,12 +13,11 @@ import (
 )
 
 // posting_uplift_test.go が検証するのは、書き込みフォームのレスごとの
-// UPLIFT チェックボックス（WishList 08）：出るのは会員設定済みの
-// 5ch スレだけで、初期状態はチェックあり、読んだ人の選択が
-// そのまま poster に届く仕様。
+// UPLIFT チェックボックス：出るのは会員設定済みの 5ch スレだけで、
+// 初回既定はチェックなし、読んだ人の選択がそのまま poster に届く仕様。
 
 func TestPostFormUpliftCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
-	// 設定済み：チェックボックスが出て、デフォルトでチェックが入っている。
+	// 設定済み：チェックボックスが出て、初回既定はチェックなし。
 	poster := &stubPoster{upliftEnabled: true}
 	srv, _ := newPostingServer(t, poster)
 	rec := httptest.NewRecorder()
@@ -30,8 +29,8 @@ func TestPostFormUpliftCheckboxOfferedOnlyWhenConfigured(t *testing.T) {
 	if !strings.Contains(body, `name="uplift"`) || !strings.Contains(body, "UPLIFT で書き込む") {
 		t.Errorf("configured form should offer the UPLIFT checkbox: %s", body)
 	}
-	if !strings.Contains(body, `name="uplift" value="1" checked`) {
-		t.Errorf("the checkbox should start checked: %s", body)
+	if strings.Contains(body, `name="uplift" value="1" checked`) {
+		t.Errorf("the checkbox should start unchecked by default: %s", body)
 	}
 
 	// 未設定：チェックボックスは出力されない。従来と同じ。

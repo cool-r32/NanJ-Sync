@@ -357,8 +357,10 @@ func TestHandleBoardPageFilterAndSortMarkup(t *testing.T) {
 				`id="board-meta"`,
 				`id="board-count"`,
 				`id="board-order"`,
+				`<label class="filter-label" for="board-filter-input">絞るで:</label>`,
 				`id="board-filter-input"`,
 				`id="board-filter-clear"`,
+				`.board-filter input[type="search"]::placeholder { color: var(--muted); opacity: 1; }`,
 				`id="board-sort-bar"`,
 				`data-sort-key="default"`,
 				`data-sort-key="momentum"`,
@@ -391,5 +393,29 @@ func TestHandleBoardPageFilterAndSortMarkup(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHandleBoardPageForbiddenShowsHostName(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	srv.subject = stubSubjectFetcher{err: dat.ErrForbidden}
+
+	req := httptest.NewRequest(http.MethodGet, "/board?boardurl="+url.QueryEscape("https://Machi.to/kanto/"), nil)
+	attachDefaultSession(t, srv, req)
+	rec := httptest.NewRecorder()
+	srv.handleBoardPage(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", rec.Code)
+	}
+	body := rec.Body.String()
+	want := "machi.to に取得を拒否されたわ（403）。この板からは追加できんで"
+	if !strings.Contains(body, want) {
+		t.Errorf("board 403 message missing %q in:\n%s", want, body)
+	}
+	if strings.Contains(body, "5ch 側に取得を拒否されたわ") {
+		t.Errorf("board 403 message still hardcodes 5ch 側")
 	}
 }

@@ -30,7 +30,7 @@ func TestBuildMessagesAndGuideURL(t *testing.T) {
 	if got := GuideURL(true, "example.com", "/signup/verify"); got != "https://example.com/signup/verify" {
 		t.Errorf("GuideURL(https) = %q", got)
 	}
-	for _, bad := range []string{"", "a\r\nb", "evil.example/foo", "host name"} {
+	for _, bad := range []string{"", "a\r\nb", "evil.example/foo", "host name", "evil.example?a=1", "evil.example#frag"} {
 		if got := GuideURL(false, bad, "/signup/verify"); got != "" {
 			t.Errorf("GuideURL(%q) = %q, want empty", bad, got)
 		}
@@ -75,6 +75,25 @@ func TestBuildMessagesAndGuideURL(t *testing.T) {
 	}
 	if strings.Contains(noticeMsg.Body, "コード") {
 		t.Errorf("email-changed notice must not mention a code: %s", noticeMsg.Body)
+	}
+
+	confirmURL := WithdrawConfirmURL(true, "example.com", "abcdef0123456789")
+	if confirmURL != "https://example.com/withdraw/confirm?token=abcdef0123456789" {
+		t.Errorf("WithdrawConfirmURL = %q", confirmURL)
+	}
+	for _, bad := range []string{"", "tok\r\nb", "tok&x=1", "tok/path"} {
+		if got := WithdrawConfirmURL(true, "example.com", bad); got != "" {
+			t.Errorf("WithdrawConfirmURL(%q) = %q, want empty", bad, got)
+		}
+	}
+	withdrawMsg := BuildWithdrawConfirmMessage("alice@example.com", "alice", confirmURL)
+	if withdrawMsg.Subject != SubjectWithdrawConfirm {
+		t.Errorf("withdraw subject = %q", withdrawMsg.Subject)
+	}
+	for _, want := range []string{"alice", "30分", confirmURL, "開いただけでは退会は確定せえへん", "ログとして残るで", "無視"} {
+		if !strings.Contains(withdrawMsg.Body, want) {
+			t.Errorf("withdraw body missing %q: %s", want, withdrawMsg.Body)
+		}
 	}
 }
 

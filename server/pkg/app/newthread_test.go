@@ -26,11 +26,18 @@ func TestHandleNewThreadFormRenders(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`name="subject"`, `name="name"`, `name="mail"`, `name="message"`,
-		`name="uplift" value="1" checked`, `name="donguri" value="1" checked`,
+		`name="uplift" value="1"`, `name="donguri" value="1"`,
 		`action="/threads/new"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("form missing %q", want)
+		}
+	}
+	for _, banned := range []string{
+		`name="uplift" value="1" checked`, `name="donguri" value="1" checked`,
+	} {
+		if strings.Contains(body, banned) {
+			t.Errorf("form should start unchecked by default, found %q", banned)
 		}
 	}
 	if !strings.Contains(body, `href="/board?boardurl=`+url.QueryEscape(newThreadBoardURL)+`"`) {

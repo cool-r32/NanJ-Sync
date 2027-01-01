@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/romtenma/monasync/pkg/config"
+	"github.com/romtenma/monasync/pkg/dat"
 	"github.com/romtenma/monasync/pkg/post"
 	"github.com/romtenma/monasync/pkg/store"
 	"github.com/romtenma/monasync/pkg/syncxml"
@@ -443,4 +444,72 @@ func TestHandlePostShitarabaFormAndSubmit(t *testing.T) {
 	if poster.lastThreadURL != shitarabaURL || poster.lastMessage != "したらばへのテスト" {
 		t.Fatalf("poster got url=%q message=%q, want the submitted values", poster.lastThreadURL, poster.lastMessage)
 	}
+}
+
+func TestHandlePostSuccessRefreshesThread(t *testing.T) {
+	// CheckFreshOnOpen が OFF（既定）かつキャッシュが 5 レス、Fetch が 6 レスを返す状態。
+	posts6 := append([]dat.Post(nil), sampleDatResult().Thread.Posts...)
+	posts6 = append(posts6, dat.Post{Number: 6, Name: "名無しさん", Date: "2026/12/30(水) 15:00:00 ID:newpost1", Body: "自分のレス"})
+	res6 := &dat.Result{Thread: &dat.Thread{Title: "viewer thread", Posts: posts6}, Source: dat.SourceDat}
+
+	t.Run("direct submit refreshes count and keeps read position", func(t *testing.T) {
+		var fetchCalls int
+		poster := &stubPoster{postResult: &post.Result{Kind: post.KindSuccess, ThreadURL: postableThreadURL, Message: "ok"}}
+		srv, st := newPostingServer(t, poster)
+		srv.dat = stubDatFetcher{result: res6, cached: sampleDatResult(), fetchCalls: &fetchCalls}
+
+		form := url.Values{"url": {postableThreadURL}, "message": {"自分のレス"}}
+		rec := httptest.NewRecorder()
+		srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("status = %d, want 303", rec.Code)
+		}
+		if fetchCalls != 1 {
+			t.Fatalf("fetchCalls = %d, want 1", fetchCalls)
+		}
+		record, found, err := st.GetThread(context.Background(), "user", postableThreadURL)
+		if err != nil || !found {
+			t.Fatalf("GetThread: found=%v err=%v", found, err)
+		}
+		if record.Count != 6 || record.Read != 2 {
+			t.Errorf("after post: count/read = %d/%d, want 6/2", record.Count, record.Read)
+		}
+	})
+
+	t.Run("confirm submit refreshes count", func(t *testing.T) {
+		var fetchCalls int
+		poster := &stubPoster{confirmResult: &post.Result{Kind: post.KindSuccess, ThreadURL: postableThreadURL, Message: "ok"}}
+		srv, st := newPostingServer(t, poster)
+		srv.dat = stubDatFetcher{result: res6, cached: sampleDatResult(), fetchCalls: &fetchCalls}
+
+		rec := httptest.NewRecorder()
+		srv.handlePostConfirm(rec, authedRequest(t, srv, http.MethodPost, "/threads/post/confirm", url.Values{"token": {"tok"}}))
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("status = %d, want 303", rec.Code)
+		}
+		if fetchCalls != 1 {
+			t.Fatalf("fetchCalls = %d, want 1", fetchCalls)
+		}
+		record, _, _ := st.GetThread(context.Background(), "user", postableThreadURL)
+		if record.Count != 6 || record.Read != 2 {
+			t.Errorf("after confirm post: count/read = %d/%d, want 6/2", record.Count, record.Read)
+		}
+	})
+
+	t.Run("refresh failure does not break redirect", func(t *testing.T) {
+		var fetchCalls int
+		poster := &stubPoster{postResult: &post.Result{Kind: post.KindSuccess, ThreadURL: postableThreadURL, Message: "ok"}}
+		srv, _ := newPostingServer(t, poster)
+		srv.dat = stubDatFetcher{err: errors.New("network down"), fetchCalls: &fetchCalls}
+
+		form := url.Values{"url": {postableThreadURL}, "message": {"自分のレス"}}
+		rec := httptest.NewRecorder()
+		srv.handlePost(rec, authedRequest(t, srv, http.MethodPost, "/threads/post", form))
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("status = %d, want 303 even when refresh fails", rec.Code)
+		}
+		if fetchCalls != 1 {
+			t.Fatalf("fetchCalls = %d, want 1", fetchCalls)
+		}
+	})
 }

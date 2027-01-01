@@ -71,14 +71,16 @@ type boardPageData struct {
 	Message      string
 	// Error は失敗文言（D）。?error= で受けて .notice-state で
 	// 描く（§2.3）。成功文言の Message（E、?message=）とは分ける。
-	Error     string
-	Threads   []boardThreadRow
-	Username  string
-	TabBar    template.HTML
-	AppHeader template.HTML
-	FontStyle template.HTML
-	Theme     string
-	CSRFToken string
+	Error      string
+	Threads    []boardThreadRow
+	Username   string
+	TabBar     template.HTML
+	AppHeader  template.HTML
+	FontStyle  template.HTML
+	ForkCredit template.HTML
+	Theme      string
+	CSRFToken  string
+	PublicMode bool
 }
 
 //go:embed templates/board.html
@@ -101,7 +103,7 @@ func buildBoardPageTemplate() string {
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
-	tmpl = replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", "{{.ForkCredit}}")
 	tmpl = replaceOnceOrPanic(tmpl, "/*__BOARD_NOTICE_JS__*/", autoDismissNoticeJS("board-message"))
 	return replaceOnceOrPanic(tmpl, "/*__BOARD_JS__*/", boardJS)
 }
@@ -172,7 +174,7 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		message := "板のスレ一覧取れんかったわ…"
 		if errors.Is(err, dat.ErrForbidden) {
-			message = "5ch 側に取得を拒否されたわ（403）。この板からは追加できんで"
+			message = forbiddenHostPrefix(from, boardHost) + "取得を拒否されたわ（403）。この板からは追加できんで"
 		} else if errors.Is(err, dat.ErrNotFound) {
 			message = "板のスレ一覧（subject.txt）があらへんかったわ"
 		}
@@ -235,12 +237,14 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 	// 有効なときだけ設定する。メニューモードは板 URL そのもの、
 	// from モードは元スレから板トップ URL を組み立てる。
 	newThreadURL := ""
-	if !shitaraba && s.posterFor(username) != nil {
-		if boardURL != "" {
-			newThreadURL = boardURL
-		} else if from != "" {
-			if loc, ok := dat.ParseThreadURL(from); ok {
-				newThreadURL = loc.BoardURL()
+	if !shitaraba {
+		if _, canPost, _, err := s.postAccess(r.Context(), username); err == nil && canPost {
+			if boardURL != "" {
+				newThreadURL = boardURL
+			} else if from != "" {
+				if loc, ok := dat.ParseThreadURL(from); ok {
+					newThreadURL = loc.BoardURL()
+				}
 			}
 		}
 	}
@@ -261,8 +265,10 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request) {
 		TabBar:       tabBarHTML(tabBoards, totalUnread(stored)),
 		AppHeader:    s.appHeader(r),
 		FontStyle:    s.fontStyle(r.Context()),
+		ForkCredit:   s.forkCredit(),
 		Theme:        s.themeName(r.Context()),
 		CSRFToken:    csrfTokenFromContext(r),
+		PublicMode:   s.cfg.PublicMode,
 	}, "板画面描けんかったわ")
 }
 

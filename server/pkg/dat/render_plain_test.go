@@ -12,6 +12,11 @@ func TestPlainBodyText(t *testing.T) {
 	}{
 		{"一行目<br>二行目", "一行目\n二行目"},
 		{"一行目<br/>二行目<br />三行目", "一行目\n二行目\n三行目"},
+		{"前<hr>後", "前\n後"},
+		{"前<hr/>中<HR />後", "前\n中\n後"},
+		{"前<hr size=\"3\" color=\"black\">後", "前\n後"},
+		{"前<hrm>中</hrm>後", "前中後"},
+		{"末尾の区切り<hr>", "末尾の区切り"},
 		{"&gt;&gt;1 への返信 &amp; ほげ", ">>1 への返信 & ほげ"},
 		{`<a href="https://example.com">リンク文字</a>の後`, "リンク文字の後"},
 		{"&lt;script&gt;alert(1)&lt;/script&gt;", "<script>alert(1)</script>"},

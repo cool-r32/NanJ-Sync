@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/ncruces/go-sqlite3/driver"
 )
 
 func openEmailCodesTestStore(t *testing.T) *Store {
@@ -57,7 +57,7 @@ func TestNormalizeEmail(t *testing.T) {
 
 func TestMigrationAddsUsersEmailAndEmailCodes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy_users.db")
-	db, err := sql.Open("sqlite", path)
+	db, err := driver.Open(path)
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}

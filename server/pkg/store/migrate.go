@@ -8,12 +8,22 @@ import (
 )
 
 // perUserTables はユーザー削除・同名再作成時の残存データ掃除対象となる
-// 全ユーザーデータテーブルの一覧。DDL に username カラムを持つテーブルを
-// 足したらここにも必ず追加すること (schema_guard_test.go で自動検査する)。
+// ユーザー DB の全ユーザーデータテーブル一覧。DDL に username カラムを持つテーブルを
+// 追加した場合はここにも必ず追加する (schema_guard_test.go で自動検査する)。
 var perUserTables = []string{
 	"threads", "deleted_threads", "clients", "settings",
-	"account_extra_groups", "sync_logs",
-	"read_history", "post_history", "ng_rules", "sessions",
+	"account_extra_groups", "ng_rules", "sessions", "withdraw_tokens",
+	"thread_replies", "sync_snapshots", "thread_next_links",
+}
+
+// perUserReadTables は日次読み込み DB 内で username カラムを持つテーブル一覧。
+var perUserReadTables = []string{
+	"read_history", "sync_logs",
+}
+
+// perUserPostTables は日次書き込み DB 内で username カラムを持つテーブル一覧。
+var perUserPostTables = []string{
+	"post_history",
 }
 
 type columnMigration struct {
@@ -58,6 +68,12 @@ var columnMigrations = []columnMigration{
 	// email は確認コードの送信先・本人確認専用（NULL 可）。
 	// 既存ユーザーは NULL（メールアドレス未登録）で移行する。
 	{table: "users", column: "email", definition: "TEXT"},
+	// post_enabled は一般 DB ユーザーの書き込み解禁フラグ（既定 0＝不可）。
+	{table: "users", column: "post_enabled", definition: "INTEGER NOT NULL DEFAULT 0"},
+	// api_password_* は同期 API（Basic 認証）専用パスワードの Argon2id ハッシュ・ソルト・発行日時（未発行時は NULL）。
+	{table: "users", column: "api_password_hash", definition: "BLOB"},
+	{table: "users", column: "api_password_salt", definition: "BLOB"},
+	{table: "users", column: "api_password_issued_at", definition: "TEXT"},
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -97,18 +113,6 @@ func (s *Store) migrate(ctx context.Context) error {
 			xml TEXT NOT NULL
 		);
 
-		CREATE TABLE IF NOT EXISTS sync_logs (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			username TEXT NOT NULL,
-			client_name TEXT NOT NULL,
-			client_version TEXT NOT NULL,
-			os TEXT NOT NULL,
-			sync_number INTEGER NOT NULL,
-			created_at TEXT NOT NULL
-		);
-		CREATE INDEX IF NOT EXISTS sync_logs_user_created
-			ON sync_logs (username, created_at DESC);
-
 		CREATE TABLE IF NOT EXISTS settings (
 			username TEXT NOT NULL,
 			key TEXT NOT NULL,
@@ -121,31 +125,13 @@ func (s *Store) migrate(ctx context.Context) error {
 			password_hash BLOB NOT NULL,
 			salt BLOB NOT NULL,
 			is_admin INTEGER NOT NULL DEFAULT 0,
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			api_password_hash BLOB,
+			api_password_salt BLOB,
+			api_password_issued_at TEXT
 		);
 
-		-- 履歴 (WishList 18): 読み込み履歴はスレごとに1行だけ
-		-- (見直したら最終閲覧時刻で上書き)、書き込み履歴は
-		-- 投稿ごとに1行や。どっちもユーザー別で、保持件数を
-		-- 超えた古い分は Record 時に捨てるで
-		CREATE TABLE IF NOT EXISTS read_history (
-			username TEXT NOT NULL,
-			url TEXT NOT NULL,
-			title TEXT NOT NULL,
-			viewed_at TEXT NOT NULL,
-			PRIMARY KEY (username, url)
-		);
-
-		CREATE TABLE IF NOT EXISTS post_history (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			username TEXT NOT NULL,
-			url TEXT NOT NULL,
-			title TEXT NOT NULL,
-			excerpt TEXT NOT NULL,
-			posted_at TEXT NOT NULL
-		);
-
-		-- NGルール (WishList 22): ユーザー別の NG ワード / ID / ネームや。
+		-- NGルール (ユーザー別の NG ワード / ID / ネーム / ワッチョイ)。
 		-- kind は 'word' | 'id' | 'name' | 'watchoi'、value は判定する値や。
 		-- 同じ (username, kind, value) は1行だけ (重複登録は無視するで)。
 		CREATE TABLE IF NOT EXISTS ng_rules (
@@ -185,6 +171,69 @@ func (s *Store) migrate(ctx context.Context) error {
 			ON email_codes (email, purpose, created_at DESC);
 		CREATE INDEX IF NOT EXISTS email_codes_ip_purpose_created
 			ON email_codes (ip, purpose, created_at DESC);
+
+		-- セルフ退会確認トークン (トークン本体は置かず SHA-256 ハッシュのみ保存)
+		CREATE TABLE IF NOT EXISTS withdraw_tokens (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			username TEXT NOT NULL,
+			email TEXT NOT NULL,
+			token_hash TEXT NOT NULL UNIQUE,
+			expires_at TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			used_at TEXT
+		);
+		CREATE INDEX IF NOT EXISTS withdraw_tokens_username
+			ON withdraw_tokens (username, created_at DESC);
+
+		-- 退会済みユーザー名の再取得防止予約 (個人情報は持たず人数上限にも数えない)
+		CREATE TABLE IF NOT EXISTS withdrawn_users (
+			username TEXT PRIMARY KEY,
+			collision_key TEXT NOT NULL UNIQUE,
+			withdrawn_at TEXT NOT NULL
+		);
+
+		-- 自分のレスへの返信検出結果（レス番号の昇順カンマ区切り文字列のみ保持）
+		CREATE TABLE IF NOT EXISTS thread_replies (
+			username TEXT NOT NULL,
+			url TEXT NOT NULL,
+			reply_res TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (username, url)
+		);
+
+		-- 同期・復元直前のお気に入り状態スナップショット（gzip 圧縮 JSON BLOB）
+		CREATE TABLE IF NOT EXISTS sync_snapshots (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			username TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			client_name TEXT NOT NULL DEFAULT '',
+			client_version TEXT NOT NULL DEFAULT '',
+			os TEXT NOT NULL DEFAULT '',
+			sync_number INTEGER NOT NULL DEFAULT 0,
+			thread_count INTEGER NOT NULL DEFAULT 0,
+			deleted_count INTEGER NOT NULL DEFAULT 0,
+			payload_sha256 TEXT NOT NULL,
+			payload_gzip BLOB NOT NULL,
+			payload_bytes INTEGER NOT NULL,
+			created_at TEXT NOT NULL,
+			created_ns INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS sync_snapshots_user_created
+			ON sync_snapshots (username, created_ns DESC, id DESC);
+
+		-- 次スレ検索・自動お気に入り登録の追跡状態
+		CREATE TABLE IF NOT EXISTS thread_next_links (
+			username TEXT NOT NULL,
+			source_url TEXT NOT NULL,
+			next_url TEXT NOT NULL DEFAULT '',
+			resolved INTEGER NOT NULL DEFAULT 0,
+			auto_added INTEGER NOT NULL DEFAULT 0,
+			first_checked_at TEXT NOT NULL,
+			last_checked_at TEXT NOT NULL,
+			PRIMARY KEY (username, source_url)
+		);
+		CREATE INDEX IF NOT EXISTS thread_next_links_user_next
+			ON thread_next_links (username, next_url) WHERE next_url <> '';
 	`)
 	if err != nil {
 		return fmt.Errorf("migrate sqlite: %w", err)
@@ -213,6 +262,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	// BootstrapLegacyAdmin が最初の管理者へ割り当てて後片付けする。
 	// 冪等: 新形式なら何もしない。
 	if err := s.migrateSettingsToPerUser(ctx); err != nil {
+		return err
+	}
+	if err := s.migrateLegacySplitTables(ctx); err != nil {
 		return err
 	}
 	return nil

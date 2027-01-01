@@ -28,6 +28,10 @@ func (d headerTestDat) FetchCached(context.Context, string) (*dat.Result, bool, 
 	return d.res, d.err == nil, d.err
 }
 
+func (d headerTestDat) ScanCachedRawByURLs(context.Context, []string, func(dat.Entry) error) error {
+	return nil
+}
+
 type headerTestSubject struct {
 	threads []dat.SubjectThread
 	err     error
@@ -88,6 +92,7 @@ func TestAppHeaderHTML(t *testing.T) {
 		`<header class="app-header">`,
 		`<a class="app-header-brand" href="/">なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></a>`,
 		`<span class="app-header-user" title="&lt;script&gt;&#34;u&#34;&lt;/script&gt;">&lt;script&gt;&#34;u&#34;&lt;/script&gt;</span>`,
+		`<a class="app-header-help" href="/help">ヘルプやで</a>`,
 		`<form class="app-header-logout" method="post" action="/logout">`,
 		`<input type="hidden" name="csrf" value="tok&amp;&#34;1&#34;">`,
 		`<button type="submit" class="app-header-logout-btn">ログオフやで</button>`,
@@ -95,6 +100,12 @@ func TestAppHeaderHTML(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("appHeaderHTML missing %q\ngot: %s", want, got)
 		}
+	}
+	userIdx := strings.Index(got, `class="app-header-user"`)
+	helpIdx := strings.Index(got, `class="app-header-help"`)
+	logoutIdx := strings.Index(got, `class="app-header-logout"`)
+	if !(userIdx >= 0 && userIdx < helpIdx && helpIdx < logoutIdx) {
+		t.Errorf("appHeaderHTML element order must be user < help < logout: user=%d help=%d logout=%d\ngot: %s", userIdx, helpIdx, logoutIdx, got)
 	}
 	if strings.Contains(got, "<h1") {
 		t.Errorf("appHeaderHTML must not use <h1>: %s", got)
@@ -109,6 +120,9 @@ func TestAppHeaderHTML(t *testing.T) {
 func TestAppHeaderCSSSticky(t *testing.T) {
 	for _, want := range []string{
 		`header.app-header { position: sticky; top: 0; z-index: 15;`,
+		`header.app-header .app-header-help {`,
+		`header.app-header a.app-header-help:hover { background: transparent; text-decoration: underline; }`,
+		`@media (max-width: 480px) { header.app-header .app-header-user { display: none; } }`,
 	} {
 		if !strings.Contains(appHeaderCSS, want) {
 			t.Errorf("appHeaderCSS missing %q\ngot:\n%s", want, appHeaderCSS)
@@ -132,6 +146,7 @@ func assertAppHeaderPresent(t *testing.T, label, body, csrfVal string) {
 		`header.app-header {`,
 		`<header class="app-header">`,
 		`<span class="app-header-user" title="user">user</span>`,
+		`<a class="app-header-help" href="/help">ヘルプやで</a>`,
 		`action="/logout"`,
 		`ログオフやで`,
 	} {
@@ -169,8 +184,13 @@ func TestAppHeaderRenderedOnAllTargetRoutes(t *testing.T) {
 		{"board", "/board?from=" + url.QueryEscape(threadURL), http.StatusOK, false, false, false},
 		{"trash", "/trash", http.StatusOK, false, false, false},
 		{"history", "/history", http.StatusOK, false, false, false},
+		{"search", "/search", http.StatusOK, false, false, false},
+		{"search_query", "/search?q=%E6%9C%AC%E6%96%87", http.StatusOK, false, false, false},
 		{"settings", "/settings", http.StatusOK, false, false, false},
+		{"snapshots", "/settings/snapshots", http.StatusOK, false, false, false},
+		{"api_password", "/settings/api-password", http.StatusOK, false, false, false},
 		{"users", "/settings/users", http.StatusOK, false, false, false},
+		{"help", "/help", http.StatusOK, false, false, false},
 		{"viewer_normal", "/thread?url=" + url.QueryEscape(threadURL), http.StatusOK, false, false, false},
 		{"viewer_tree", "/thread?url=" + url.QueryEscape(threadURL) + "&view=tree", http.StatusOK, false, false, false},
 		{"viewer_error", "/thread?url=" + url.QueryEscape(threadURL), http.StatusBadGateway, true, false, false},

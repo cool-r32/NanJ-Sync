@@ -88,10 +88,10 @@ func validCSRFToken(r *http.Request) bool {
 }
 
 // csrfExemptPath は CSRF 対象外のパス: 同期 API は専ブラが
-// cookie 無しで呼び出し、healthz は状態を変えない。
+// cookie 無しで呼び出し、healthz と静的アイコンは状態を変えない。
 func csrfExemptPath(path string) bool {
 	switch path {
-	case "/api/sync", "/api/sync1", "/api/sync3", "/healthz":
+	case "/api/sync", "/api/sync1", "/api/sync3", "/healthz", "/favicon.ico", "/favicon-512.png":
 		return true
 	}
 	return false

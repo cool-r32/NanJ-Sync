@@ -129,20 +129,23 @@ func TestCardRowStarFormUsesThemeVariablesOnly(t *testing.T) {
 
 // カード行内のボタンの小型化（2026-12-20、決定）の回帰テスト。
 func TestCardRowButtonsMatchFormSize(t *testing.T) {
-	if !lineContainingAll(".thread-card .delete-button", ".thread-card .save-button", "padding: 6px 10px;") {
-		t.Errorf("base role rules should carry the card-row exception: .thread-card .delete-button/.save-button at padding 6px 10px (§10.8)")
+	if !lineContainingAll(".thread-card .delete-button", ".thread-card .save-button", "padding: 6px 10px; line-height: 1.5; min-height: calc(1.5em + 14px);") {
+		t.Errorf("base role rules should carry the card-row exception: .thread-card .delete-button/.save-button at padding 6px 10px")
 	}
 	if !hasTopbarRule(".delete-button", "border-radius: 0; padding: 10px 14px; font-weight: 700;") {
-		t.Errorf("base B'' rule (.delete-button) should keep padding: 10px 14px outside cards (§10.8)")
+		t.Errorf("base B'' rule (.delete-button) should keep padding: 10px 14px outside cards")
 	}
 	if !strings.Contains(threadCardsCSS, ".delete-button {\n      border: 0;\n      border-radius: 999px;\n      padding: 6px 10px;") {
-		t.Errorf("card .delete-button should declare padding: 6px 10px (§10.8)")
+		t.Errorf("card .delete-button should declare padding: 6px 10px")
 	}
 	if !strings.Contains(threadCardsCSS, ".thread-card .save-button {\n      border: 0;\n      border-radius: 999px;\n      padding: 6px 10px;") {
-		t.Errorf("card .save-button should declare padding: 6px 10px (§10.8)")
+		t.Errorf("card .save-button should declare padding: 6px 10px")
+	}
+	if !strings.Contains(threadCardsCSS, ".edit-input {\n      display: none;\n      width: 72px;\n      padding: 6px 8px;") {
+		t.Errorf("card .edit-input should use stage S vertical padding: 6px 8px")
 	}
 	if strings.Contains(threadCardsCSS, "padding: 10px 14px;") {
-		t.Errorf("threadCardsCSS should not keep the old 10px 14px button padding (§10.8)")
+		t.Errorf("threadCardsCSS should not keep the old 10px 14px button padding")
 	}
 }
 

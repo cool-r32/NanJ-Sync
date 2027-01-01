@@ -4,10 +4,20 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
 )
+
+// ephemeralState は確認画面中継にのみ引き継ぐメモリ限定状態。
+// 平文のメールアドレス・パスワードは絶対に保持しない。
+type ephemeralState struct {
+	active bool
+	sid    string
+	acorn  string
+	jar    http.CookieJar
+}
 
 // pendingPost は読者のボタン押下を待っている確認である。フォームの action とフィールドは bbs.cgi が配信した
 // とおりそのまま。単回使用トークンの後ろでサーバー側に保持している。jbbs は
@@ -16,16 +26,40 @@ import (
 // 選択を運ぶ（WishList 08）。noDonguri は同じくどんぐりの
 // 選択（WishList 12）。再送信は同じ投稿のため、
 // 同じ選択で送る。
+// submittedMeta は確認画面中継をまたいで保持する公開フォームメタ情報。
+// UPLIFT・どんぐりの認証情報はいかなる場合もここへ含めない。
+type submittedMeta struct {
+	name          string
+	mail          string
+	boardURL      string
+	defaultAction string
+}
+
+func applySubmittedMeta(result *Result, meta submittedMeta) {
+	if result == nil {
+		return
+	}
+	result.PostedName = meta.name
+	result.PostedMail = meta.mail
+	result.BoardURL = meta.boardURL
+	result.DefaultAction = meta.defaultAction
+}
+
 type pendingPost struct {
-	threadURL string
-	action    string
-	fields    []formField
-	jbbs      bool
-	noUplift  bool
-	noDonguri bool
-	newThread bool
-	subject   string
-	expires   time.Time
+	threadURL      string
+	action         string
+	fields         []formField
+	jbbs           bool
+	noUplift       bool
+	noDonguri      bool
+	ephemeral      bool
+	ephemeralSID   string
+	ephemeralAcorn string
+	ephemeralJar   http.CookieJar
+	meta           submittedMeta
+	newThread      bool
+	subject        string
+	expires        time.Time
 }
 
 type extractedConfirmation struct {
@@ -36,6 +70,14 @@ type extractedConfirmation struct {
 }
 
 func (s *Service) storePending(threadURL string, extracted *extractedConfirmation, jbbs bool, noUplift, noDonguri bool, nt *newThreadInfo) (string, error) {
+	return s.storePendingWithState(threadURL, extracted, jbbs, noUplift, noDonguri, nt, ephemeralState{})
+}
+
+func (s *Service) storePendingWithState(threadURL string, extracted *extractedConfirmation, jbbs bool, noUplift, noDonguri bool, nt *newThreadInfo, eph ephemeralState) (string, error) {
+	return s.storePendingWithMeta(threadURL, extracted, jbbs, noUplift, noDonguri, nt, eph, submittedMeta{})
+}
+
+func (s *Service) storePendingWithMeta(threadURL string, extracted *extractedConfirmation, jbbs bool, noUplift, noDonguri bool, nt *newThreadInfo, eph ephemeralState, meta submittedMeta) (string, error) {
 	raw := make([]byte, 16)
 	if _, err := rand.Read(raw); err != nil {
 		return "", fmt.Errorf("generate confirm token: %w", err)
@@ -67,13 +109,18 @@ func (s *Service) storePending(threadURL string, extracted *extractedConfirmatio
 		delete(s.pending, oldestKey)
 	}
 	pending := &pendingPost{
-		threadURL: threadURL,
-		action:    extracted.action,
-		fields:    extracted.fields,
-		jbbs:      jbbs,
-		noUplift:  noUplift,
-		noDonguri: noDonguri,
-		expires:   now.Add(confirmTTL),
+		threadURL:      threadURL,
+		action:         extracted.action,
+		fields:         extracted.fields,
+		jbbs:           jbbs,
+		noUplift:       noUplift,
+		noDonguri:      noDonguri,
+		ephemeral:      eph.active,
+		ephemeralSID:   eph.sid,
+		ephemeralAcorn: eph.acorn,
+		ephemeralJar:   eph.jar,
+		meta:           meta,
+		expires:        now.Add(confirmTTL),
 	}
 	if nt != nil {
 		pending.newThread = true
@@ -106,8 +153,12 @@ func (s *Service) takePending(token string, expectNewThread *bool) *pendingPost 
 	return pending
 }
 
-func (s *Service) buildConfirmationResult(threadURL string, extracted *extractedConfirmation, jbbs, noUplift, noDonguri bool, nt *newThreadInfo, prompt string) *Result {
-	token, err := s.storePending(threadURL, extracted, jbbs, noUplift, noDonguri, nt)
+func (s *Service) buildConfirmationResult(threadURL string, extracted *extractedConfirmation, jbbs, noUplift, noDonguri bool, nt *newThreadInfo, eph ephemeralState, prompt string) *Result {
+	return s.buildConfirmationResultWithMeta(threadURL, extracted, jbbs, noUplift, noDonguri, nt, eph, submittedMeta{}, prompt)
+}
+
+func (s *Service) buildConfirmationResultWithMeta(threadURL string, extracted *extractedConfirmation, jbbs, noUplift, noDonguri bool, nt *newThreadInfo, eph ephemeralState, meta submittedMeta, prompt string) *Result {
+	token, err := s.storePendingWithMeta(threadURL, extracted, jbbs, noUplift, noDonguri, nt, eph, meta)
 	if err != nil {
 		// トークンが無かったら確認は中継できない。
 		// 読者の投稿を黙って落とすのではなく、エラーとして報告するためにフォールスルーする。

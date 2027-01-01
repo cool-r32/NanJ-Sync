@@ -50,10 +50,27 @@ const tabBarCSS = `
 // 断片で、それを出すテンプレートへ、tabBarCSS が各々の
 // スタイルへ連結されるのと同じ方法で連結される。色は
 // ページ自身の CSS 変数 (--muted, --accent-strong) に乗る。
-// 両ページともそれを定義している。末尾にバージョン (v1.8.1
+// 両ページともそれを定義している。末尾にバージョン (v1.9.0
 // のようなもの) を出す — UI のバージョン表示。
+// forkCreditHTML は通常モード（ローカル運用）向けの帰属表示を返す。
 func forkCreditHTML() string {
-	return `<footer style="margin-top: 22px; color: var(--muted); font-size: 0.85rem;">なんJ Sync やで — <a href="https://github.com/romtenma/monasync" target="_blank" rel="noopener" style="color: var(--accent-strong); font-weight: 700;">MonaSync</a> のフォークや · ソースは <a href="https://github.com/cool-r32/NanJ-Sync" target="_blank" rel="noopener" style="color: var(--accent-strong); font-weight: 700;">github.com/cool-r32/NanJ-Sync</a> やで · v` + Version + `</footer>`
+	return string(forkCreditHTMLForMode(false))
+}
+
+// forkCreditHTMLForMode は運用モードに応じたフッターの帰属表示とバージョンを返す。
+// 外部公開モード（publicMode=true）では、公開版のソース自体が GitHub にあるように
+// 読めないよう「自分で立てるローカル版」の表記へ切り替える。
+func forkCreditHTMLForMode(publicMode bool) template.HTML {
+	linkText := `ソースは <a href="https://github.com/cool-r32/NanJ-Sync" target="_blank" rel="noopener" style="color: var(--accent-strong); font-weight: 700;">github.com/cool-r32/NanJ-Sync</a> やで`
+	if publicMode {
+		linkText = `自分で立てるローカル版は <a href="https://github.com/cool-r32/NanJ-Sync" target="_blank" rel="noopener" style="color: var(--accent-strong); font-weight: 700;">github.com/cool-r32/NanJ-Sync</a> にあるで`
+	}
+	return template.HTML(`<footer style="margin-top: 22px; color: var(--muted); font-size: 0.85rem;">なんJ Sync やで — <a href="https://github.com/romtenma/monasync" target="_blank" rel="noopener" style="color: var(--accent-strong); font-weight: 700;">MonaSync</a> のフォークや · ` + linkText + ` · v` + Version + ` · <a href="/about" style="color: var(--accent-strong); font-weight: 700;">このサイトについてやで</a></footer>`)
+}
+
+// forkCredit はサーバー設定の PublicMode に応じたフッター HTML を返す。
+func (s *Server) forkCredit() template.HTML {
+	return forkCreditHTMLForMode(s.cfg.PublicMode)
 }
 
 // tabBarHTML の active 引数用のタブ識別子

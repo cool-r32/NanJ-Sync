@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -50,16 +51,23 @@ func (s *Service) CreateThread(ctx context.Context, boardURL, subject, name, mai
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 
-	bbsURL, fields, err := s.fetchNewThreadForm(ctx, boardURL, subject, name, mail, message)
+	var eph ephemeralState
+	if s.ephemeral || opts.StrictCredentials {
+		eph = ephemeralState{active: true, jar: newEphemeralJar()}
+	}
+	bbsURL, fields, err := s.fetchNewThreadForm(ctx, eph.jar, boardURL, subject, name, mail, message)
 	if err != nil {
 		return nil, err
 	}
 	nt := &newThreadInfo{boardURL: boardURL, board: loc.Board, subject: subject}
-	result, err := s.doSubmit(ctx, boardURL, bbsURL, boardURL, fields, opts.NoUplift, opts.NoDonguri, nt)
+	meta := submittedMeta{name: name, mail: mail, boardURL: boardURL, defaultAction: opts.DefaultAction}
+	result, err := s.doSubmitWithState(ctx, boardURL, bbsURL, boardURL, fields, opts, nt, eph, meta, false)
 	if err != nil {
 		return nil, err
 	}
-	return s.resolveNewThreadResult(ctx, nt, result), nil
+	result = s.resolveNewThreadResult(ctx, nt, result, eph.jar)
+	applySubmittedMeta(result, meta)
+	return result, nil
 }
 
 // resolveNewThreadResult は、新規スレ立ての成功結果で新しいスレの
@@ -67,11 +75,11 @@ func (s *Service) CreateThread(ctx context.Context, boardURL, subject, name, mai
 // 最新スレを探して埋める (WishList 16)。見つからなければ
 // 立てたはずなのに場所が分からない旨のエラーにする — 黙って
 // 重複投稿するより、板の一覧で確認してもらう方がよいため。
-func (s *Service) resolveNewThreadResult(ctx context.Context, nt *newThreadInfo, result *Result) *Result {
+func (s *Service) resolveNewThreadResult(ctx context.Context, nt *newThreadInfo, result *Result, jar http.CookieJar) *Result {
 	if result.Kind != KindSuccess || result.ThreadURL != nt.boardURL {
 		return result
 	}
-	if resolved, err := s.resolveNewThreadSubject(ctx, nt); err == nil {
+	if resolved, err := s.resolveNewThreadSubject(ctx, jar, nt); err == nil {
 		result.ThreadURL = resolved
 		result.Subject = nt.subject
 		return result
@@ -80,10 +88,10 @@ func (s *Service) resolveNewThreadResult(ctx context.Context, nt *newThreadInfo,
 	}
 }
 
-func (s *Service) fetchNewThreadForm(ctx context.Context, boardURL, subject, name, mail, message string) (string, []formField, error) {
+func (s *Service) fetchNewThreadForm(ctx context.Context, jar http.CookieJar, boardURL, subject, name, mail, message string) (string, []formField, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	raw, err := s.getBoundedPage(ctx, boardURL, "board page")
+	raw, err := s.getBoundedPageWithJar(ctx, jar, boardURL, "board page")
 	if err != nil {
 		return "", nil, err
 	}
@@ -154,14 +162,14 @@ func extractNewThreadLink(page, target, board string) string {
 // 取れなかったとき、subject.txt でタイトル一致の最新スレを
 // 探す。キーは unix タイムスタンプのため、最大のキーが
 // 一番新しいスレ。
-func (s *Service) resolveNewThreadSubject(ctx context.Context, nt *newThreadInfo) (string, error) {
+func (s *Service) resolveNewThreadSubject(ctx context.Context, jar http.CookieJar, nt *newThreadInfo) (string, error) {
 	loc, ok := dat.ParseBoardURL(nt.boardURL)
 	if !ok {
 		return "", fmt.Errorf("cannot derive board from %q", nt.boardURL)
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
-	raw, err := s.getBoundedPage(ctx, loc.SubjectURL(), "subject.txt")
+	raw, err := s.getBoundedPageWithJar(ctx, jar, loc.SubjectURL(), "subject.txt")
 	if err != nil {
 		return "", err
 	}

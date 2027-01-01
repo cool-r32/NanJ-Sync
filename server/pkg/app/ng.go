@@ -167,7 +167,8 @@ func (s *Server) handleNGAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := r.FormValue("kind")
-	value := strings.TrimSpace(r.FormValue("value"))
+	// 制御文字チェックより前に TrimSpace しない（先頭・末尾の \v/\f 等も Store 側で拒否させる）。
+	value := r.FormValue("value")
 	message := "NGルールを追加したで"
 	addErr := s.store.AddNGRule(r.Context(), username, kind, value)
 	if addErr != nil {

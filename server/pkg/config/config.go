@@ -2,6 +2,8 @@ package config
 
 import (
 	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,12 +15,13 @@ import (
 )
 
 type Config struct {
-	Addr       string
-	DBPath     string
-	User       string
-	Password   string
-	DailyLimit int64
-	DumpXML    bool
+	Addr        string
+	DBPath      string
+	User        string
+	Password    string
+	APIPassword string
+	DailyLimit  int64
+	DumpXML     bool
 	// DatCachePath は WebUI ビューア向けにキャッシュした DAT
 	// 本文を保持する別建ての SQLite ファイル。DBPath とは
 	// 別にしているため、同期データベースは毎日のバックアップに
@@ -77,6 +80,19 @@ type Config struct {
 	SMTPUser     string // MONASYNC_SMTP_USER
 	SMTPPassword string // MONASYNC_SMTP_PASSWORD
 	MailFrom     string // MONASYNC_MAIL_FROM（既定: MONASYNC_SMTP_USER）
+	// DBMasterKey は保存データ暗号化用の 256-bit（32 バイト）マスター鍵。
+	// MONASYNC_DB_KEY または MONASYNC_DB_KEY_FILE から読み込む（どちらも未設定なら nil＝平文動作）。
+	// 資格情報と同じく環境または鍵ファイルだけが唯一の読み取り元であり、DB・設定画面・ログには出さない。
+	DBMasterKey []byte
+	// PublicMode は外部公開モード（VPS 等での公開運用）かどうかを示す。
+	// true のとき、スレッド追加画面の注意書き表示や、ローカル運用向けの .env 案内文・ソース表記を外部公開向けに切り替える。
+	PublicMode bool
+	// ContactEmail は About ページに表示する問い合わせ先メールアドレス。
+	// 環境変数 MONASYNC_CONTACT_EMAIL で設定し、未設定なら表示しない。
+	ContactEmail string
+	// TrustProxy はリバースプロキシ配下で X-Forwarded-For を信頼するかどうかを示す。
+	// 既定は false。true のときも、接続元 RemoteAddr がループバックまたはプライベートアドレス（RFC 1918 / IPv6 ULA）の場合に限り X-Forwarded-For を採用する。
+	TrustProxy bool
 	// Warnings は設定読み込み時に検出した起動時警告メッセージ一覧。
 	Warnings []string
 }
@@ -85,6 +101,7 @@ type Config struct {
 type EnvAccount struct {
 	Username     string
 	Password     string
+	APIPassword  string
 	IsSuperAdmin bool
 }
 
@@ -148,9 +165,27 @@ func (c Config) AllEnvAccounts() []EnvAccount {
 		return c.EnvAccounts
 	}
 	if c.User != "" && c.Password != "" {
-		return []EnvAccount{{Username: c.User, Password: c.Password, IsSuperAdmin: true}}
+		return []EnvAccount{{
+			Username:     c.User,
+			Password:     c.Password,
+			APIPassword:  c.APIPassword,
+			IsSuperAdmin: true,
+		}}
 	}
 	return nil
+}
+
+// EnvAccountByUsername は username に完全一致する環境変数アカウントを返す。
+func (c Config) EnvAccountByUsername(username string) (EnvAccount, bool) {
+	if username == "" {
+		return EnvAccount{}, false
+	}
+	for _, acc := range c.AllEnvAccounts() {
+		if acc.Username == username {
+			return acc, true
+		}
+	}
+	return EnvAccount{}, false
 }
 
 // IsEnvAccount は username が環境変数アカウント（スーパー管理者・管理者）と
@@ -182,8 +217,15 @@ func (c Config) CollidesWithEnvAccount(username string) (EnvAccount, bool) {
 	return EnvAccount{}, false
 }
 
-// VerifyEnvAccount は環境変数アカウント一覧に対して定数時間比較で認証を行う。
+// VerifyEnvAccount は環境変数アカウント一覧に対して定数時間比較で Web ログイン認証を行う。
+// 後方互換のため VerifyEnvLoginAccount へ委譲する。
 func (c Config) VerifyEnvAccount(username, password string) (EnvAccount, bool) {
+	return c.VerifyEnvLoginAccount(username, password)
+}
+
+// VerifyEnvLoginAccount は環境変数アカウント一覧に対して定数時間比較で Web ログイン用パスワードを照合する。
+// APIPassword が設定されていても、ここでは Password のみを受け付ける。
+func (c Config) VerifyEnvLoginAccount(username, password string) (EnvAccount, bool) {
 	if username == "" {
 		return EnvAccount{}, false
 	}
@@ -192,6 +234,30 @@ func (c Config) VerifyEnvAccount(username, password string) (EnvAccount, bool) {
 	for _, acc := range c.AllEnvAccounts() {
 		uOK := subtle.ConstantTimeCompare([]byte(username), []byte(acc.Username)) == 1
 		pOK := subtle.ConstantTimeCompare([]byte(password), []byte(acc.Password)) == 1
+		if uOK && pOK && !found {
+			matched = acc
+			found = true
+		}
+	}
+	return matched, found
+}
+
+// VerifyEnvAPIAccount は環境変数アカウント一覧に対して定数時間比較で同期 API 用パスワードを照合する。
+// APIPassword が設定済みのアカウントでは APIPassword のみを受け付け、Password でのフォールバックは許可しない。
+// APIPassword が未設定のアカウントでは従来どおり Password を受け付ける。
+func (c Config) VerifyEnvAPIAccount(username, password string) (EnvAccount, bool) {
+	if username == "" {
+		return EnvAccount{}, false
+	}
+	var matched EnvAccount
+	found := false
+	for _, acc := range c.AllEnvAccounts() {
+		expected := acc.Password
+		if acc.APIPassword != "" {
+			expected = acc.APIPassword
+		}
+		uOK := subtle.ConstantTimeCompare([]byte(username), []byte(acc.Username)) == 1
+		pOK := subtle.ConstantTimeCompare([]byte(password), []byte(expected)) == 1
 		if uOK && pOK && !found {
 			matched = acc
 			found = true
@@ -218,6 +284,85 @@ func (c Config) IsReservedUsername(username string) bool {
 		}
 	}
 	return false
+}
+
+// DBEncryptionEnabled は保存データ暗号化用のマスター鍵が設定されているかどうかを返す。
+func (c Config) DBEncryptionEnabled() bool {
+	return len(c.DBMasterKey) == 32
+}
+
+// ParseMasterKey は 256-bit（32 バイト）のマスター鍵文字列を解釈する。
+// 64 文字の hex または Base64（標準 / RawStd / URL / RawURL）で 32 バイトになる値のみ受け付ける。
+// エラーメッセージには入力値を一切含めない。
+func ParseMasterKey(raw string) ([]byte, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, fmt.Errorf("encryption key is empty")
+	}
+	if len(trimmed) == 64 {
+		if b, err := hex.DecodeString(trimmed); err == nil && len(b) == 32 {
+			return b, nil
+		}
+	}
+	for _, enc := range []*base64.Encoding{
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+		base64.URLEncoding,
+		base64.RawURLEncoding,
+	} {
+		if b, err := enc.DecodeString(trimmed); err == nil && len(b) == 32 {
+			return b, nil
+		}
+	}
+	return nil, fmt.Errorf("encryption key must be 32 bytes (64 hex chars or base64)")
+}
+
+// LoadDBKeyFromEnv は MONASYNC_DB_KEY または MONASYNC_DB_KEY_FILE から 32 バイトのマスター鍵を読み込む。
+// どちらも未設定なら (nil, nil) を返す（平文動作）。両方同時指定・ファイル読込失敗・形式不正はエラー。
+func LoadDBKeyFromEnv() ([]byte, error) {
+	rawKey := strings.TrimSpace(os.Getenv("MONASYNC_DB_KEY"))
+	keyFile := strings.TrimSpace(os.Getenv("MONASYNC_DB_KEY_FILE"))
+	if rawKey != "" && keyFile != "" {
+		return nil, fmt.Errorf("MONASYNC_DB_KEY and MONASYNC_DB_KEY_FILE cannot both be set")
+	}
+	if keyFile != "" {
+		data, err := os.ReadFile(keyFile)
+		if err != nil {
+			return nil, fmt.Errorf("read MONASYNC_DB_KEY_FILE: %w", err)
+		}
+		rawKey = strings.TrimSpace(string(data))
+		if rawKey == "" {
+			return nil, fmt.Errorf("MONASYNC_DB_KEY_FILE is empty")
+		}
+	}
+	if rawKey == "" {
+		return nil, nil
+	}
+	key, err := ParseMasterKey(rawKey)
+	if err != nil {
+		return nil, fmt.Errorf("invalid DB encryption key: %w", err)
+	}
+	return key, nil
+}
+
+// DBConfig は backup サブコマンドなど DB だけを開く用途向けの最小設定。
+type DBConfig struct {
+	DBPath      string
+	DBMasterKey []byte
+}
+
+// LoadDBConfig は .env を読み込んだ上で DB パスと暗号化鍵だけを取得する。
+// MONASYNC_USER / MONASYNC_PASSWORD が無くても動作する。
+func LoadDBConfig() (DBConfig, error) {
+	_ = godotenv.Load()
+	key, err := LoadDBKeyFromEnv()
+	if err != nil {
+		return DBConfig{}, err
+	}
+	return DBConfig{
+		DBPath:      valueOrDefault("MONASYNC_DB_PATH", filepath.Join("data", "monasync.db")),
+		DBMasterKey: key,
+	}, nil
 }
 
 // SMTPEnabled は SMTP 送信設定が有効かどうかを返す。
@@ -299,11 +444,12 @@ func Load() (Config, error) {
 	_ = godotenv.Load()
 
 	cfg := Config{
-		Addr:       valueOrDefault("MONASYNC_ADDR", ":8081"),
-		DBPath:     valueOrDefault("MONASYNC_DB_PATH", filepath.Join("data", "monasync.db")),
-		User:       os.Getenv("MONASYNC_USER"),
-		Password:   os.Getenv("MONASYNC_PASSWORD"),
-		DailyLimit: 999,
+		Addr:        valueOrDefault("MONASYNC_ADDR", ":8081"),
+		DBPath:      valueOrDefault("MONASYNC_DB_PATH", filepath.Join("data", "monasync.db")),
+		User:        os.Getenv("MONASYNC_USER"),
+		Password:    os.Getenv("MONASYNC_PASSWORD"),
+		APIPassword: os.Getenv("MONASYNC_API_PASSWORD"),
+		DailyLimit:  999,
 	}
 
 	dbDir := filepath.Dir(cfg.DBPath)
@@ -343,16 +489,23 @@ func Load() (Config, error) {
 
 	// 環境変数アカウントを一覧へ集約する（先頭は主ペアのスーパー管理者）。
 	cfg.EnvAccounts = []EnvAccount{
-		{Username: cfg.User, Password: cfg.Password, IsSuperAdmin: true},
+		{Username: cfg.User, Password: cfg.Password, APIPassword: cfg.APIPassword, IsSuperAdmin: true},
+	}
+	if cfg.APIPassword != "" && cfg.APIPassword == cfg.Password {
+		cfg.Warnings = append(cfg.Warnings,
+			"警告: MONASYNC_API_PASSWORD が MONASYNC_PASSWORD と同じ値のため、パスワード分離の効果がない")
 	}
 	seenEnvKeys := map[string]string{
 		EnvSuffix(cfg.User): cfg.User,
 	}
+	var activeAdmins [100]bool
 	for i := 1; i <= 99; i++ {
 		userKey := fmt.Sprintf("MONASYNC_ADMIN%d_USER", i)
 		passKey := fmt.Sprintf("MONASYNC_ADMIN%d_PASSWORD", i)
+		apiPassKey := fmt.Sprintf("MONASYNC_ADMIN%d_API_PASSWORD", i)
 		u := os.Getenv(userKey)
 		p := os.Getenv(passKey)
+		apiPass := os.Getenv(apiPassKey)
 		if u == "" && p == "" {
 			break
 		}
@@ -373,11 +526,23 @@ func Load() (Config, error) {
 			continue
 		}
 		seenEnvKeys[norm] = u
+		activeAdmins[i] = true
+		if apiPass != "" && apiPass == p {
+			cfg.Warnings = append(cfg.Warnings,
+				fmt.Sprintf("警告: %s が %s と同じ値のため、パスワード分離の効果がない", apiPassKey, passKey))
+		}
 		cfg.EnvAccounts = append(cfg.EnvAccounts, EnvAccount{
 			Username:     u,
 			Password:     p,
+			APIPassword:  apiPass,
 			IsSuperAdmin: false,
 		})
+	}
+	for i := 1; i <= 99; i++ {
+		if !activeAdmins[i] && os.Getenv(fmt.Sprintf("MONASYNC_ADMIN%d_API_PASSWORD", i)) != "" {
+			cfg.Warnings = append(cfg.Warnings,
+				fmt.Sprintf("警告: MONASYNC_ADMIN%d_API_PASSWORD が設定されているが、対応する有効な管理者アカウントがないため無視した", i))
+		}
 	}
 
 	if rawReserved := os.Getenv("MONASYNC_RESERVED_USERNAMES"); rawReserved != "" {
@@ -410,6 +575,38 @@ func Load() (Config, error) {
 	if (cfg.SMTPUser != "") != (cfg.SMTPPassword != "") {
 		cfg.Warnings = append(cfg.Warnings,
 			"警告やで: MONASYNC_SMTP_USER と MONASYNC_SMTP_PASSWORD の片方しか設定されとらんためメール送信を無効にしたで")
+	}
+
+	dbKey, err := LoadDBKeyFromEnv()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.DBMasterKey = dbKey
+
+	rawPublicOrig := strings.TrimSpace(os.Getenv("MONASYNC_PUBLIC_MODE"))
+	switch strings.ToLower(rawPublicOrig) {
+	case "", "0", "false":
+		cfg.PublicMode = false
+	case "1", "true":
+		cfg.PublicMode = true
+	default:
+		cfg.PublicMode = false
+		cfg.Warnings = append(cfg.Warnings,
+			fmt.Sprintf("警告: MONASYNC_PUBLIC_MODE (%q) が不正なため通常モード（false）として扱う", rawPublicOrig))
+	}
+
+	cfg.ContactEmail = strings.TrimSpace(os.Getenv("MONASYNC_CONTACT_EMAIL"))
+
+	rawTrustProxy := strings.TrimSpace(os.Getenv("MONASYNC_TRUST_PROXY"))
+	switch strings.ToLower(rawTrustProxy) {
+	case "", "0", "false":
+		cfg.TrustProxy = false
+	case "1", "true":
+		cfg.TrustProxy = true
+	default:
+		cfg.TrustProxy = false
+		cfg.Warnings = append(cfg.Warnings,
+			fmt.Sprintf("警告: MONASYNC_TRUST_PROXY (%q) が不正なため無効（false）として扱う", rawTrustProxy))
 	}
 
 	return cfg, nil

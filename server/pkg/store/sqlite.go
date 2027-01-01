@@ -4,17 +4,21 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/romtenma/monasync/pkg/dbopen"
 )
 
 type Store struct {
-	db *sql.DB
+	db        *sql.DB
+	dbPath    string
+	masterKey []byte
+	readPool  *dailyDBPool
+	postPool  *dailyDBPool
+	readSeq   atomic.Int64
+
 	// writeMu は DB への書き込みを直列化する mutex (C1)。
 	// 書き込みメソッドは choke point の 1 箇所だけでこれを取得する。
 	// ラッパー側・内部ヘルパーでは絶対に取得しない（二重ロックは
@@ -27,44 +31,57 @@ type Store struct {
 	// Argon2id を走らせないようにする。パスワード変更・権限変更・
 	// ユーザー削除/作成時に即時無効化する。
 	authCacheMu  sync.Mutex
-	authCache    map[string]authCacheEntry
+	authCache    map[authCacheKey]authCacheEntry
 	authCacheGen uint64
 }
 
 var nowFunc = time.Now
 
 func Open(dbPath string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
-		return nil, fmt.Errorf("create db dir: %w", err)
+	return OpenWithKey(dbPath, nil)
+}
+
+// OpenWithKey は 32 バイトのマスター鍵（nil なら平文）を使ってストアを開く。
+// ユーザー DB・日次読み込み DB・日次書き込み DB はそれぞれ HKDF で派生した別鍵で開く。
+func OpenWithKey(dbPath string, masterKey []byte) (*Store, error) {
+	if len(masterKey) != 0 && len(masterKey) != dbopen.KeySize {
+		return nil, fmt.Errorf("master key must be %d bytes", dbopen.KeySize)
+	}
+	var keyCopy []byte
+	var userDBKey []byte
+	if len(masterKey) == dbopen.KeySize {
+		keyCopy = make([]byte, dbopen.KeySize)
+		copy(keyCopy, masterKey)
+		var err error
+		userDBKey, err = dbopen.DeriveKey(keyCopy, dbopen.InfoMainDB)
+		if err != nil {
+			return nil, fmt.Errorf("derive user db key: %w", err)
+		}
 	}
 
-	dsn := dbPath
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	if !strings.Contains(dsn, "busy_timeout") {
-		dsn += sep + "_pragma=busy_timeout(10000)"
-		sep = "&"
-	}
-	if !strings.Contains(dsn, "journal_mode") {
-		dsn += sep + "_pragma=journal_mode(WAL)"
-		sep = "&"
-	}
-	if !strings.Contains(dsn, "synchronous") {
-		dsn += sep + "_pragma=synchronous(NORMAL)"
-	}
-
-	db, err := sql.Open("sqlite", dsn)
+	db, err := dbopen.Open(dbPath, dbopen.Options{Key: userDBKey})
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite: %w", err)
+		return nil, err
 	}
-	// 単一接続＋WAL でプロセス内の同時書き込み SQLITE_BUSY を根絶する。
-	db.SetMaxOpenConns(1)
 
-	store := &Store{db: db}
-	if err := store.migrate(context.Background()); err != nil {
-		_ = db.Close()
+	store := &Store{
+		db:        db,
+		dbPath:    dbPath,
+		masterKey: keyCopy,
+		readPool:  newReadDBPool(dbPath, keyCopy),
+		postPool:  newPostDBPool(dbPath, keyCopy),
+	}
+	ctx := context.Background()
+	if err := store.readPool.verifyLatest(ctx); err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	if err := store.postPool.verifyLatest(ctx); err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	if err := store.migrate(ctx); err != nil {
+		_ = store.Close()
 		return nil, err
 	}
 
@@ -72,21 +89,46 @@ func Open(dbPath string) (*Store, error) {
 }
 
 func (s *Store) Close() error {
-	return s.db.Close()
+	var firstErr error
+	if s.readPool != nil {
+		if err := s.readPool.closeAll(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if s.postPool != nil {
+		if err := s.postPool.closeAll(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if s.db != nil {
+		if err := s.db.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 func (s *Store) HealthCheck(ctx context.Context) error {
-	return retryOnLockedErr(ctx, func() error {
+	if err := retryOnLockedErr(ctx, func() error {
 		return s.db.PingContext(ctx)
-	})
+	}); err != nil {
+		return err
+	}
+	if s.readPool != nil {
+		if err := s.readPool.pingActive(ctx); err != nil {
+			return err
+		}
+	}
+	if s.postPool != nil {
+		if err := s.postPool.pingActive(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func isDatabaseLockedError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "SQLITE_BUSY")
+	return dbopen.IsBusy(err)
 }
 
 func retryOnLocked[T any](ctx context.Context, op func() (T, error)) (T, error) {

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="{{.Theme}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>なんJ Sync — 同期スナップショットやで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
+  {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1d1a17;
+      --muted: #6b6258;
+      --line: rgba(77, 57, 36, 0.14);
+      --accent: #0f766e;
+      --accent-strong: #115e59;
+      --danger: #b42318;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding-bottom: 88px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif;
+      color: var(--ink);
+      background: #fbf6ee;
+    }
+
+    .rows { display: flex; flex-direction: column; gap: 10px; }
+    .row {
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+    }
+    .row-head {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      align-items: center;
+      font-weight: 700;
+    }
+    .row-time { font-feature-settings: "tnum" 1; white-space: nowrap; }
+    .row-meta {
+      margin-top: 6px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      align-items: center;
+    }
+    .restore-form {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .restore-confirm {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      cursor: pointer;
+      font-size: 0.92rem;
+    }
+/*__APP_HEADER_CSS__*//*__TAB_BAR_CSS__*/  </style>
+</head>
+<body>
+  {{.AppHeader}}
+  <main class="shell">
+    <nav class="links"><a href="/settings">← 設定やで</a></nav>
+    <h1>同期スナップショットやで</h1>
+    <p class="sub">同期の直前と復元の直前に自動で控えとるお気に入り状態やで。最新 30 件と、それより前は 1 日 1 件（30 日分・上限 60 件／5 MB）まで残るで</p>
+    {{if .Message}}<p class="notice" id="snapshots-message">{{.Message}}</p>{{end}}
+    {{if .Error}}<p class="notice notice-state warn" role="alert">{{.Error}}</p>{{end}}
+    <p class="notice-state">復元しても今の状態は「復元前」として自動で控えるからやり直せるで。戻したスレは次の同期で端末へ押し戻されるで（削除同期 ON でもすぐには消えへん）。ただし、端末側に残っとる余計なスレや、事故で増えすぎた既読数・レス数は次回同期で戻ることがあるで。</p>
+    {{if .Rows}}
+    <div class="rows">
+      {{range .Rows}}
+      <div class="row">
+        <div class="row-head">
+          <span class="row-time">{{.CreatedAt}}</span>
+          <span class="badge">{{.ReasonLabel}}</span>
+          <span>{{.SyncLabel}}</span>
+        </div>
+        <div class="row-meta">
+          {{if .ClientLabel}}<span>{{.ClientLabel}}</span>{{end}}
+          <span>{{.Summary}}</span>
+        </div>
+        <form class="restore-form" method="post" action="/settings/snapshots/restore">
+          <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <label class="restore-confirm">
+            <input type="checkbox" name="confirm" value="1" required>
+            <span>この時点の状態へ戻すで</span>
+          </label>
+          <button type="submit" class="delete-button btn-s">復元するで</button>
+        </form>
+      </div>
+      {{end}}
+    </div>
+    {{else}}
+    <div class="empty">まだスナップショットはあらへんわ</div>
+    {{end}}
+<!--__FORK_CREDIT_HTML__-->
+  </main>
+  {{.TabBar}}
+  <script>
+    /*__NOTICE_JS__*/
+  </script>
+</body>
+</html>

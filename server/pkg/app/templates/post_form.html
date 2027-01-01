@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>書き込みやで — {{.Title}}</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
   {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
@@ -26,8 +29,14 @@
     form.post { border: 1px solid var(--line); padding: 14px; }
     form.post label { display: block; font-size: 0.85rem; font-weight: 700; color: var(--muted); margin: 10px 0 4px; }
     form.post label:first-child { margin-top: 0; }
-    form.post input[type="text"], form.post textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: #fff; color: var(--ink); }
+    form.post input[type="text"], form.post textarea, form.post select { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink); }
+    form.post select { max-width: 480px; }
     form.post textarea { line-height: 1.6; }
+    form.post input[type="email"], form.post input[type="password"] { width: 100%; max-width: 480px; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink); }
+    .cred-box { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); }
+    .cred-details { margin-top: 8px; }
+    .cred-details summary { cursor: pointer; font-size: 0.88rem; color: var(--muted); }
+    .quota-meta { margin: 8px 0 0; font-size: 0.9rem; color: var(--muted); }
     form.post label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; color: var(--ink); margin-top: 14px; }
     form.post label.check input { width: 1.1rem; height: 1.1rem; margin: 0; }
     form.post button { margin-top: 14px; border: 0; font: inherit; font-weight: 700; cursor: pointer; }
@@ -36,9 +45,13 @@
 <body>
   {{.AppHeader}}
   <main class="shell">
-    <nav class="links"><a href="/thread?url={{urlquery .URL}}">← スレに戻るで</a><a href="/">お気に入り一覧やで</a></nav>
+    <nav class="links"><a href="/thread?url={{urlquery .URL}}">← スレに戻るで</a><a href="/">スレ一覧やで</a></nav>
     <h1>書き込みやで</h1>
     <div class="meta">{{.Title}}<br>{{.URL}}</div>
+    {{if .DailyPostLimit}}
+      {{if .DailyLimitReached}}<p class="notice notice-state">今日の書き込み上限（{{.DailyPostLimit}} 件）に達したで。また明日書いてや</p>
+      {{else}}<p class="quota-meta">今日の書き込み: {{.DailyPostCount}} / {{.DailyPostLimit}} 件やで（あと {{.DailyRemain}} 件）</p>{{end}}
+    {{end}}
     {{if .Notice}}<div class="notice warn"><p><strong>{{.Notice}}</strong></p>{{if .Detail}}<p class="detail">{{.Detail}}</p>{{end}}</div>{{end}}
     <form class="post" method="post" action="/threads/post">
       <input type="hidden" name="csrf" value="{{.CSRFToken}}">
@@ -47,11 +60,54 @@
       <input type="text" id="f-name" name="name" value="{{.Name}}" autocomplete="off">
       <label for="f-mail">メールやで（sage 等）</label>
       <input type="text" id="f-mail" name="mail" value="{{.Mail}}" autocomplete="off">
+      {{if eq .AppliedDefaultScope "thread"}}<p class="meta" style="margin: 6px 0 0;">いまはこのスレの既定値が入っとるで</p>{{else if eq .AppliedDefaultScope "board"}}<p class="meta" style="margin: 6px 0 0;">いまはこの板の既定値が入っとるで</p>{{end}}
+      <label for="f-default-action">名前・メールの記憶やで</label>
+      <select id="f-default-action" name="default_action">
+        <option value="keep"{{if eq .DefaultAction "keep"}} selected{{end}}>既定値は変えへん（今回だけ）</option>
+        <option value="save_thread"{{if eq .DefaultAction "save_thread"}} selected{{end}}>このスレの既定として覚える</option>
+        <option value="save_board"{{if eq .DefaultAction "save_board"}} selected{{end}}>この板の既定として覚える</option>
+        {{if .HasThreadDefault}}<option value="clear_thread"{{if eq .DefaultAction "clear_thread"}} selected{{end}}>このスレの既定を消す</option>{{end}}
+        {{if .HasBoardDefault}}<option value="clear_board"{{if eq .DefaultAction "clear_board"}} selected{{end}}>この板の既定を消す</option>{{end}}
+      </select>
       <label for="f-message">本文やで</label>
       <textarea id="f-message" name="message" rows="8">{{.Message}}</textarea>
+      {{if .BrowserCredentials}}
+      <div class="cred-box">
+        <label class="check" style="margin-top: 0;"><input type="checkbox" name="uplift" value="1"{{if .UseUplift}} checked{{end}}>UPLIFT で書き込むで</label>
+        <details class="cred-details">
+          <summary>UPLIFT の認証情報を入れるで（サーバーには保存せえへんで）</summary>
+          <label for="f-uplift-email">UPLIFT メールアドレス</label>
+          <input type="email" id="f-uplift-email" name="uplift_email" autocomplete="username">
+          <label for="f-uplift-password">UPLIFT パスワード</label>
+          <input type="password" id="f-uplift-password" name="uplift_password" autocomplete="current-password">
+          <details class="cred-details">
+            <summary>SID を直接貼る場合（任意）</summary>
+            <label for="f-uplift-sid">UPLIFT SID</label>
+            <input type="password" id="f-uplift-sid" name="uplift_sid" autocomplete="off">
+          </details>
+        </details>
+      </div>
+      <div class="cred-box">
+        <label class="check" style="margin-top: 0;"><input type="checkbox" name="donguri" value="1"{{if .UseDonguri}} checked{{end}}>どんぐりで書き込むで</label>
+        <details class="cred-details">
+          <summary>どんぐりの認証情報を入れるで（サーバーには保存せえへんで）</summary>
+          <label for="f-donguri-email">どんぐりメールアドレス</label>
+          <input type="email" id="f-donguri-email" name="donguri_email" autocomplete="off">
+          <label for="f-donguri-password">どんぐりパスワード</label>
+          <input type="password" id="f-donguri-password" name="donguri_password" autocomplete="off">
+          <details class="cred-details">
+            <summary>acorn を直接貼る場合（任意）</summary>
+            <label for="f-donguri-acorn">どんぐり acorn</label>
+            <input type="password" id="f-donguri-acorn" name="donguri_acorn" autocomplete="off">
+          </details>
+        </details>
+      </div>
+      <p class="meta">UPLIFT・どんぐりの認証情報はブラウザから毎回送って中継するだけやで。サーバー側の DB・ファイル・ログには一切保存せえへん。</p>
+      {{else}}
       {{if .ShowUplift}}<label class="check"><input type="checkbox" name="uplift" value="1"{{if .UseUplift}} checked{{end}}>UPLIFT で書き込むで</label>{{end}}
       {{if .ShowDonguri}}<label class="check"><input type="checkbox" name="donguri" value="1"{{if .UseDonguri}} checked{{end}}>どんぐりで書き込むで</label>{{end}}
-      <button type="submit">書き込むで</button>
+      {{end}}
+      <button type="submit"{{if .DailyLimitReached}} disabled{{end}}>書き込むで</button>
     </form>
     <p class="meta">送信はサーバー経由で掲示板に送られるで。掲示板側の確認画面が出たら、その内容がそのまま出るから、ボタンはこの画面から押す形になるで</p>
   </main>

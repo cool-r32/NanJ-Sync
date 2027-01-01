@@ -10,8 +10,8 @@ import (
 // 共通ヘッダは WebUI の認証済み全画面（ログイン画面を除く）に
 // 出す上部固定バー。どの画面からでも 1 タップでログオフ
 // できるよう、アプリ名のブランドリンク（h1 にはしない）、
-// ログイン中ユーザー名、既存の POST /logout フォーム（CSRF
-// トークン必須）を 1 行に並べる。
+// ログイン中ユーザー名、ヘルプリンク、既存の POST /logout フォーム（CSRF
+// トークン必須）を 1 行に並べる。幅 480px 以下ではユーザー名を非表示にする。
 //
 // 配置は position: sticky; top: 0; の固定表示。本文より前面
 // （.thread-toolbar の 5 や nav.floatbar の 10 より上）かつ、
@@ -30,9 +30,12 @@ const appHeaderCSS = `
     header.app-header a.app-header-brand:hover { background: transparent; text-decoration: underline; }
     header.app-header .app-header-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
     header.app-header .app-header-user { color: var(--muted); font-size: 0.8rem; line-height: 1.25; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    header.app-header .app-header-help { font-size: 0.85rem; line-height: 1.25; font-weight: 700; color: var(--accent-strong); text-decoration: none; white-space: nowrap; flex-shrink: 0; }
+    header.app-header a.app-header-help:hover { background: transparent; text-decoration: underline; }
     header.app-header .app-header-logout { margin: 0; flex-shrink: 0; }
     header.app-header .app-header-logout-btn { font: inherit; font-size: 0.85rem; line-height: 1.25; font-weight: 700; padding: 4px 10px; background: var(--input-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 0; cursor: pointer; white-space: nowrap; }
     header.app-header .app-header-logout-btn:active { background: var(--bar-pressed); }
+    @media (max-width: 480px) { header.app-header .app-header-user { display: none; } }
 `
 
 type appHeaderData struct {
@@ -40,7 +43,7 @@ type appHeaderData struct {
 	CSRFToken string
 }
 
-var appHeaderTmpl = template.Must(template.New("app-header").Parse(`<header class="app-header"><div class="app-header-inner"><a class="app-header-brand" href="/">なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></a><div class="app-header-actions">{{if .Username}}<span class="app-header-user" title="{{.Username}}">{{.Username}}</span>{{end}}<form class="app-header-logout" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRFToken}}"><button type="submit" class="app-header-logout-btn">ログオフやで</button></form></div></div></header>`))
+var appHeaderTmpl = template.Must(template.New("app-header").Parse(`<header class="app-header"><div class="app-header-inner"><a class="app-header-brand" href="/">なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></a><div class="app-header-actions">{{if .Username}}<span class="app-header-user" title="{{.Username}}">{{.Username}}</span>{{end}}<a class="app-header-help" href="/help">ヘルプやで</a><form class="app-header-logout" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRFToken}}"><button type="submit" class="app-header-logout-btn">ログオフやで</button></form></div></div></header>`))
 
 // appHeaderHTML は共通ヘッダの HTML 断片を描く。
 func appHeaderHTML(username, csrfToken string) template.HTML {

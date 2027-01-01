@@ -23,18 +23,35 @@ type settingsPageData struct {
 	ThumbEnabled        bool
 	ThumbMosaic         bool
 	CheckFreshOnOpen    bool
+	AutoNextThread      bool
+	PublicMode          bool
 	NGChainAboon        bool
 	NGIDCountThreshold  int
 	NGRules             []store.NGRule
+	NGMaxRules          int
+	NGExportText        string
+	NGBulkOpen          bool
+	NGImportDefaultKind string
+	NGImportLines       string
+	NGImportReport      *ngImportReportView
+	PostDefaults        []postDefaultView
 	BBSMenuSlots        []bbsMenuSlot
 	TabBar              template.HTML
 	AppHeader           template.HTML
 	FontStyle           template.HTML
+	ForkCredit          template.HTML
 	CSRFToken           string
-	EmailChangeEnabled  bool
-	CurrentEmail        string
-	PendingNewEmail     string
-	EmailError          string
+	EmailChangeEnabled      bool
+	CurrentEmail            string
+	PendingNewEmail         string
+	EmailError              string
+	WithdrawSectionVisible  bool
+	WithdrawEmailRegistered bool
+	WithdrawError           string
+	IsEnvAccount            bool
+	EnvAPIPasswordSet       bool
+	HasAPIPassword          bool
+	APIPasswordIssuedAt     string
 }
 
 // bbsMenuSlot は設定フォームの BBS メニュー URL 欄の1つ
@@ -105,8 +122,15 @@ func buildSettingsPageTemplate() string {
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
-	tmpl = replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", "{{.ForkCredit}}")
 	return replaceOnceOrPanic(tmpl, "/*__NOTICE_JS__*/", autoDismissNoticeJS("settings-message"))
+}
+
+type settingsPageOpts struct {
+	ngBulkOpen          bool
+	ngImportDefaultKind string
+	ngImportLines       string
+	ngImportReport      *ngImportReportView
 }
 
 // handleSettingsPage は設定画面を描く (GET /settings)。
@@ -115,6 +139,14 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 	username, ok := s.authenticateSession(w, r)
 	if !ok {
 		return
+	}
+	s.renderSettingsPageWithOpts(w, r, username, http.StatusOK, settingsPageOpts{})
+}
+
+func (s *Server) renderSettingsPageWithOpts(w http.ResponseWriter, r *http.Request, username string, status int, opts settingsPageOpts) {
+	defaultKind := opts.ngImportDefaultKind
+	if !isAllowedNGKind(defaultKind) {
+		defaultKind = store.NGRuleKindWord
 	}
 
 	deletionSyncEnabled, err := s.store.DeletionSyncEnabled(r.Context(), username)
@@ -158,6 +190,11 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("開いたときの新着チェック設定取れんかったわ: %v", err)
 	}
+	autoNextThread, err := s.store.AutoNextThreadEnabled(r.Context(), username)
+	if err != nil {
+		log.Printf("次スレ自動登録設定取れんかったわ: %v", err)
+		autoNextThread = true
+	}
 
 	ngRules, err := s.store.ListNGRules(r.Context(), username)
 	if err != nil {
@@ -174,17 +211,28 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		log.Printf("ID回数あぼーん閾値取れんかったわ: %v", err)
 	}
 
+	isEnvAccount, envAPIPasswordSet, hasAPIPassword, apiPasswordIssuedAt, err := s.apiPasswordStatusFor(r, username)
+	if err != nil {
+		log.Printf("API パスワード状態取れんかったわ: %v", err)
+	}
+
 	var (
-		emailChangeEnabled bool
-		currentEmail       string
-		pendingNewEmail    string
-		emailError         string
+		emailChangeEnabled      bool
+		currentEmail            string
+		pendingNewEmail         string
+		emailError              string
+		withdrawSectionVisible  bool
+		withdrawEmailRegistered bool
+		withdrawError           string
 	)
 	if s.mailEnabled() && !s.cfg.IsEnvAccount(username) {
+		withdrawSectionVisible = true
+		withdrawError = r.URL.Query().Get("withdraw_error")
 		if u, found, uerr := s.store.GetUser(r.Context(), username); uerr != nil {
 			log.Printf("ユーザー情報取れんかったわ: %v", uerr)
 		} else if found && u.Email != "" {
 			emailChangeEnabled = true
+			withdrawEmailRegistered = true
 			currentEmail = u.Email
 			emailError = r.URL.Query().Get("email_error")
 			if pending, pok, perr := s.store.LatestActiveEmailChangeCode(r.Context(), username); perr != nil {
@@ -200,7 +248,7 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 	// 切り替えからも変わりうる) し、「保存するで」が古い値を
 	// 黙って書き戻すような固まったページにしてはならない — それに
 	// タブバーの未読合計も今の数字を保つ。
-	renderHTML(w, http.StatusOK, true, settingsPageTmpl, settingsPageData{
+	renderHTML(w, status, true, settingsPageTmpl, settingsPageData{
 		IsAdmin:             isAdminFromContext(r.Context()),
 		Message:             r.URL.Query().Get("message"),
 		DeletionSyncEnabled: deletionSyncEnabled,
@@ -211,18 +259,35 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		ThumbEnabled:        thumbEnabled,
 		ThumbMosaic:         thumbMosaic,
 		CheckFreshOnOpen:    checkFreshOnOpen,
+		AutoNextThread:      autoNextThread,
+		PublicMode:          s.cfg.PublicMode,
 		NGChainAboon:        ngChainAboon,
 		NGIDCountThreshold:  ngIDCountThreshold,
 		NGRules:             ngRules,
+		NGMaxRules:          store.MaxNGRules,
+		NGExportText:        store.FormatNGRulesText(ngRules),
+		NGBulkOpen:          opts.ngBulkOpen,
+		NGImportDefaultKind: defaultKind,
+		NGImportLines:       opts.ngImportLines,
+		NGImportReport:      opts.ngImportReport,
+		PostDefaults:        s.loadPostDefaultViews(r.Context(), username),
 		BBSMenuSlots:        bbsMenuSlots(bbsMenuURLs),
 		TabBar:              tabBarHTML(tabSettings, s.unreadTotal(r.Context(), username)),
 		AppHeader:           s.appHeader(r),
 		FontStyle:           s.fontStyle(r.Context()),
+		ForkCredit:          s.forkCredit(),
 		CSRFToken:           csrfTokenFromContext(r),
-		EmailChangeEnabled:  emailChangeEnabled,
-		CurrentEmail:        currentEmail,
-		PendingNewEmail:     pendingNewEmail,
-		EmailError:          emailError,
+		EmailChangeEnabled:      emailChangeEnabled,
+		CurrentEmail:            currentEmail,
+		PendingNewEmail:         pendingNewEmail,
+		EmailError:              emailError,
+		WithdrawSectionVisible:  withdrawSectionVisible,
+		WithdrawEmailRegistered: withdrawEmailRegistered,
+		WithdrawError:           withdrawError,
+		IsEnvAccount:            isEnvAccount,
+		EnvAPIPasswordSet:       envAPIPasswordSet,
+		HasAPIPassword:          hasAPIPassword,
+		APIPasswordIssuedAt:     apiPasswordIssuedAt,
 	}, "設定画面描けんかったわ")
 }
 
@@ -347,6 +412,17 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		log.Printf("開いたときの新着チェックの設定保存できんかったわ: %v", err)
 		return
+	}
+
+	// 次スレ自動登録は hidden 欄があるとき（またはチェック ON のとき）だけ更新する。
+	// 欄が無い古い/部分フォーム POST では既存値（既定 ON）を保つ。
+	if r.PostForm.Has("auto_next_thread_present") || r.PostForm.Has("auto_next_thread") {
+		autoNext := r.FormValue("auto_next_thread") == "1"
+		if err := s.store.SetAutoNextThreadEnabled(r.Context(), username, autoNext); err != nil {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			log.Printf("次スレ自動登録の設定保存できんかったわ: %v", err)
+			return
+		}
 	}
 
 	// 連鎖あぼーんのチェックボックス (WishList 22)。

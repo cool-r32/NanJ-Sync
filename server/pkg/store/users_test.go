@@ -4,12 +4,11 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	"github.com/ncruces/go-sqlite3/driver"
 )
 
 func openUsersTestStore(t *testing.T) *Store {
@@ -176,7 +175,7 @@ func TestSettingsIsolatedPerUser(t *testing.T) {
 // 2 回開いても (冪等) 壊れないことも確認する。
 func TestMigrationFromLegacySettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	db, err := sql.Open("sqlite", path)
+	db, err := driver.Open(path)
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}

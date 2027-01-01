@@ -342,3 +342,59 @@ func TestHandleSettingsTogglesDeletionSync(t *testing.T) {
 		t.Fatal("deletion sync should be ON after the settings post")
 	}
 }
+
+func TestHandleThreadViewForbiddenShowsHostName(t *testing.T) {
+	st := openAppTestStore(t)
+	t.Cleanup(func() { _ = st.Close() })
+
+	machiURL := "https://Machi.to/bbs/read.cgi/kanto/1234567890/"
+	reqSeed := syncxml.Request{
+		SyncNumber: 0,
+		Entities: syncxml.RequestItems{Threads: []syncxml.RequestThread{
+			{ID: "1", URL: machiURL, Title: "machi thread", Read: 1, Now: 1, Count: 5},
+		}},
+		ThreadGroup: syncxml.RequestGroup{Dirs: []syncxml.RequestDir{{Name: "★", IDList: "1"}}},
+	}
+	if _, _, err := st.ReplaceSnapshot(context.Background(), "user", reqSeed, 99); err != nil {
+		t.Fatalf("seed ReplaceSnapshot: %v", err)
+	}
+
+	srv := New(config.Config{User: "user", Password: "pass", DailyLimit: 99}, st)
+	srv.dat = stubDatFetcher{err: dat.ErrForbidden}
+
+	req := httptest.NewRequest(http.MethodGet, "/thread?url="+machiURL, nil)
+	attachDefaultSession(t, srv, req)
+	rec := httptest.NewRecorder()
+	srv.handleThreadView(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", rec.Code)
+	}
+	body := rec.Body.String()
+	want := "machi.to に取得を拒否されたわ（403）。このスレはスマホで読んでや"
+	if !strings.Contains(body, want) {
+		t.Errorf("viewer 403 message missing %q in:\n%s", want, body)
+	}
+	if strings.Contains(body, "5ch 側に取得を拒否されたわ") {
+		t.Errorf("viewer 403 message still hardcodes 5ch 側")
+	}
+}
+
+func TestForbiddenHostPrefix(t *testing.T) {
+	cases := []struct {
+		rawURL   string
+		fallback string
+		want     string
+	}{
+		{"https://Machi.to:8443/bbs/read.cgi/kanto/1/", "", "machi.to に"},
+		{"", "Example.COM:443", "example.com に"},
+		{"", "egg.5ch.io", "egg.5ch.io に"},
+		{"not-a-url", "", "サーバー側に"},
+		{"", "", "サーバー側に"},
+	}
+	for _, tc := range cases {
+		if got := forbiddenHostPrefix(tc.rawURL, tc.fallback); got != tc.want {
+			t.Errorf("forbiddenHostPrefix(%q, %q) = %q, want %q", tc.rawURL, tc.fallback, got, tc.want)
+		}
+	}
+}

@@ -3,11 +3,12 @@ package post
 import (
 	"bytes"
 	"fmt"
-	"html"
+	stdhtml "html"
 	"net/url"
 	"regexp"
 	"strings"
 
+	"golang.org/x/net/html"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/japanese"
 	"golang.org/x/text/transform"
@@ -100,13 +101,86 @@ func excerptRunes(text string, max int) string {
 }
 
 var (
-	tagPattern        = regexp.MustCompile(`(?s)<[^>]*>`)
-	whitespacePattern = regexp.MustCompile(`\s+`)
+	scriptBlockPattern = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script\s*>`)
+	styleBlockPattern  = regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style\s*>`)
+	commentPattern     = regexp.MustCompile(`(?s)<!--.*?-->`)
+	tagPattern         = regexp.MustCompile(`(?s)<[^>]*>`)
+	whitespacePattern  = regexp.MustCompile(`\s+`)
 )
 
-// visibleText は HTML ページをその可視テキストへ変換する。
-func visibleText(page string) string {
-	text := tagPattern.ReplaceAllString(page, " ")
-	text = html.UnescapeString(text)
+func normalizeWhitespace(text string) string {
 	return strings.TrimSpace(whitespacePattern.ReplaceAllString(text, " "))
+}
+
+func shouldSkipVisibleElement(tag string) bool {
+	switch strings.ToLower(tag) {
+	case "script", "style", "noscript", "noembed", "noframes":
+		return true
+	default:
+		return false
+	}
+}
+
+func appendVisibleNodes(b *strings.Builder, n *html.Node) {
+	if n == nil {
+		return
+	}
+	switch n.Type {
+	case html.ElementNode:
+		if shouldSkipVisibleElement(n.Data) {
+			return
+		}
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			appendVisibleNodes(b, c)
+		}
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+	case html.TextNode:
+		b.WriteString(n.Data)
+	case html.DocumentNode:
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			appendVisibleNodes(b, c)
+		}
+	case html.CommentNode, html.DoctypeNode, html.ErrorNode:
+		// 可視テキストには含めない。
+	}
+}
+
+func fallbackVisibleText(page string) string {
+	text := scriptBlockPattern.ReplaceAllString(page, " ")
+	text = styleBlockPattern.ReplaceAllString(text, " ")
+	text = commentPattern.ReplaceAllString(text, " ")
+	text = tagPattern.ReplaceAllString(text, " ")
+	text = stdhtml.UnescapeString(text)
+	return normalizeWhitespace(text)
+}
+
+// extractVisibleTexts は HTML ページから script / style / コメントを除いた
+// 全体テキストと body 内テキストを 1 回のパースで返す。
+func extractVisibleTexts(page string) (full, body string) {
+	doc, err := html.Parse(strings.NewReader(page))
+	if err != nil {
+		fb := fallbackVisibleText(page)
+		return fb, fb
+	}
+	var fullBuf strings.Builder
+	appendVisibleNodes(&fullBuf, doc)
+	full = normalizeWhitespace(fullBuf.String())
+
+	if bodyNode := findFirstElement(doc, "body"); bodyNode != nil {
+		var bodyBuf strings.Builder
+		appendVisibleNodes(&bodyBuf, bodyNode)
+		body = normalizeWhitespace(bodyBuf.String())
+	}
+	return full, body
+}
+
+// visibleText は HTML ページから script / style / コメントを中身ごと除いた可視テキストを返す。
+func visibleText(page string) string {
+	full, _ := extractVisibleTexts(page)
+	return full
 }

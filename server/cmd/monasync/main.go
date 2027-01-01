@@ -11,6 +11,7 @@ import (
 	"github.com/romtenma/monasync/pkg/app"
 	"github.com/romtenma/monasync/pkg/config"
 	"github.com/romtenma/monasync/pkg/dat"
+	"github.com/romtenma/monasync/pkg/dbopen"
 	"github.com/romtenma/monasync/pkg/llm"
 	"github.com/romtenma/monasync/pkg/mailer"
 	"github.com/romtenma/monasync/pkg/post"
@@ -23,6 +24,13 @@ import (
 const version = app.Version
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "backup" {
+		if err := runBackup(context.Background(), os.Args[2:], os.Stderr); err != nil {
+			log.Fatalf("バックアップあかんかったわ: %v", err)
+		}
+		return
+	}
+
 	dumpXML := flag.Bool("dump-xml", false, "log sync request/response XML")
 	flag.Parse()
 	log.Printf("なんJ Sync v%s 起動するで", version)
@@ -33,7 +41,11 @@ func main() {
 	}
 	cfg.DumpXML = *dumpXML
 
-	st, err := store.Open(cfg.DBPath)
+	if cfg.DBEncryptionEnabled() {
+		log.Printf("db: 保存データの暗号化が有効やで（鍵は環境変数または鍵ファイルから来とるわ）")
+	}
+
+	st, err := store.OpenWithKey(cfg.DBPath, cfg.DBMasterKey)
 	if err != nil {
 		log.Fatalf("ストア開けんかったわ: %v", err)
 	}
@@ -88,7 +100,16 @@ func migrateLegacyPostCookieJar(cfg config.Config) {
 // 失敗しても同期サーバーまで道連れにしてはならない: 警告だけログに残して、
 // スレッドビューアなしで起動する。
 func newServerWithOptionalDat(cfg config.Config, st *store.Store) (*app.Server, func()) {
-	datCache, err := dat.OpenCache(cfg.DatCachePath)
+	var datKey []byte
+	if cfg.DBEncryptionEnabled() {
+		var derr error
+		datKey, derr = dbopen.DeriveKey(cfg.DBMasterKey, dbopen.InfoDatCacheDB)
+		if derr != nil {
+			log.Printf("警告やで: dat キャッシュ暗号化鍵の派生に失敗したわ (%v); スレッドビューアは無効や", derr)
+			return app.New(cfg, st), nil
+		}
+	}
+	datCache, err := dat.OpenCacheWithKey(cfg.DatCachePath, datKey)
 	if err != nil {
 		log.Printf("警告やで: dat キャッシュ使えへんわ (%v); スレッドビューアは無効や", err)
 		return app.New(cfg, st), nil
@@ -105,7 +126,16 @@ func newServerWithOptionalDat(cfg config.Config, st *store.Store) (*app.Server, 
 // キャッシュは使い捨てのため、開くのに失敗しても警告だけログに残して、
 // サムネイルなしで起動する。
 func attachOptionalThumbService(cfg config.Config, server *app.Server) func() {
-	thumbService, err := thumb.Open(cfg.ThumbCachePath)
+	var thumbKey []byte
+	if cfg.DBEncryptionEnabled() {
+		var derr error
+		thumbKey, derr = dbopen.DeriveKey(cfg.DBMasterKey, dbopen.InfoThumbCacheDB)
+		if derr != nil {
+			log.Printf("警告やで: サムネイルキャッシュ暗号化鍵の派生に失敗したわ (%v); サムネイルは無効や", derr)
+			return nil
+		}
+	}
+	thumbService, err := thumb.OpenWithKey(cfg.ThumbCachePath, thumbKey)
 	if err != nil {
 		log.Printf("警告やで: サムネイルキャッシュ使えへんわ (%v); サムネイルは無効や", err)
 		return nil
@@ -157,13 +187,27 @@ func attachOptionalMailService(cfg config.Config, server *app.Server) {
 	log.Printf("mailer: メール送信機能有効やで (設定は環境変数から来とるわ)")
 }
 
-// buildPosterFactory はユーザーごとの書き込みサービス生成関数を作る
-// (WishList 06)。投稿モジュールは読み取りと同期とは独立しており、
-// cookie jar も UPLIFT・どんぐり資格もユーザー別。サービスはそのユーザーが
-// 初めて書き込むときに作られる。作れなかったら、そのユーザーの書き込みだけが無効になる。
+// buildPosterFactory はユーザーごとの書き込みサービス生成関数を作る。
+// .env の管理者アカウントのみ従来の暗号化/平文 cookie jar と .env の UPLIFT・どんぐり
+// 資格情報を使う。一般 DB ユーザーは解禁後も永続 jar や .env サフィックス資格情報を
+// 一切使わず、メモリ専用の中継サービスを返す。
 func buildPosterFactory(cfg config.Config) func(username string) (*post.Service, error) {
 	return func(username string) (*post.Service, error) {
-		postService, err := post.NewService(cfg.PostCookiePathFor(username))
+		if !cfg.IsEnvAccount(username) {
+			return post.NewEphemeralService(), nil
+		}
+		var postService *post.Service
+		var err error
+		if cfg.DBEncryptionEnabled() {
+			normUser := config.EnvSuffix(username)
+			jarKey, derr := dbopen.DeriveKey(cfg.DBMasterKey, dbopen.JarInfo(normUser))
+			if derr != nil {
+				return nil, derr
+			}
+			postService, err = post.NewServiceWithCrypto(cfg.PostCookiePathFor(username), jarKey, normUser)
+		} else {
+			postService, err = post.NewService(cfg.PostCookiePathFor(username))
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -48,7 +48,7 @@ func writeCGIURL(loc dat.ShitarabaLocation) string {
 		loc.Category + "/" + loc.Board + "/" + loc.Key + "/"
 }
 
-func (s *Service) postJBBS(ctx context.Context, threadURL string, loc dat.ShitarabaLocation, name, mail, message string) (*Result, error) {
+func (s *Service) postJBBS(ctx context.Context, threadURL string, loc dat.ShitarabaLocation, name, mail, message, defaultAction string) (*Result, error) {
 	// フィールド順序は、専用ブラウザが送る板自身の投稿フォームに従う
 	// （BBS、KEY、DIR、TIME、submit、
 	// NAME、MAIL、MESSAGE）。
@@ -62,17 +62,19 @@ func (s *Service) postJBBS(ctx context.Context, threadURL string, loc dat.Shitar
 		{Name: "MAIL", Value: mail},
 		{Name: "MESSAGE", Value: message},
 	}
-	return s.submitJBBS(ctx, threadURL, writeCGIURL(loc), loc.ThreadURL(loc.Key), fields)
+	var eph ephemeralState
+	if s.ephemeral {
+		eph = ephemeralState{active: true, jar: newEphemeralJar()}
+	}
+	meta := submittedMeta{name: name, mail: mail, defaultAction: defaultAction}
+	return s.submitJBBSWithState(ctx, threadURL, writeCGIURL(loc), loc.ThreadURL(loc.Key), fields, eph, meta)
 }
 
-// submitJBBS は write.cgi への POST を1回行い、レスポンスを
-// 分類する。リトライはしない。5ch 経路とまったく同じ。referer は
-// 最初の投稿ならスレッド URL、確認の再送信なら write.cgi URL
-// 自身。ブラウザや専用クライアントが2つのリクエストを繋ぐやり方を写している。送信した
-// フィールドは分類器へ渡る。write.cgi が
-// 自分では送信可能なフォームを持たない確認ページを返したら、
-// 保留中の確認はこれらのフィールドを再送信することにフォールバックする（classifyJBBS を参照）。
 func (s *Service) submitJBBS(ctx context.Context, threadURL, target, referer string, fields []formField) (*Result, error) {
+	return s.submitJBBSWithState(ctx, threadURL, target, referer, fields, ephemeralState{}, submittedMeta{})
+}
+
+func (s *Service) submitJBBSWithState(ctx context.Context, threadURL, target, referer string, fields []formField, eph ephemeralState, meta submittedMeta) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 
@@ -80,12 +82,13 @@ func (s *Service) submitJBBS(ctx context.Context, threadURL, target, referer str
 	if err != nil {
 		return nil, fmt.Errorf("encode post form: %w", err)
 	}
-	resp, raw, err := s.doFormPost(ctx, s.httpClient(), target, referer, body, "write.cgi")
+	resp, raw, err := s.doFormPost(ctx, s.httpClientForJar(eph.jar, target, "", ""), target, referer, body, "write.cgi")
 	if err != nil {
 		return nil, err
 	}
-	result := s.classifyJBBS(threadURL, target, resp, dat.DecodeEUCJP(raw), fields)
+	result := s.classifyJBBSWithMeta(threadURL, target, resp, dat.DecodeEUCJP(raw), fields, eph, meta)
 	result.PostedBody = postedBody(fields)
+	applySubmittedMeta(result, meta)
 	return result, nil
 }
 
@@ -109,7 +112,11 @@ func (s *Service) submitJBBS(ctx context.Context, threadURL, target, referer str
 // 成功チェックに加わる（確認フォームの後）。マーカーは
 // 映された投稿テキストで偽造できないため（write.cgi が
 // それを HTML エスケープする）、順序付けにコストはかからない。
-func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, page string, submitted []formField) *Result {
+func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, page string, submitted []formField, eph ephemeralState) *Result {
+	return s.classifyJBBSWithMeta(threadURL, target, resp, page, submitted, eph, submittedMeta{})
+}
+
+func (s *Service) classifyJBBSWithMeta(threadURL, target string, resp *http.Response, page string, submitted []formField, eph ephemeralState, meta submittedMeta) *Result {
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		// スレッドへ戻るリダイレクトは投稿が着地したことを示す。
 		// 専用クライアントも write.cgi のリダイレクトを
@@ -138,7 +145,7 @@ func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, pa
 
 	const confirmPrompt = "したらばの書き込み確認画面が出たで。内容を見て、ボタンを押してや"
 	if confirmation, ok := extractWriteConfirmation(page, target); ok {
-		return s.buildConfirmationResult(threadURL, confirmation, true, false, false, nil, confirmPrompt)
+		return s.buildConfirmationResultWithMeta(threadURL, confirmation, true, false, false, nil, eph, meta, confirmPrompt)
 	}
 
 	// 自分では送信可能なフォームを持たない確認ページ。
@@ -155,7 +162,7 @@ func (s *Service) classifyJBBS(threadURL, target string, resp *http.Response, pa
 			bodyHTML:    confirmationBody(page),
 			submitLabel: "書き込む",
 		}
-		return s.buildConfirmationResult(threadURL, fallback, true, false, false, nil, confirmPrompt)
+		return s.buildConfirmationResultWithMeta(threadURL, fallback, true, false, false, nil, eph, meta, confirmPrompt)
 	}
 
 	if strings.Contains(page, "書きこみました") || strings.Contains(page, "2ch_X:true") {

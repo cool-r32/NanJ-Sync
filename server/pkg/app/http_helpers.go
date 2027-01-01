@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"html/template"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -76,4 +77,28 @@ func redirectWithFlash(w http.ResponseWriter, r *http.Request, basePath, key, me
 	}
 	target := basePath + sep + key + "=" + url.QueryEscape(message)
 	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// forbiddenHostPrefix は取得拒否（403）メッセージ先頭に付ける主語を返す。
+// URL または fallbackHost からホスト名を取得できれば小文字化して「<host> に」を返し、
+// 取得できない場合は「サーバー側に」を返す。
+func forbiddenHostPrefix(rawURL, fallbackHost string) string {
+	host := ""
+	if trimmed := strings.TrimSpace(rawURL); trimmed != "" {
+		if parsed, err := url.Parse(trimmed); err == nil {
+			host = strings.TrimSpace(parsed.Hostname())
+		}
+	}
+	if host == "" {
+		fb := strings.TrimSpace(fallbackHost)
+		if h, _, err := net.SplitHostPort(fb); err == nil && h != "" {
+			host = strings.TrimSpace(h)
+		} else {
+			host = fb
+		}
+	}
+	if host == "" {
+		return "サーバー側に"
+	}
+	return strings.ToLower(host) + " に"
 }

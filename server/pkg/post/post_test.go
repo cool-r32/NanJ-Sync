@@ -566,6 +566,156 @@ func TestClassifyErrorGuardBoilerplate(t *testing.T) {
 	}
 }
 
+func TestVisibleTextStripsScriptAndStyle(t *testing.T) {
+	page := `<html><head>
+<title>ＥＲＲＯＲ</title>
+<style>body { color: red; } div > p { font-size: 12px; }</style>
+<script>var secret = "a < b && c > d";</script>
+</head><body>
+<!-- hidden comment -->
+<script type="text/javascript" data-expr="a>b">function copyId(){navigator.clipboard.writeText("ID");}</script>
+<p>表示される本文&amp;記号&amp;lt;tag&amp;gt;</p>
+<p>foo<br>bar</p>
+<style>.hidden { display: none; }</style>
+<noscript><p>JavaScriptを有効にしてください</p></noscript>
+<SCRIPT>upperCaseScript();</SCRIPT >
+<STYLE>.upper { color: blue; }</STYLE>
+<script>unclosedScriptLeak();</body></html>`
+
+	got := visibleText(page)
+	for _, want := range []string{"ＥＲＲＯＲ", "表示される本文&記号&lt;tag&gt;", "foo bar"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("visibleText missing %q; got=%q", want, got)
+		}
+	}
+	for _, banned := range []string{
+		"color: red",
+		"font-size",
+		"secret",
+		"hidden comment",
+		"copyId",
+		"navigator.clipboard",
+		"display: none",
+		"JavaScriptを有効にしてください",
+		"upperCaseScript",
+		"color: blue",
+		"unclosedScriptLeak",
+		"<p>",
+		"<script",
+		"<style",
+		"<noscript",
+	} {
+		if strings.Contains(got, banned) {
+			t.Errorf("visibleText leaked %q; got=%q", banned, got)
+		}
+	}
+	if strings.Contains(got, "<tag>") {
+		t.Errorf("visibleText double-unescaped entity; got=%q", got)
+	}
+}
+
+func TestClassifyErrorDetailSkipsScriptAndBoilerplate(t *testing.T) {
+	boilerplate := strings.Repeat("定型の案内文です。", 45)
+	page := `<html><head>
+<title>ＥＲＲＯＲ</title>
+<style>.wrap { padding: 16px; color: #333; }</style>
+<script>
+function copyInquiryId() {
+  var el = document.getElementById("inquiry-id");
+  if (!el) { return; }
+  navigator.clipboard.writeText(el.textContent).then(function() {
+    el.setAttribute("data-copied", "1");
+  });
+}
+` + strings.Repeat("var pad = 'script-padding-line';\n", 15) + `
+</script>
+</head><body>
+<div class="header">` + boilerplate + `</div>
+<script>
+(function() {
+  var id = "INQ-987654";
+  document.addEventListener("DOMContentLoaded", function() {
+    navigator.clipboard.writeText(id);
+  });
+})();
+</script>
+<div class="reason">ERROR: 連続投稿はできません。もう少し時間を空けてください。</div>
+</body></html>`
+
+	message, detail := classifyError(page)
+	if !strings.Contains(message, "連投") {
+		t.Errorf("message = %q, want 連投 reason", message)
+	}
+	if !strings.HasPrefix(detail, "ERROR:") {
+		t.Errorf("detail should start at ERROR marker; got=%q", detail)
+	}
+	if !strings.Contains(detail, "連続投稿はできません。もう少し時間を空けてください。") {
+		t.Errorf("detail missing error reason; got=%q", detail)
+	}
+	for _, banned := range []string{
+		"copyInquiryId",
+		"navigator.clipboard",
+		"script-padding-line",
+		"INQ-987654",
+		"DOMContentLoaded",
+		"定型の案内文です。",
+		"padding: 16px",
+		"<script",
+		"<style",
+	} {
+		if strings.Contains(detail, banned) {
+			t.Errorf("detail leaked %q; got=%q", banned, detail)
+		}
+	}
+}
+
+func TestClassifyErrorDetailFullwidthErrorAndNoBodyMarker(t *testing.T) {
+	boilerplate := strings.Repeat("共通ヘッダ領域やで。", 45)
+	page := `<html><head><title>ＥＲＲＯＲ</title></head><body>` +
+		`<script>function copyRef(){return "REF-123";}</script>` +
+		`<p>` + boilerplate + `</p>` +
+		`<p>ＥＲＲＯＲ - どんぐりレベルが不足しています。警備員レベル Lv.3 以上が必要です。</p>` +
+		`</body></html>`
+
+	message, detail := classifyError(page)
+	if !strings.Contains(message, "どんぐりレベルが足らん") {
+		t.Errorf("message = %q, want どんぐりレベルが足らん", message)
+	}
+	if !strings.HasPrefix(detail, "ＥＲＲＯＲ -") {
+		t.Errorf("detail should start at fullwidth ＥＲＲＯＲ marker; got=%q", detail)
+	}
+	if !strings.Contains(detail, "どんぐりレベルが不足しています") {
+		t.Errorf("detail missing reason; got=%q", detail)
+	}
+	if strings.Contains(detail, "copyRef") || strings.Contains(detail, "共通ヘッダ領域やで。") {
+		t.Errorf("detail leaked script or boilerplate; got=%q", detail)
+	}
+
+	// body 内に ERROR マーカーが無い場合でも、title ではなく body の本文から抜粋する。
+	noMarkerBody := `<html><head><title>ＥＲＲＯＲ</title></head><body>` +
+		`<script>var x = "ignored";</script>` +
+		`<p>ただいま投稿できません。</p></body></html>`
+	_, noMarkerDetail := classifyError(noMarkerBody)
+	if noMarkerDetail != "ただいま投稿できません。" {
+		t.Errorf("noMarkerDetail = %q, want %q", noMarkerDetail, "ただいま投稿できません。")
+	}
+
+	// body が空のときは full へフォールバックする。
+	if got := errorDetailExcerpt("ＥＲＲＯＲ フォールバック", "", 300); got != "ＥＲＲＯＲ フォールバック" {
+		t.Errorf("empty body fallback = %q", got)
+	}
+
+	// body 内に複数マーカーがあれば先頭側を選ぶ。
+	if got := errorDetailExcerpt("", "前置き ＥＲＲＯＲ - 最初 / ERROR: 二番目", 300); !strings.HasPrefix(got, "ＥＲＲＯＲ - 最初") {
+		t.Errorf("multiple markers = %q, want prefix %q", got, "ＥＲＲＯＲ - 最初")
+	}
+
+	// プレーンテキストの ERROR 応答（したらば形式）でもそのまま抜粋できる。
+	if got := excerptText("ERROR: 投稿間隔をあけてください"); got != "ERROR: 投稿間隔をあけてください" {
+		t.Errorf("plain ERROR excerptText = %q", got)
+	}
+}
+
 func TestEncodeSJISWaveDash(t *testing.T) {
 	encoded, err := EncodeSJIS("〜")
 	if err != nil {

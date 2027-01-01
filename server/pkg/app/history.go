@@ -29,8 +29,9 @@ type historyRow struct {
 }
 
 type historyPageData struct {
-	Kind       string // "read" か "post"
-	Rows       []historyRow
+	Kind          string // "read" か "post"
+	SearchEnabled bool
+	Rows          []historyRow
 	Page       int
 	TotalPages int
 	Total      int
@@ -39,6 +40,7 @@ type historyPageData struct {
 	TabBar     template.HTML
 	AppHeader  template.HTML
 	FontStyle  template.HTML
+	ForkCredit template.HTML
 	Theme      string
 }
 
@@ -56,7 +58,7 @@ func buildHistoryPageTemplate() string {
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
-	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
+	return replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", "{{.ForkCredit}}")
 }
 
 // handleHistoryPage は履歴ページを描く。kind=read が読み込み
@@ -126,8 +128,9 @@ func (s *Server) handleHistoryPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	renderHTML(w, http.StatusOK, true, historyPageTmpl, historyPageData{
-		Kind:       kind,
-		Rows:       rows,
+		Kind:          kind,
+		SearchEnabled: s.searchAvailable(),
+		Rows:          rows,
 		Page:       page,
 		TotalPages: totalPages,
 		Total:      total,
@@ -136,6 +139,7 @@ func (s *Server) handleHistoryPage(w http.ResponseWriter, r *http.Request) {
 		TabBar:     tabBarHTML(tabHistory, s.unreadTotal(ctx, username)),
 		AppHeader:  s.appHeader(r),
 		FontStyle:  s.fontStyle(ctx),
+		ForkCredit: s.forkCredit(),
 		Theme:      s.themeName(ctx),
 	}, "履歴画面描けんかったわ")
 }

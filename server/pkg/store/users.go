@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/base32"
 	"errors"
 	"fmt"
 	"log"
@@ -28,8 +29,21 @@ import (
 	"time"
 
 	"github.com/romtenma/monasync/pkg/config"
+	"github.com/romtenma/monasync/pkg/dbopen"
 	"golang.org/x/crypto/argon2"
 )
+
+type authPurpose uint8
+
+const (
+	authPurposeLogin authPurpose = iota + 1
+	authPurposeSyncAPI
+)
+
+type authCacheKey struct {
+	username string
+	purpose  authPurpose
+}
 
 type authCacheEntry struct {
 	passHash [32]byte
@@ -37,7 +51,13 @@ type authCacheEntry struct {
 	expires  time.Time
 }
 
-const authCacheTTL = 30 * time.Second
+const (
+	authCacheTTL            = 30 * time.Second
+	apiPasswordTokenBytes   = 20
+	apiPasswordTokenEncoded = 32
+)
+
+var apiPasswordBase32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 // argonSem は Argon2id (19MiB/回) の同時実行数を抑えて OOM DoS を防ぐセマフォ。
 var argonSem = func() chan struct{} {
@@ -68,6 +88,13 @@ func ValidUsername(username string) bool {
 	return config.ValidUsername(username)
 }
 
+// MaxRegisteredUsers は DB に登録できる一般ユーザー数の上限。
+// .env の管理者アカウントと退会済みユーザー名予約は数えない。
+const MaxRegisteredUsers = 10
+
+// UnlockedUserDailyPostLimit は書き込み解禁された一般 DB ユーザーの 1 日あたり書き込み上限。
+const UnlockedUserDailyPostLimit = 10
+
 var (
 	// ErrUserExists は同名ユーザーが既に存在するときのエラー。
 	ErrUserExists = errors.New("user already exists")
@@ -90,10 +117,16 @@ var (
 	// 後から作った方が先住者の資格で投稿できてしまうため
 	// (WishList 06 二周目レビュー指摘2)。
 	ErrUsernameCollision = errors.New("username collides with an existing user after normalization")
+	// ErrUsernameWithdrawn は退会済みユーザー名（または正規化衝突名）で再登録しようとしたときのエラー。
+	ErrUsernameWithdrawn = errors.New("username was withdrawn and is reserved")
+	// ErrUserLimitReached は登録ユーザー数の上限到達エラー。
+	ErrUserLimitReached = errors.New("registered user limit reached")
 	// ErrInvalidEmail はメールアドレスの形式が不正なときのエラー。
 	ErrInvalidEmail = errors.New("invalid email address")
 	// ErrEmailExists はそのメールアドレスが既に別ユーザーへ登録済みのエラー。
 	ErrEmailExists = errors.New("email already exists")
+	// ErrAPIPasswordAlreadyIssued は既に API パスワード発行済みのときに初回発行を拒否するエラー。
+	ErrAPIPasswordAlreadyIssued = errors.New("api password already issued")
 )
 
 // NormalizeEmail はメールアドレスの前後空白を落として小文字化し、
@@ -130,10 +163,23 @@ func UsernameCollisionKey(username string) string {
 // User は users テーブルの 1 行。パスワードハッシュとソルトは
 // 外へ出さない — 認証は VerifyUserPassword の中だけで完結する。
 type User struct {
-	Username  string
-	Email     string
-	IsAdmin   bool
-	CreatedAt string
+	Username            string
+	Email               string
+	IsAdmin             bool
+	PostEnabled         bool
+	CreatedAt           string
+	HasAPIPassword      bool
+	APIPasswordIssuedAt string
+}
+
+func populateAPIPasswordMeta(u *User, apiHash, apiSalt []byte, issuedAt sql.NullString) {
+	if len(apiHash) > 0 && len(apiSalt) > 0 {
+		u.HasAPIPassword = true
+		u.APIPasswordIssuedAt = issuedAt.String
+		return
+	}
+	u.HasAPIPassword = false
+	u.APIPasswordIssuedAt = ""
 }
 
 func hashPassword(password string, salt []byte) []byte {
@@ -153,7 +199,8 @@ func hashPasswordCtx(ctx context.Context, password string, salt []byte) ([]byte,
 func (s *Store) invalidateAuthCache(username string) {
 	s.authCacheMu.Lock()
 	s.authCacheGen++
-	delete(s.authCache, username)
+	delete(s.authCache, authCacheKey{username: username, purpose: authPurposeLogin})
+	delete(s.authCache, authCacheKey{username: username, purpose: authPurposeSyncAPI})
 	s.authCacheMu.Unlock()
 }
 
@@ -174,11 +221,52 @@ var (
 	dummyHash = hashPassword("nanjsync-dummy-password", dummySalt)
 )
 
+// IsUsernameWithdrawn は指定ユーザー名（または正規化衝突名）が退会済み予約にあるか返す。
+func (s *Store) IsUsernameWithdrawn(ctx context.Context, username string) (bool, error) {
+	key := UsernameCollisionKey(username)
+	var dummy int
+	_, err := retryOnLocked(ctx, func() (struct{}, error) {
+		return struct{}{}, s.db.QueryRowContext(ctx, `
+			SELECT 1 FROM withdrawn_users WHERE collision_key = ? LIMIT 1
+		`, key).Scan(&dummy)
+	})
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check withdrawn username: %w", err)
+	}
+	return true, nil
+}
+
+// CountRegisteredUsers は users テーブルの一般 DB ユーザー数を返す。
+// isEnvCollision が true を返す行（.env 管理者と重複する残置行）は除外する。
+func (s *Store) CountRegisteredUsers(ctx context.Context, isEnvCollision func(string) bool) (int, error) {
+	users, err := s.ListUsers(ctx)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, u := range users {
+		if isEnvCollision != nil && isEnvCollision(u.Username) {
+			continue
+		}
+		count++
+	}
+	return count, nil
+}
+
 // CreateUser は新しいユーザーを作成する。パスワードは
 // Argon2id でハッシュ化して、ユーザーごとのランダムソルトと
 // 一緒に保存する。
 func (s *Store) CreateUser(ctx context.Context, username string, password string, isAdmin bool) error {
-	return s.createUser(ctx, username, password, isAdmin, sql.NullString{}, true)
+	return s.createUser(ctx, username, password, isAdmin, sql.NullString{}, true, 0, nil)
+}
+
+// CreateUserWithLimit は登録ユーザー上限を同一トランザクション内で検査してユーザーを作成する。
+// maxUsers <= 0 のときは上限検査を行わない。
+func (s *Store) CreateUserWithLimit(ctx context.Context, username string, password string, isAdmin bool, maxUsers int, isEnvCollision func(string) bool) error {
+	return s.createUser(ctx, username, password, isAdmin, sql.NullString{}, true, maxUsers, isEnvCollision)
 }
 
 // CreateUserWithEmail はメールアドレス付きの一般ユーザーを作成する（サインアップ用）。
@@ -187,10 +275,10 @@ func (s *Store) CreateUserWithEmail(ctx context.Context, username string, passwo
 	if err != nil {
 		return err
 	}
-	return s.createUser(ctx, username, password, false, sql.NullString{String: normEmail, Valid: true}, true)
+	return s.createUser(ctx, username, password, false, sql.NullString{String: normEmail, Valid: true}, true, 0, nil)
 }
 
-func (s *Store) createUser(ctx context.Context, username string, password string, isAdmin bool, email sql.NullString, purgeResidual bool) error {
+func (s *Store) createUser(ctx context.Context, username string, password string, isAdmin bool, email sql.NullString, purgeResidual bool, maxUsers int, isEnvCollision func(string) bool) error {
 	if !ValidUsername(username) {
 		return ErrInvalidUsername
 	}
@@ -206,16 +294,19 @@ func (s *Store) createUser(ctx context.Context, username string, password string
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
-	// 衝突チェックと INSERT は同じトランザクションで行う:
-	// a-b と a_b を同時に作りに来ても、片方だけが通るようにする。
+	// 衝突チェック・上限検査・INSERT は同じトランザクションで行う:
+	// a-b と a_b を同時に作りに来ても、また 10 人目の枠を同時に奪い合っても、
+	// 片方だけが通るようにする。
 	err = s.withWriteTx(ctx, func(tx *sql.Tx) error {
-		if err := s.createUserRowTx(ctx, tx, username, hash, salt, admin, email, purgeResidual); err != nil {
+		if err := s.createUserRowTx(ctx, tx, username, hash, salt, admin, email, purgeResidual, maxUsers, isEnvCollision); err != nil {
 			return err
 		}
 		return tx.Commit()
 	})
 	if err != nil {
-		if errors.Is(err, ErrUserExists) || errors.Is(err, ErrUsernameCollision) || errors.Is(err, ErrEmailExists) {
+		if errors.Is(err, ErrUserExists) || errors.Is(err, ErrUsernameCollision) ||
+			errors.Is(err, ErrUsernameWithdrawn) || errors.Is(err, ErrUserLimitReached) ||
+			errors.Is(err, ErrEmailExists) {
 			return err
 		}
 		if isUniqueConstraintError(err) {
@@ -227,12 +318,20 @@ func (s *Store) createUser(ctx context.Context, username string, password string
 	return nil
 }
 
-func (s *Store) createUserRowTx(ctx context.Context, tx *sql.Tx, username string, hash, salt []byte, admin int64, email sql.NullString, purgeResidual bool) error {
+func (s *Store) createUserRowTx(ctx context.Context, tx *sql.Tx, username string, hash, salt []byte, admin int64, email sql.NullString, purgeResidual bool, maxUsers int, isEnvCollision func(string) bool) error {
+	key := UsernameCollisionKey(username)
+	var withdrawn int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM withdrawn_users WHERE collision_key = ? LIMIT 1`, key).Scan(&withdrawn); err == nil {
+		return ErrUsernameWithdrawn
+	} else if err != sql.ErrNoRows {
+		return fmt.Errorf("check withdrawn user: %w", err)
+	}
+
 	rows, err := tx.QueryContext(ctx, `SELECT username FROM users`)
 	if err != nil {
 		return err
 	}
-	key := UsernameCollisionKey(username)
+	count := 0
 	for rows.Next() {
 		var existing string
 		if err := rows.Scan(&existing); err != nil {
@@ -247,12 +346,18 @@ func (s *Store) createUserRowTx(ctx context.Context, tx *sql.Tx, username string
 			rows.Close()
 			return ErrUsernameCollision
 		}
+		if isEnvCollision == nil || !isEnvCollision(existing) {
+			count++
+		}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return err
 	}
 	rows.Close()
+	if maxUsers > 0 && count >= maxUsers {
+		return ErrUserLimitReached
+	}
 	if email.Valid {
 		var dummy int
 		err := tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE email = ? LIMIT 1`, email.String).Scan(&dummy)
@@ -266,12 +371,19 @@ func (s *Store) createUserRowTx(ctx context.Context, tx *sql.Tx, username string
 	if purgeResidual {
 		// 削除直前の進行中リクエスト等が残した残留行があっても同名再作成
 		// ユーザーへ引き継がないよう、全ユーザーテーブルを事前掃除する。
-		// （BootstrapLegacyAdmin 時は既存の単一ユーザーデータを残すため false）
+		// 退会済みユーザー名は上の withdrawn_users 検査で弾かれているため、
+		// 保持中の日次ログがここで消されることはない。
 		for _, table := range perUserTables {
 			if _, err := tx.ExecContext(ctx,
 				fmt.Sprintf(`DELETE FROM %s WHERE username = ?`, table), username); err != nil {
 				return fmt.Errorf("purge residual %s: %w", table, err)
 			}
+		}
+		if err := s.readPool.purgeUser(ctx, username, perUserReadTables); err != nil {
+			return fmt.Errorf("purge residual read history: %w", err)
+		}
+		if err := s.postPool.purgeUser(ctx, username, perUserPostTables); err != nil {
+			return fmt.Errorf("purge residual post history: %w", err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -287,11 +399,16 @@ func (s *Store) createUserRowTx(ctx context.Context, tx *sql.Tx, username string
 func (s *Store) GetUser(ctx context.Context, username string) (User, bool, error) {
 	var user User
 	var isAdmin int64
+	var postEnabled int64
 	var email sql.NullString
+	var apiHash, apiSalt []byte
+	var apiIssuedAt sql.NullString
 	_, err := retryOnLocked(ctx, func() (struct{}, error) {
 		return struct{}{}, s.db.QueryRowContext(ctx, `
-			SELECT username, is_admin, created_at, email FROM users WHERE username = ?
-		`, username).Scan(&user.Username, &isAdmin, &user.CreatedAt, &email)
+			SELECT username, is_admin, post_enabled, created_at, email,
+			       api_password_hash, api_password_salt, api_password_issued_at
+			FROM users WHERE username = ?
+		`, username).Scan(&user.Username, &isAdmin, &postEnabled, &user.CreatedAt, &email, &apiHash, &apiSalt, &apiIssuedAt)
 	})
 	if err == sql.ErrNoRows {
 		return User{}, false, nil
@@ -300,7 +417,9 @@ func (s *Store) GetUser(ctx context.Context, username string) (User, bool, error
 		return User{}, false, fmt.Errorf("get user: %w", err)
 	}
 	user.IsAdmin = isAdmin != 0
+	user.PostEnabled = postEnabled != 0
 	user.Email = email.String
+	populateAPIPasswordMeta(&user, apiHash, apiSalt, apiIssuedAt)
 	return user, true, nil
 }
 
@@ -312,11 +431,16 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (User, bool, e
 	}
 	var user User
 	var isAdmin int64
+	var postEnabled int64
 	var storedEmail sql.NullString
+	var apiHash, apiSalt []byte
+	var apiIssuedAt sql.NullString
 	_, err = retryOnLocked(ctx, func() (struct{}, error) {
 		return struct{}{}, s.db.QueryRowContext(ctx, `
-			SELECT username, is_admin, created_at, email FROM users WHERE email = ?
-		`, normEmail).Scan(&user.Username, &isAdmin, &user.CreatedAt, &storedEmail)
+			SELECT username, is_admin, post_enabled, created_at, email,
+			       api_password_hash, api_password_salt, api_password_issued_at
+			FROM users WHERE email = ?
+		`, normEmail).Scan(&user.Username, &isAdmin, &postEnabled, &user.CreatedAt, &storedEmail, &apiHash, &apiSalt, &apiIssuedAt)
 	})
 	if err == sql.ErrNoRows {
 		return User{}, false, nil
@@ -325,8 +449,22 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (User, bool, e
 		return User{}, false, fmt.Errorf("get user by email: %w", err)
 	}
 	user.IsAdmin = isAdmin != 0
+	user.PostEnabled = postEnabled != 0
 	user.Email = storedEmail.String
+	populateAPIPasswordMeta(&user, apiHash, apiSalt, apiIssuedAt)
 	return user, true, nil
+}
+
+// SetUserPostEnabled は一般 DB ユーザーの書き込み解禁フラグを更新する。
+// 更新後は認証キャッシュを破棄して即時反映させる。
+func (s *Store) SetUserPostEnabled(ctx context.Context, username string, enabled bool) error {
+	if err := s.execUserUpdate(ctx, `
+		UPDATE users SET post_enabled = ? WHERE username = ?
+	`, boolToInt64(enabled), username); err != nil {
+		return err
+	}
+	s.invalidateAuthCache(username)
+	return nil
 }
 
 // SetUserEmail はユーザーのメールアドレスを書き換える。
@@ -374,6 +512,14 @@ func (s *Store) setUserEmailTx(ctx context.Context, tx *sql.Tx, username, normEm
 	if affected == 0 {
 		return ErrUserNotFound
 	}
+	// メールアドレス変更前に旧アドレス宛てで発行された退会確認トークンは失効させる。
+	invalidatedAt := nowFunc().UTC().Add(-time.Second).Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE withdraw_tokens SET expires_at = ?
+		WHERE username = ? AND used_at IS NULL
+	`, invalidatedAt, username); err != nil {
+		return fmt.Errorf("invalidate withdraw tokens on email change: %w", err)
+	}
 	return nil
 }
 
@@ -381,7 +527,9 @@ func (s *Store) setUserEmailTx(ctx context.Context, tx *sql.Tx, username, normEm
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := retryOnLocked(ctx, func() (*sql.Rows, error) {
 		return s.db.QueryContext(ctx, `
-			SELECT username, is_admin, created_at, email FROM users ORDER BY username
+			SELECT username, is_admin, post_enabled, created_at, email,
+			       api_password_hash, api_password_salt, api_password_issued_at
+			FROM users ORDER BY username
 		`)
 	})
 	if err != nil {
@@ -392,12 +540,17 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	for rows.Next() {
 		var user User
 		var isAdmin int64
+		var postEnabled int64
 		var email sql.NullString
-		if err := rows.Scan(&user.Username, &isAdmin, &user.CreatedAt, &email); err != nil {
+		var apiHash, apiSalt []byte
+		var apiIssuedAt sql.NullString
+		if err := rows.Scan(&user.Username, &isAdmin, &postEnabled, &user.CreatedAt, &email, &apiHash, &apiSalt, &apiIssuedAt); err != nil {
 			return nil, fmt.Errorf("scan user: %w", err)
 		}
 		user.IsAdmin = isAdmin != 0
+		user.PostEnabled = postEnabled != 0
 		user.Email = email.String
+		populateAPIPasswordMeta(&user, apiHash, apiSalt, apiIssuedAt)
 		users = append(users, user)
 	}
 	if err := rows.Err(); err != nil {
@@ -406,15 +559,30 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	return users, nil
 }
 
-// VerifyUserPassword は DB ユーザーのパスワードを照合する。
+// VerifyUserPassword は DB ユーザーのログイン用パスワードを照合する。
+// API パスワードが発行済みでもここでは受け付けない。
 // 一致したらそのユーザー (管理者かどうかを含む) を返す。
 // ユーザーが存在しない場合もダミーの Argon2id を走らせて、応答
 // 時間からユーザーの有無が分からないようにする。
 func (s *Store) VerifyUserPassword(ctx context.Context, username string, password string) (User, bool, error) {
+	return s.verifyUserPasswordWithPurpose(ctx, username, password, authPurposeLogin)
+}
+
+// VerifyUserAPIPassword は DB ユーザーの同期 API 用パスワードを照合する。
+// API パスワードが発行済みの場合は API パスワードのみを受け付け、ログイン用パスワードでの
+// フォールバックは許可しない。未発行の場合は従来どおりログイン用パスワードと照合する。
+// キャッシュは authPurposeSyncAPI で分離し、不在・発行済み・未発行のいずれも
+// キャッシュ未命中時の Argon2id 実行回数を 1 回に揃える。
+func (s *Store) VerifyUserAPIPassword(ctx context.Context, username string, password string) (User, bool, error) {
+	return s.verifyUserPasswordWithPurpose(ctx, username, password, authPurposeSyncAPI)
+}
+
+func (s *Store) verifyUserPasswordWithPurpose(ctx context.Context, username string, password string, purpose authPurpose) (User, bool, error) {
 	passSum := sha256.Sum256([]byte(password))
+	cacheKey := authCacheKey{username: username, purpose: purpose}
 	now := nowFunc()
 	s.authCacheMu.Lock()
-	if entry, ok := s.authCache[username]; ok && now.Before(entry.expires) {
+	if entry, ok := s.authCache[cacheKey]; ok && now.Before(entry.expires) {
 		if subtle.ConstantTimeCompare(entry.passHash[:], passSum[:]) == 1 {
 			s.authCacheMu.Unlock()
 			return entry.user, true, nil
@@ -425,12 +593,17 @@ func (s *Store) VerifyUserPassword(ctx context.Context, username string, passwor
 
 	var user User
 	var isAdmin int64
+	var postEnabled int64
 	var email sql.NullString
 	var hash, salt []byte
+	var apiHash, apiSalt []byte
+	var apiIssuedAt sql.NullString
 	_, err := retryOnLocked(ctx, func() (struct{}, error) {
 		return struct{}{}, s.db.QueryRowContext(ctx, `
-			SELECT username, password_hash, salt, is_admin, created_at, email FROM users WHERE username = ?
-		`, username).Scan(&user.Username, &hash, &salt, &isAdmin, &user.CreatedAt, &email)
+			SELECT username, password_hash, salt, api_password_hash, api_password_salt, api_password_issued_at,
+			       is_admin, post_enabled, created_at, email
+			FROM users WHERE username = ?
+		`, username).Scan(&user.Username, &hash, &salt, &apiHash, &apiSalt, &apiIssuedAt, &isAdmin, &postEnabled, &user.CreatedAt, &email)
 	})
 	if err == sql.ErrNoRows {
 		// 時間を揃えるためのダミー照合。結果は捨てる。
@@ -444,21 +617,29 @@ func (s *Store) VerifyUserPassword(ctx context.Context, username string, passwor
 	if err != nil {
 		return User{}, false, fmt.Errorf("verify user: %w", err)
 	}
-	derived, derr := hashPasswordCtx(ctx, password, salt)
+	targetHash := hash
+	targetSalt := salt
+	if purpose == authPurposeSyncAPI && len(apiHash) > 0 && len(apiSalt) > 0 {
+		targetHash = apiHash
+		targetSalt = apiSalt
+	}
+	derived, derr := hashPasswordCtx(ctx, password, targetSalt)
 	if derr != nil {
 		return User{}, false, derr
 	}
-	if subtle.ConstantTimeCompare(derived, hash) != 1 {
+	if subtle.ConstantTimeCompare(derived, targetHash) != 1 {
 		return User{}, false, nil
 	}
 	user.IsAdmin = isAdmin != 0
+	user.PostEnabled = postEnabled != 0
 	user.Email = email.String
+	populateAPIPasswordMeta(&user, apiHash, apiSalt, apiIssuedAt)
 	s.authCacheMu.Lock()
 	if s.authCacheGen == gen {
 		if s.authCache == nil {
-			s.authCache = make(map[string]authCacheEntry)
+			s.authCache = make(map[authCacheKey]authCacheEntry)
 		}
-		s.authCache[username] = authCacheEntry{
+		s.authCache[cacheKey] = authCacheEntry{
 			passHash: passSum,
 			user:     user,
 			expires:  nowFunc().Add(authCacheTTL),
@@ -466,6 +647,117 @@ func (s *Store) VerifyUserPassword(ctx context.Context, username string, passwor
 	}
 	s.authCacheMu.Unlock()
 	return user, true, nil
+}
+
+func generateAPIPasswordToken() (string, error) {
+	raw := make([]byte, apiPasswordTokenBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("generate api password token: %w", err)
+	}
+	token := strings.ToLower(apiPasswordBase32.EncodeToString(raw))
+	if len(token) != apiPasswordTokenEncoded {
+		return "", fmt.Errorf("unexpected api password token length: %d", len(token))
+	}
+	return token, nil
+}
+
+// IssueUserAPIPassword は 160 bit 乱数の同期 API 専用パスワード（小文字 Base32・32 文字）を発行し、
+// Argon2id ハッシュ・ソルト・発行日時のみを users テーブルに保存する。
+// 再発行時は旧値を上書きし、認証キャッシュ破棄により旧 API パスワードを即時無効化する。
+// WebUI セッションは維持する。
+func (s *Store) IssueUserAPIPassword(ctx context.Context, username string) (string, string, error) {
+	return s.issueUserAPIPassword(ctx, username, false)
+}
+
+// IssueUserAPIPasswordIfUnset は未発行のユーザーに対してのみ API パスワードを原子的に発行する。
+// 既に発行済みの場合は既存値を変更せず ErrAPIPasswordAlreadyIssued を返す。
+func (s *Store) IssueUserAPIPasswordIfUnset(ctx context.Context, username string) (string, string, error) {
+	return s.issueUserAPIPassword(ctx, username, true)
+}
+
+func (s *Store) issueUserAPIPassword(ctx context.Context, username string, requireUnset bool) (string, string, error) {
+	rawToken, err := generateAPIPasswordToken()
+	if err != nil {
+		return "", "", err
+	}
+	salt, err := newSalt()
+	if err != nil {
+		return "", "", err
+	}
+	hash, err := hashPasswordCtx(ctx, rawToken, salt)
+	if err != nil {
+		return "", "", fmt.Errorf("hash api password: %w", err)
+	}
+	issuedAt := nowFunc().UTC().Format(time.RFC3339Nano)
+	query := `
+		UPDATE users
+		SET api_password_hash = ?, api_password_salt = ?, api_password_issued_at = ?
+		WHERE username = ?
+	`
+	if requireUnset {
+		query += ` AND api_password_hash IS NULL`
+	}
+	err = s.withWriteTx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, query, hash, salt, issuedAt, username)
+		if err != nil {
+			return fmt.Errorf("update user api password: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("update user api password rows: %w", err)
+		}
+		if affected == 0 {
+			if requireUnset {
+				var exists int
+				if qerr := tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE username = ?`, username).Scan(&exists); qerr == nil {
+					return ErrAPIPasswordAlreadyIssued
+				} else if qerr != sql.ErrNoRows {
+					return fmt.Errorf("check user exists for api password: %w", qerr)
+				}
+			}
+			return ErrUserNotFound
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit api password update: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", "", err
+	}
+	s.invalidateAuthCache(username)
+	return rawToken, issuedAt, nil
+}
+
+// RevokeUserAPIPassword は同期 API 専用パスワードを削除し、ログイン用パスワード共用へ戻す。
+// 認証キャッシュを即時破棄し、WebUI セッションは維持する。
+func (s *Store) RevokeUserAPIPassword(ctx context.Context, username string) error {
+	err := s.withWriteTx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `
+			UPDATE users
+			SET api_password_hash = NULL, api_password_salt = NULL, api_password_issued_at = NULL
+			WHERE username = ?
+		`, username)
+		if err != nil {
+			return fmt.Errorf("revoke user api password: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("revoke user api password rows: %w", err)
+		}
+		if affected == 0 {
+			return ErrUserNotFound
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit api password revoke: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	s.invalidateAuthCache(username)
+	return nil
 }
 
 // SetUserPassword はユーザーのパスワードを変更する。ソルトも
@@ -600,6 +892,14 @@ func (s *Store) deleteUserTx(ctx context.Context, tx *sql.Tx, username string) e
 	if affected == 0 {
 		return errDeleteUserNoRows
 	}
+	// コミット前に日次 DB を掃除する。日次 DB 側の失敗時はユーザー DB の削除を
+	// ロールバックし、DeleteUser の再試行が可能な状態を保つ。
+	if err := s.readPool.purgeUser(ctx, username, perUserReadTables); err != nil {
+		return fmt.Errorf("purge read db for user %s: %w", username, err)
+	}
+	if err := s.postPool.purgeUser(ctx, username, perUserPostTables); err != nil {
+		return fmt.Errorf("purge post db for user %s: %w", username, err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit delete user: %w", err)
 	}
@@ -675,5 +975,5 @@ func (s *Store) BootstrapLegacyAdmin(ctx context.Context, username string, _ str
 }
 
 func isUniqueConstraintError(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "constraint")
+	return dbopen.IsUniqueConstraint(err)
 }

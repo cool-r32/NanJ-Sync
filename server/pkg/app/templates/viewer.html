@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}}</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
   {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
   <style>
 /*__VIEWER_CSS__*//*__APP_HEADER_CSS__*/  </style>
@@ -33,7 +36,8 @@
     {{if not .Filter}}<p class="sub">{{if .Tree}}ツリー表示やで{{else}}通常表示やで{{end}}</p>{{end}}
     {{if .Stale}}<p class="notice warn">新しいの取れんかったから、キャッシュ出しとるで</p>{{end}}
     {{if .Archived}}<p class="notice notice-state">このスレは DAT落ちしとるから、過去ログ倉庫から持ってきたで</p>{{end}}
-    {{if .Full}}<p class="notice notice-state">このスレは1000件いったで。もう書き込めへんわ</p>{{end}}
+    {{if .Full}}<p class="notice notice-state">このスレは1000件いったで。もう書き込めへんわ</p>{{end}}{{if .AutoNext}}
+    <p class="notice notice-state">次スレあるで: <a href="/thread?url={{urlquery .AutoNext.URL}}">{{.AutoNext.Title}} →</a></p>{{end}}
     {{if .Message}}<p class="notice" id="thread-message">{{.Message}}</p>{{end}}
     {{if .Filter}}<p class="notice notice-state">{{.Filter.Label}} のレスだけ出してるで（{{.Filter.Count}}件） <a href="{{.Filter.ClearURL}}">抽出やめる</a></p>{{end}}
     {{if .NG}}<p class="notice notice-state">{{.NG.Count}}件あぼーんしたで</p>{{end}}
@@ -45,8 +49,9 @@
         <button type="button" id="thread-search-prev">前へ</button>
         <button type="button" id="thread-search-next">次へ</button>
       </div>
-      {{if or .CanSummarizeUnread .CanSummarizeAll}}
+      {{if or .CanCheckFresh .CanSummarizeUnread .CanSummarizeAll}}
       <div class="summarize-bar">
+        {{if .CanCheckFresh}}<form class="thread-fresh-form" method="post" action="/threads/check-fresh-one" style="margin: 0;"><input type="hidden" name="csrf" value="{{.CSRFToken}}"><input type="hidden" name="url" value="{{.URL}}">{{if .FilterKind}}<input type="hidden" name="filter" value="{{.FilterKind}}"><input type="hidden" name="fv" value="{{.FilterValue}}">{{end}}<button type="submit" id="thread-check-fresh-btn">新着チェックやで</button></form>{{end}}
         {{if .CanSummarizeUnread}}<button type="button" id="summarize-btn" class="summarize-trigger" data-mode="unread" data-url="{{.URL}}" data-start="{{.SummarizeStart}}">未読分を AI 要約するで</button>{{end}}
         {{if .CanSummarizeAll}}<button type="button" id="summarize-all-btn" class="summarize-trigger" data-mode="all" data-url="{{.URL}}">スレ全体を AI 要約するで</button>{{end}}
       </div>
@@ -65,16 +70,16 @@
     </section>
     {{end}}
     {{range .Posts}}
-    <article class="post{{if .IsNew}} new{{end}}{{if .Context}} context{{end}}{{if .Aboon}} aboon{{end}}"{{if not .Context}} id="res{{.Number}}"{{end}} data-depth="{{.Depth}}">
+    <article class="post{{if .IsNew}} new{{end}}{{if .IsMine}} mine{{end}}{{if .IsReplyToMe}} reply-to-me{{end}}{{if .Context}} context{{end}}{{if .Aboon}} aboon{{end}}"{{if not .Context}} id="res{{.Number}}"{{end}} data-depth="{{.Depth}}">
       {{if .Aboon}}
       <div class="post-head"><span class="num">{{.Number}}</span></div>
       <div class="post-body"><button type="button" class="aboon-toggle">あぼーんやで</button></div>
       <div class="aboon-content" hidden>
-        <div class="post-head"><button type="button" class="num" data-res="{{.Number}}" data-ng-name="{{.NGName}}" data-ng-id="{{.NGID}}" data-ng-watchoi="{{.NGWatchoi}}">{{.Number}}</button>{{if .IsNew}} <span class="new-chip">新着</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
+        <div class="post-head"><button type="button" class="num" data-res="{{.Number}}" data-ng-name="{{.NGName}}" data-ng-id="{{.NGID}}" data-ng-watchoi="{{.NGWatchoi}}">{{.Number}}</button>{{if .IsNew}} <span class="new-chip">新着</span>{{end}}{{if .IsMine}} <span class="mine-chip">ワイのレス</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
         <div class="post-body">{{.BodyHTML}}</div>
       </div>
       {{else}}
-      <div class="post-head"><button type="button" class="num" data-res="{{.Number}}" data-ng-name="{{.NGName}}" data-ng-id="{{.NGID}}" data-ng-watchoi="{{.NGWatchoi}}">{{.Number}}</button>{{if .IsNew}} <span class="new-chip">新着</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
+      <div class="post-head"><button type="button" class="num" data-res="{{.Number}}" data-ng-name="{{.NGName}}" data-ng-id="{{.NGID}}" data-ng-watchoi="{{.NGWatchoi}}">{{.Number}}</button>{{if .IsNew}} <span class="new-chip">新着</span>{{end}}{{if .IsMine}} <span class="mine-chip">ワイのレス</span>{{end}}{{if .IsReplyToMe}} <span class="reply-chip">返信やで</span>{{end}} {{if .NameLink}}<a class="name-link" href="{{.NameLink}}"><span class="name">{{.NameHTML}}</span></a>{{else}}<span class="name">{{.NameHTML}}</span>{{end}}{{if .TripLink}} <a class="trip-link" href="{{.TripLink}}">{{.TripHTML}}</a>{{end}}{{if .Mail}} [{{.Mail}}]{{end}} {{.DateHTML}}</div>
       <div class="post-body">{{.BodyHTML}}</div>
       {{end}}
     </article>
@@ -83,7 +88,8 @@
          最後のレスの後に残る。以前それを持っとったインラインの
          下部ナビはもうあらへんけどな (常時表示バーで冗長に
          なったんや) -->
-    <span id="bottom"></span>
+    {{if .AutoNext}}<p class="notice notice-state">次スレあるで: <a href="/thread?url={{urlquery .AutoNext.URL}}">{{.AutoNext.Title}} →</a></p>
+    {{end}}<span id="bottom"></span>
   </main>
   <nav class="floatbar"><a href="/">← 一覧やで</a>{{if .PrevUnread}}<a href="/thread?url={{urlquery .PrevUnread.URL}}" title="{{.PrevUnread.Title}}">← 前の未読や</a>{{end}}{{if .Tree}}<a href="/thread?url={{urlquery .URL}}&view=normal{{if .LinkSig}}&sig={{urlquery .LinkSig}}{{end}}{{.JumpFragment}}">通常表示やで</a>{{else}}<a href="/thread?url={{urlquery .URL}}&view=tree{{if .LinkSig}}&sig={{urlquery .LinkSig}}{{end}}{{.JumpFragment}}">ツリー表示やで</a>{{end}}{{if .NextUnread}}<a href="/thread?url={{urlquery .NextUnread.URL}}" title="{{.NextUnread.Title}}">次の未読や →</a>{{end}}{{if .CanPost}}<a href="/threads/post?url={{urlquery .URL}}">書き込みや</a>{{end}}{{if .CanNextThread}}<a href="/threads/new?board={{urlquery .BoardURL}}&next={{urlquery .URL}}">次スレや</a>{{end}}<a href="#top">↑ 先頭や</a><a href="#bottom">↓ 末尾や</a></nav>
   <script>

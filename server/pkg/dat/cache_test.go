@@ -2,7 +2,6 @@ package dat
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -10,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/romtenma/monasync/pkg/dbopen"
 )
 
 // openBusyTestCache は busy_timeout を指定して Cache を作る。
@@ -19,7 +18,11 @@ import (
 func openBusyTestCache(t *testing.T, busyTimeoutMs int) *Cache {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test_cache.db")
-	db, err := sql.Open("sqlite", fmt.Sprintf("%s?_pragma=busy_timeout(%d)", path, busyTimeoutMs))
+	opts := dbopen.Options{BusyTimeoutMs: busyTimeoutMs, DisableWAL: true}
+	if busyTimeoutMs == 0 {
+		opts.ZeroBusyTimeout = true
+	}
+	db, err := dbopen.Open(path, opts)
 	if err != nil {
 		t.Fatalf("open test cache db: %v", err)
 	}
@@ -42,7 +45,7 @@ func openBusyTestCache(t *testing.T, busyTimeoutMs int) *Cache {
 // 返す関数を呼ぶまでロックは離れない。
 func holdExclusiveLock(t *testing.T, path string) func() {
 	t.Helper()
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(0)")
+	db, err := dbopen.Open(path, dbopen.Options{ZeroBusyTimeout: true, DisableWAL: true})
 	if err != nil {
 		t.Fatalf("open lock holder db: %v", err)
 	}
@@ -74,7 +77,7 @@ func cacheTestPath(t *testing.T) string {
 // リトライ 3 回 × 500ms 分の時間は必ずかかる。
 func TestCachePutRetriesOnLocked(t *testing.T) {
 	path := cacheTestPath(t)
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(0)")
+	db, err := dbopen.Open(path, dbopen.Options{ZeroBusyTimeout: true, DisableWAL: true})
 	if err != nil {
 		t.Fatalf("open test cache db: %v", err)
 	}
@@ -114,7 +117,7 @@ func TestCachePutRetriesOnLocked(t *testing.T) {
 // リトライで Put が成功することのテスト。
 func TestCachePutRecoversAfterLockReleased(t *testing.T) {
 	path := cacheTestPath(t)
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(0)")
+	db, err := dbopen.Open(path, dbopen.Options{ZeroBusyTimeout: true, DisableWAL: true})
 	if err != nil {
 		t.Fatalf("open test cache db: %v", err)
 	}

@@ -4,9 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — ゴミ箱やで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
   {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
   <style>
-    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.14); --accent: #0f766e; --accent-strong: #115e59; --paper: rgba(255, 251, 245, 0.92); --danger: #b42318; --danger-bg: #fff1ef; }
+    :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.14); --accent: #0f766e; --accent-strong: #115e59; --paper: rgba(255, 251, 245, 0.92); --danger: #b42318; }
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; padding-bottom: 88px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", Roboto, sans-serif; color: var(--ink); background: linear-gradient(160deg, #fbf6ee 0%, #f3e6d6 52%, #efe3d7 100%); }
     /* .shell・h1・.notice のページ規則は削除した（§2.6.2）：
@@ -22,25 +25,29 @@
     .url { color: var(--muted); word-break: break-all; font-size: 0.92rem; }
     .dir { font-weight: 700; color: var(--accent-strong); }
     .metrics { font-feature-settings: "tnum" 1; white-space: nowrap; }
-    /* a.back は削除した（§2.4.4）：戻るリンクは nav.links
-       （ベース）に統一するためや。button.restore の文字色は
-       B'''（§2.2.5）で --ink に変えた（灰で白文字になって
-       読めなかったため）。restore／purge の角 999px は死に
-       ルール（ベースの button 規則が角 0 にする）として削除。
-       padding は統一性レビュー F7 で B'' の基準（10px 14px）に
-       揃えた：purge は B'' そのもの、restore は同じ行に並ぶ
-       相方やから同じ大きさにする。restore の地のティール tint は
-       light 用で、灰では theme.go の hai 上書きが --panel-light
-       にする（統一性レビュー F2）。 */
-    button.restore { border: 0; padding: 10px 14px; background: rgba(15,118,110,0.12); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
-    button.purge { border: 0; padding: 10px 14px; background: var(--danger-bg); color: var(--danger); font: inherit; font-weight: 700; cursor: pointer; }
+    /* a.back は削除済み（戻るリンクは nav.links ベース規則）。
+       button.restore / .delete-button は theme.go のベース規則と
+       段階修飾クラス (.btn-s) に統一した。 */
     form.inline { display: inline; }
+    .purge-confirm { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+    .purge-confirm-actions { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .purge-confirm-msg { color: var(--danger); font-weight: 700; font-size: 0.9rem; white-space: nowrap; }
+    html[data-theme] .delete-button.is-confirming,
+    html[data-theme] .delete-button.is-confirming:hover {
+      background: var(--danger);
+      color: var(--on-accent);
+      border-color: var(--danger);
+    }
+    html[data-theme="hai"] .delete-button.is-confirming,
+    html[data-theme="hai"] .delete-button.is-confirming:hover {
+      color: var(--danger-bg);
+    }
 /*__APP_HEADER_CSS__*//*__TAB_BAR_CSS__*/  </style>
 </head>
 <body>
   {{.AppHeader}}
   <main class="shell">
-    <nav class="links"><a href="/">← お気に入り一覧やで</a></nav>
+    <nav class="links"><a href="/">← スレ一覧やで</a></nav>
     <h1>ゴミ箱やで</h1>
     <p class="sub">消したスレはここに置いてあるで。戻すとお気に入りに復活して、次の同期で端末にも戻るで。完全削除したらもう戻らへんで</p>
     {{if .Message}}<p class="notice" id="trash-message">{{.Message}}</p>{{end}}
@@ -70,18 +77,33 @@
             <td class="metrics">{{.Now}}</td>
             <td class="metrics">{{.Count}}</td>
             <td style="white-space: nowrap;">
+              {{if and $.ConfirmPurgeURL (eq .URL $.ConfirmPurgeURL)}}
+              <div class="purge-confirm">
+                <span class="purge-confirm-msg">ほんまに完全削除するで？</span>
+                <div class="purge-confirm-actions">
+                  <form class="inline" method="post" action="/threads/purge">
+                    <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
+                    <input type="hidden" name="url" value="{{.URL}}">
+                    <input type="hidden" name="confirm" value="1">
+                    <button class="delete-button btn-s" type="submit">完全に消すで</button>
+                  </form>
+                  <a class="btn-link btn-s" href="/trash">やめる</a>
+                </div>
+              </div>
+              {{else}}
               {{if .Title}}
               <form class="inline" method="post" action="/threads/restore">
                 <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
                 <input type="hidden" name="url" value="{{.URL}}">
-                <button class="restore" type="submit">戻すで</button>
+                <button class="restore btn-s" type="submit">戻すで</button>
               </form>
               {{end}}
-              <form class="inline" method="post" action="/threads/purge">
+              <form class="inline purge-form" method="post" action="/threads/purge" onsubmit="return confirmPurge(this)">
                 <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
                 <input type="hidden" name="url" value="{{.URL}}">
-                <button class="purge" type="submit">完全削除や</button>
+                <button class="delete-button btn-s" type="submit">完全削除や</button>
               </form>
+              {{end}}
             </td>
           </tr>
           {{end}}
@@ -99,6 +121,37 @@
     // フェードして消えるで。一覧のメッセージとおんなじ扱いや。
     // 失敗文言（.notice-state、?error=）は対象にせえへん（§2.3）。
     /*__NOTICE_JS__*/
+    // ゴミ箱の完全削除ボタンに、スレ一覧の confirmDelete と同じ 2 段階確認（3 秒で戻る）を付ける。
+    function confirmPurge(form) {
+      const btn = form.querySelector('button.delete-button');
+      if (!btn) { return true; }
+      if (btn.dataset.submitting === 'true') { return false; }
+      if (btn.dataset.confirm !== 'true') {
+        btn.dataset.confirm = 'true';
+        btn.textContent = 'マジで消すで';
+        btn.classList.add('is-confirming');
+        if (btn._confirmTimer) { clearTimeout(btn._confirmTimer); }
+        btn._confirmTimer = setTimeout(() => {
+          btn.dataset.confirm = 'false';
+          btn.textContent = '完全削除や';
+          btn.classList.remove('is-confirming');
+          btn._confirmTimer = null;
+        }, 3000);
+        return false;
+      }
+      if (btn._confirmTimer) { clearTimeout(btn._confirmTimer); btn._confirmTimer = null; }
+      let confirmInput = form.querySelector('input[name="confirm"]');
+      if (!confirmInput) {
+        confirmInput = document.createElement('input');
+        confirmInput.type = 'hidden';
+        confirmInput.name = 'confirm';
+        form.appendChild(confirmInput);
+      }
+      confirmInput.value = '1';
+      btn.dataset.submitting = 'true';
+      btn.disabled = true;
+      return true;
+    }
   </script>
 </body>
 </html>

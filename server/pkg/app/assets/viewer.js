@@ -341,10 +341,11 @@
       });
     })();
 // --- section:anchor-popup ---
-    // アンカー先ポップアップや: 本文中の >>N をタップ/クリックしたら
-    // 参照先の article#resN を複製して画面下部に表示する。複製側では
+    // アンカー先ポップアップ: 本文中の >>N をタップ/クリックした際、
+    // 参照先の article#resN を複製し、アンカー要素の隣に文書座標
+    // （position: absolute）で配置してスクロールに追従させる。複製側では
     // id を除去してページ内唯一性と既読追跡を保ち、対話要素も表示専用に
-    // 無効化するで（動作するのはポップアップ内の >>N と「そのレスへ移動」だけや）。
+    // 無効化する（動作するのはポップアップ内の >>N と「そのレスへ移動」のみ）。
     (() => {
       const popup = document.getElementById('anchor-popup');
       const numEl = document.getElementById('anchor-popup-num');
@@ -353,9 +354,88 @@
       const bodyEl = document.getElementById('anchor-popup-body');
       if (!popup || !numEl || !jumpEl || !closeBtn || !bodyEl) { return; }
 
+      const EDGE_MARGIN = 8;
+      const ANCHOR_GAP = 4;
+      let activeAnchor = null;
+      let lastPlacement = 'below';
+      let lastViewportWidth = 0;
+
+      const readViewport = () => {
+        const docEl = document.documentElement;
+        const clientW = docEl ? docEl.clientWidth : 0;
+        const clientH = docEl ? docEl.clientHeight : 0;
+        const innerW = window.innerWidth || 0;
+        const innerH = window.innerHeight || 0;
+        const vw = clientW > 0 ? clientW : innerW;
+        const vh = (clientH > 0 && innerH > 0) ? Math.min(clientH, innerH) : (innerH || clientH);
+        const scrollX = window.scrollX !== undefined ? window.scrollX : (window.pageXOffset || 0);
+        const scrollY = window.scrollY !== undefined ? window.scrollY : (window.pageYOffset || 0);
+        return { vw, vh, scrollX, scrollY };
+      };
+
+      const computePopupPosition = (anchorRect, popupRect, vp, clampVertical) => {
+        let viewLeft = anchorRect.left;
+        const maxViewLeft = Math.max(EDGE_MARGIN, vp.vw - EDGE_MARGIN - popupRect.width);
+        if (viewLeft > maxViewLeft) { viewLeft = maxViewLeft; }
+        if (viewLeft < EDGE_MARGIN) { viewLeft = EDGE_MARGIN; }
+
+        const belowTop = anchorRect.bottom + ANCHOR_GAP;
+        const aboveTop = anchorRect.top - ANCHOR_GAP - popupRect.height;
+        let placement = lastPlacement;
+        let viewTop = placement === 'above' ? aboveTop : belowTop;
+
+        if (clampVertical) {
+          const spaceBelow = (vp.vh - EDGE_MARGIN) - belowTop;
+          const spaceAbove = (anchorRect.top - ANCHOR_GAP) - EDGE_MARGIN;
+          if (spaceBelow >= popupRect.height || (spaceAbove < popupRect.height && spaceBelow >= spaceAbove)) {
+            placement = 'below';
+            viewTop = belowTop;
+          } else {
+            placement = 'above';
+            viewTop = aboveTop;
+          }
+          const maxViewTop = Math.max(EDGE_MARGIN, vp.vh - EDGE_MARGIN - popupRect.height);
+          if (viewTop > maxViewTop) { viewTop = maxViewTop; }
+          if (viewTop < EDGE_MARGIN) { viewTop = EDGE_MARGIN; }
+        }
+
+        return {
+          left: vp.scrollX + viewLeft,
+          top: vp.scrollY + viewTop,
+          placement,
+        };
+      };
+
+      const positionPopup = (fallbackRect, clampVertical) => {
+        // 内容表示前の旧座標でスクロールバーが増減するのを避けるため、仮配置して表示後に実寸とビューポート幅を再読する。
+        const vp0 = readViewport();
+        popup.style.maxWidth = Math.max(0, vp0.vw - EDGE_MARGIN * 2) + 'px';
+        popup.style.left = vp0.scrollX + 'px';
+        popup.style.top = vp0.scrollY + 'px';
+        if (popup.hidden) { popup.hidden = false; }
+
+        const vp = readViewport();
+        if (vp.vw !== vp0.vw) {
+          popup.style.maxWidth = Math.max(0, vp.vw - EDGE_MARGIN * 2) + 'px';
+        }
+        const anchorRect = (activeAnchor && activeAnchor.isConnected) ? activeAnchor.getBoundingClientRect() : fallbackRect;
+        const popupRect = popup.getBoundingClientRect();
+        const pos = computePopupPosition(anchorRect, popupRect, vp, clampVertical);
+        lastPlacement = pos.placement;
+        lastViewportWidth = vp.vw;
+        popup.style.left = pos.left + 'px';
+        popup.style.top = pos.top + 'px';
+      };
+
       const close = () => {
         popup.hidden = true;
         bodyEl.textContent = '';
+        popup.style.top = '';
+        popup.style.left = '';
+        popup.style.maxWidth = '';
+        activeAnchor = null;
+        lastPlacement = 'below';
+        lastViewportWidth = 0;
       };
 
       const sanitizeClone = (source) => {
@@ -394,17 +474,24 @@
         return clone;
       };
 
-      const open = (num) => {
+      const open = (num, triggerLink) => {
         const source = document.querySelector('main.shell article.post#res' + num);
         if (!source) { return false; }
+        const inPopup = Boolean(triggerLink && triggerLink.closest('#anchor-popup'));
+        const fallbackRect = triggerLink
+          ? triggerLink.getBoundingClientRect()
+          : { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
+        if (!inPopup && triggerLink) {
+          activeAnchor = triggerLink;
+        }
         const rp = document.getElementById('reply-popup');
         if (rp) { rp.hidden = true; }
         numEl.textContent = num;
         jumpEl.setAttribute('href', '#res' + num);
         bodyEl.textContent = '';
         bodyEl.appendChild(sanitizeClone(source));
+        positionPopup(fallbackRect, true);
         bodyEl.scrollTop = 0;
-        popup.hidden = false;
         return true;
       };
 
@@ -416,7 +503,7 @@
         if (link) {
           const href = link.getAttribute('href') || '';
           const m = href.match(/^#res(\d+)$/);
-          if (m && open(m[1])) {
+          if (m && open(m[1], link)) {
             event.preventDefault();
             return;
           }
@@ -428,6 +515,15 @@
 
       document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') { close(); }
+      });
+
+      window.addEventListener('resize', () => {
+        if (popup.hidden || !activeAnchor || !activeAnchor.isConnected) { return; }
+        const vp = readViewport();
+        if (vp.vw === lastViewportWidth) { return; }
+        const ar = activeAnchor.getBoundingClientRect();
+        const inView = ar.bottom >= 0 && ar.top <= vp.vh;
+        positionPopup(ar, inView);
       });
     })();
 // --- section:bfcache ---

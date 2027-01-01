@@ -137,6 +137,36 @@ func (s *Service) MenuBoardSet(ctx context.Context, configuredRaw string) map[st
 	return s.Fetcher.menuBoardSet(ctx, configuredRaw)
 }
 
+// CachedMenuBoardSet は既にメモリ上にキャッシュされている BBS メニューのみから
+// 板の正規化キー集合を返す。ネットワーク通信および LRU 時刻更新は一切行わない。
+func (s *Service) CachedMenuBoardSet(configuredRaw string) map[string]bool {
+	if s == nil || s.Fetcher == nil {
+		return nil
+	}
+	return s.Fetcher.cachedMenuBoardSet(configuredRaw)
+}
+
+// ScanCachedRawByURLs は dat_cache から指定 URL 群のエントリーを
+// last_used_at を更新せずに読み出す。外部通信は一切行わない。
+func (s *Service) ScanCachedRawByURLs(ctx context.Context, urls []string, fn func(Entry) error) error {
+	if s == nil || s.Cache == nil {
+		return nil
+	}
+	return s.Cache.ScanRawByURLs(ctx, urls, fn)
+}
+
+// ParseCachedEntry はキャッシュ済み DAT エントリーの種別に応じて
+// Shift_JIS（5ch 互換）または EUC-JP（したらば）としてパースする。
+func ParseCachedEntry(entry Entry) (*Thread, error) {
+	if len(entry.Body) == 0 {
+		return nil, nil
+	}
+	if IsShitarabaURL(entry.URL) || entry.Source == SourceRawmode {
+		return ParseShitaraba(entry.Body), nil
+	}
+	return Parse(entry.Body), nil
+}
+
 func (f *Fetcher) httpClient() *http.Client {
 	if f.Client != nil {
 		return f.Client

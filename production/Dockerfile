@@ -1,6 +1,6 @@
 # 本番用: このフォーク（../server）のソースをそのままビルドする
 # ビルドコンテキストはリポジトリルート（docker-compose.yml の context: .. 参照）
-FROM golang:1.24-alpine AS build
+FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download

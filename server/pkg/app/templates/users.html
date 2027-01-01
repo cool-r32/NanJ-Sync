@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — ユーザー管理やで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
   {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
@@ -18,8 +21,8 @@
        あわせて削除した（色・サイズはベースの .sub 規則が決める）。
        section.card は角・背景を削除し、罫・padding・margin を残す。
        button は角・背景・文字色・padding を削除し、ベースの
-       B 規則に移した。button.danger は B''（§2.2.4）として
-       危険 tint 地・危険文字に変えた。
+       B 規則に移した。危険操作は .delete-button（B''）に統一し、
+       危険 tint 地・危険文字にした。
        .notice の font-size（0.92rem）は統一性レビュー F16 で
        削除した：メッセージの文字サイズは全ページ本文サイズに
        統一する（viewer.go・board.go・newthread.go・posting.go の
@@ -37,25 +40,18 @@
     table.users tr:last-child td { border-bottom: 0; }
     form.inline { display: inline; }
     form.stack label { display: block; font-size: 0.85rem; font-weight: 700; color: var(--muted); margin: 10px 0 4px; }
-    form.stack input[type="text"], form.stack input[type="password"] { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: #fff; color: var(--ink); }
+    form.stack input[type="text"], form.stack input[type="password"] { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink); }
     form.stack label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; color: var(--ink); }
-    button { border: 0; font: inherit; font-weight: 700; cursor: pointer; }
-    button.danger { background: var(--danger-bg); color: var(--danger); }
-    /* button.sub（B'）の padding は、ベースの B' 規則が決めて
-       いないため、変更前のページ規則の値（6px 14px）を残す
-       （§2.6 の原則。セルフレビュー M-1 の対処）。
-       button.danger（B''）の padding は統一性レビュー F7 で
-       B'' の基準（10px 14px）に揃えた（例外なし）。 */
-    button.sub { padding: 6px 14px; }
-    button.danger { padding: 10px 14px; }
+    /* B / B' / B'' のスタイル（padding・罫・色）は theme.go の
+       ベース規則と段階修飾クラス (.btn-s) に統一した。 */
     .row-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-    .row-actions input[type="password"] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+    .row-actions input[type="password"] { font: inherit; line-height: 1.5; min-height: calc(1.5em + 14px); padding: 6px 8px; border: 1px solid var(--line); border-radius: 0; background: var(--input-bg); color: var(--ink); }
 /*__APP_HEADER_CSS__*//*__TAB_BAR_CSS__*/  </style>
 </head>
 <body>
   {{.AppHeader}}
   <main class="shell">
-    <nav class="links"><a href="/settings">← 設定に戻るで</a></nav>
+    <nav class="links"><a href="/settings">← 設定やで</a></nav>
     <h1>ユーザー管理やで</h1>
     <div class="sub">管理者だけが見れる画面や。お気に入り・既読・設定・書き込みの資格はユーザーごとに分かれとるで</div>
     {{if .Message}}<p class="notice" id="users-message">{{.Message}}</p>{{end}}
@@ -64,30 +60,48 @@
     <section class="card">
       <h2>ユーザー一覧やで</h2>
       <table class="users">
-        <tr><th>ユーザー名</th><th>操作</th></tr>
+        <tr><th>ユーザー名</th><th>書き込み</th><th>操作</th></tr>
         {{range .Users}}
         <tr>
           <td>{{.Username}}</td>
+          <td>{{if .PostEnabled}}許可中{{else}}不可{{end}}</td>
           <td>
             <div class="row-actions">
+              {{if .PostEnabled}}
+              <form class="inline" method="post" action="/settings/users">
+                <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
+                <input type="hidden" name="action" value="post_disable">
+                <input type="hidden" name="username" value="{{.Username}}">
+                <button class="delete-button btn-s" type="submit">書き込み停止や</button>
+              </form>
+              {{else}}
+              <form class="inline" method="post" action="/settings/users">
+                <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
+                <input type="hidden" name="action" value="post_enable">
+                <input type="hidden" name="username" value="{{.Username}}">
+                <button class="sub btn-s" type="submit">書き込み解禁や</button>
+              </form>
+              {{end}}
               <form class="inline" method="post" action="/settings/users">
                 <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
                 <input type="hidden" name="action" value="password">
                 <input type="hidden" name="username" value="{{.Username}}">
-                <input type="password" name="password" placeholder="新しいパスワードやで" autocomplete="new-password" required>
-                <button class="sub" type="submit">パスワード変更や</button>
+                <input class="btn-s" type="password" name="password" placeholder="新しいパスワードやで" autocomplete="new-password" required>
+                <button class="sub btn-s" type="submit">パスワード変更や</button>
               </form>
               <form class="inline" method="post" action="/settings/users" onsubmit="return confirm('ほんまに消すんか？ お気に入りも設定も一緒に消えるで')">
                 <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
                 <input type="hidden" name="action" value="delete">
                 <input type="hidden" name="username" value="{{.Username}}">
-                <button class="danger" type="submit">削除や</button>
+                <button class="delete-button btn-s" type="submit">削除や</button>
               </form>
             </div>
           </td>
         </tr>
         {{end}}
       </table>
+      <p class="sub">解禁したユーザーは 1 日 10 件まで書き込めるで（UPLIFT・どんぐりは利用者自身のブラウザから毎回送る方式や）。</p>
+      <p class="sub">パスワード変更にも、追加時と同じ条件（12〜128 文字、半角の大文字・小文字・数字・記号 32 種すべて必須、空白・全角不可、漏洩リスト照合あり）が効くで。</p>
       <p class="sub">管理者の追加・変更は .env の書き換えと再起動で行うで（この画面からは作れへんで）。</p>
     </section>
 
@@ -100,9 +114,10 @@
         <input type="text" id="f-username" name="username" autocomplete="off" required>
         <label for="f-password">パスワードやで</label>
         <input type="password" id="f-password" name="password" autocomplete="new-password" required>
+        <p class="sub">パスワード条件: 12〜128 文字、半角の大文字・小文字・数字・記号 32 種すべて必須（空白・全角不可）。よく使われる漏洩パスワードやユーザー名と同じものは弾くで。登録ユーザー上限は 10 人や（.env 管理者は別枠）。</p>
         <div style="margin-top: 12px;"><button type="submit">追加するで</button></div>
       </form>
-      <p class="sub">UPLIFT・どんぐりの資格はこの画面では設定できへんのや。.env に UPLIFT_EMAIL_&lt;ユーザー名の大文字&gt; みたいに書いて再起動やで。</p>
+      {{if not .PublicMode}}<p class="sub">UPLIFT・どんぐりの資格はこの画面では設定できへんのや。.env に UPLIFT_EMAIL_&lt;ユーザー名の大文字&gt; みたいに書いて再起動やで。</p>{{end}}
     </section>
 <!--__FORK_CREDIT_HTML__-->
   </main>

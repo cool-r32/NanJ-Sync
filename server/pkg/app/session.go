@@ -59,7 +59,7 @@ func sanitizeNext(raw string) string {
 		return "/"
 	}
 	switch cleaned {
-	case "/login", "/logout", "/signup", "/signup/verify", "/signup/password", "/password-reset", "/password-reset/complete":
+	case "/login", "/logout", "/signup", "/signup/verify", "/signup/password", "/password-reset", "/password-reset/complete", "/withdraw/confirm", "/favicon.ico", "/favicon-512.png":
 		return "/"
 	}
 	return raw
@@ -166,7 +166,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}
-		ip := clientIPKey(r.RemoteAddr)
+		ip := s.clientIPKey(r)
 		if s.authRateLimited(ip) {
 			w.Header().Set("Retry-After", "60")
 			http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
@@ -184,7 +184,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		if !verified {
 			s.recordAuthFailure(ip)
-			log.Printf("ログイン失敗や: ユーザー %q（接続元 %s）", username, r.RemoteAddr)
+			logIP := ip
+			if logIP == "" {
+				logIP = r.RemoteAddr
+			}
+			log.Printf("ログイン失敗や: ユーザー %q（接続元 %s）", username, logIP)
 			token := csrfTokenFromContext(r)
 			if token == "" {
 				token, err = ensureCSRFToken(w, r)

@@ -37,13 +37,15 @@ type usersPageData struct {
 	Message  string
 	// Error は失敗文言（D）。?error= で受けて .notice-state で
 	// 描く（§2.3）。成功文言の Message（E、?message=）とは分ける。
-	Error     string
-	Users     []userRow
-	CSRFToken string
-	TabBar    template.HTML
-	AppHeader template.HTML
-	FontStyle template.HTML
-	Theme     string
+	Error      string
+	Users      []userRow
+	CSRFToken  string
+	TabBar     template.HTML
+	AppHeader  template.HTML
+	FontStyle  template.HTML
+	ForkCredit template.HTML
+	PublicMode bool
+	Theme      string
 }
 
 // userRow は一覧の 1 行。環境変数アカウント（スーパー管理者・管理者）は
@@ -62,7 +64,7 @@ func buildUsersPageTemplate() string {
 	tmpl = replaceOnceOrPanic(tmpl, "<!--__THEME_STYLE_HTML__-->", themeStyleHTML)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__APP_HEADER_CSS__*/", appHeaderCSS)
 	tmpl = replaceOnceOrPanic(tmpl, "/*__TAB_BAR_CSS__*/", tabBarCSS)
-	tmpl = replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", forkCreditHTML())
+	tmpl = replaceOnceOrPanic(tmpl, "<!--__FORK_CREDIT_HTML__-->", "{{.ForkCredit}}")
 	return replaceOnceOrPanic(tmpl, "/*__NOTICE_JS__*/", autoDismissNoticeJS("users-message"))
 }
 
@@ -109,15 +111,17 @@ func (s *Server) renderUsersPage(w http.ResponseWriter, r *http.Request, usernam
 		}
 	}
 	renderHTML(w, http.StatusOK, true, usersPageTmpl, usersPageData{
-		Username:  username,
-		Message:   message,
-		Error:     errorMessage,
-		Users:     rows,
-		CSRFToken: token,
-		TabBar:    tabBarHTML(tabSettings, s.unreadTotal(r.Context(), username)),
-		AppHeader: appHeaderHTML(username, token),
-		FontStyle: s.fontStyle(r.Context()),
-		Theme:     s.themeName(r.Context()),
+		Username:   username,
+		Message:    message,
+		Error:      errorMessage,
+		Users:      rows,
+		CSRFToken:  token,
+		TabBar:     tabBarHTML(tabSettings, s.unreadTotal(r.Context(), username)),
+		AppHeader:  appHeaderHTML(username, token),
+		FontStyle:  s.fontStyle(r.Context()),
+		ForkCredit: s.forkCredit(),
+		PublicMode: s.cfg.PublicMode,
+		Theme:      s.themeName(r.Context()),
 	}, "ユーザー管理画面描けんかったわ")
 }
 
@@ -137,6 +141,11 @@ func (s *Server) checkUsernameAvailable(ctx context.Context, target string) erro
 			return store.ErrUserExists
 		}
 		return store.ErrUsernameCollision
+	}
+	if withdrawn, err := s.store.IsUsernameWithdrawn(ctx, target); err != nil {
+		return err
+	} else if withdrawn {
+		return store.ErrUsernameWithdrawn
 	}
 	existingUsers, err := s.store.ListUsers(ctx)
 	if err != nil {
@@ -189,6 +198,17 @@ func (s *Server) handleUsersPost(w http.ResponseWriter, r *http.Request, usernam
 			err = cerr
 			break
 		}
+		if msg, ok := validateStrongPassword(target, "", password); !ok {
+			err = errPasswordPolicy{msg: msg}
+			break
+		}
+		if full, ferr := s.isSignupFull(r); ferr != nil {
+			err = ferr
+			break
+		} else if full {
+			err = store.ErrUserLimitReached
+			break
+		}
 		// ここまで来て初めて「新規 or 削除済み同名再作成」が確定する。
 		// 前任者の残存 jar とサムネイルキャッシュを掃除してから作る。
 		if rerr := removeUserJarFiles(s.cfg.PostCookiePathFor(target)); rerr != nil {
@@ -204,7 +224,7 @@ func (s *Server) handleUsersPost(w http.ResponseWriter, r *http.Request, usernam
 			}
 		}
 		// WebUI から管理者は作らず、常に一般ユーザーとして作成する（決定）。
-		err = s.store.CreateUser(r.Context(), target, password, false)
+		err = s.store.CreateUserWithLimit(r.Context(), target, password, false, store.MaxRegisteredUsers, s.isEnvCollision)
 		if err == nil && s.thumbs != nil {
 			// 同名再作成なら、削除時に付けたサムネイル
 			// キャッシュの無効化 (dead 印) を外す。世代も
@@ -238,8 +258,31 @@ func (s *Server) handleUsersPost(w http.ResponseWriter, r *http.Request, usernam
 			err = errPasswordRequired
 			break
 		}
+		u, found, gerr := s.store.GetUser(r.Context(), target)
+		if gerr != nil {
+			err = gerr
+			break
+		}
+		if !found {
+			err = store.ErrUserNotFound
+			break
+		}
+		if msg, ok := validateStrongPassword(target, u.Email, password); !ok {
+			err = errPasswordPolicy{msg: msg}
+			break
+		}
 		err = s.store.SetUserPassword(r.Context(), target, password)
 		message = "ユーザー「" + target + "」のパスワード変えたで"
+	case "post_enable":
+		err = s.store.SetUserPostEnabled(r.Context(), target, true)
+		message = "ユーザー「" + target + "」の書き込みを解禁したで"
+	case "post_disable":
+		err = s.store.SetUserPostEnabled(r.Context(), target, false)
+		if err == nil {
+			// 確認待ちトークンも含めて即時無効化する。
+			s.forgetPoster(target)
+		}
+		message = "ユーザー「" + target + "」の書き込みを止めたで"
 	default:
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
@@ -263,7 +306,17 @@ var (
 	errDeleteJarCleanup     = errors.New("ユーザーは消えたけど cookie jar ファイルが消せんかったわ。手で消すまで同名ユーザーは作れへんで")
 )
 
+type errPasswordPolicy struct {
+	msg string
+}
+
+func (e errPasswordPolicy) Error() string { return e.msg }
+
 func userActionErrorMessage(err error) string {
+	var policyErr errPasswordPolicy
+	if errors.As(err, &policyErr) {
+		return policyErr.msg
+	}
 	switch {
 	case errors.Is(err, store.ErrUserExists):
 		return "そのユーザー名はもうおるで"
@@ -273,6 +326,10 @@ func userActionErrorMessage(err error) string {
 		return "ユーザー名の形があかんのや（英数字と _ - 、32文字まで、先頭は英数字や）"
 	case errors.Is(err, store.ErrUsernameCollision):
 		return "そのユーザー名は既存ユーザーとぶつかるんや（大文字小文字と - / _ の違いだけの名前は作れへんで）"
+	case errors.Is(err, store.ErrUsernameWithdrawn):
+		return errMsgUsernameUnavailable
+	case errors.Is(err, store.ErrUserLimitReached):
+		return errMsgUserLimitAdmin
 	case errors.Is(err, errUsernameReserved),
 		errors.Is(err, errPasswordRequired),
 		errors.Is(err, errCannotDeleteSelf),

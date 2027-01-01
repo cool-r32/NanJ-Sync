@@ -43,16 +43,13 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	_ "modernc.org/sqlite"
-
 	"github.com/romtenma/monasync/pkg/dat"
+	"github.com/romtenma/monasync/pkg/dbopen"
 	"github.com/romtenma/monasync/pkg/safehttp"
 )
 
@@ -119,32 +116,16 @@ type Service struct {
 // Open はキャッシュ DB を開いて Service を作る。ファイルが
 // 無ければ作る (DAT キャッシュと同じ扱い)。
 func Open(path string) (*Service, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("create thumb cache dir: %w", err)
-	}
-	dsn := path
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	if !strings.Contains(dsn, "busy_timeout") {
-		dsn += sep + "_pragma=busy_timeout(10000)"
-		sep = "&"
-	}
-	if !strings.Contains(dsn, "journal_mode") {
-		dsn += sep + "_pragma=journal_mode(WAL)"
-		sep = "&"
-	}
-	if !strings.Contains(dsn, "synchronous") {
-		dsn += sep + "_pragma=synchronous(NORMAL)"
-	}
-	db, err := sql.Open("sqlite", dsn)
+	return OpenWithKey(path, nil)
+}
+
+// OpenWithKey は派生済み暗号化鍵（nil なら平文）を使ってサムネイルキャッシュを開く。
+// 使い捨てキャッシュのため、鍵有効時に平文キャッシュが残っていれば削除して作り直す。
+func OpenWithKey(path string, key []byte) (*Service, error) {
+	db, err := dbopen.Open(path, dbopen.Options{Key: key, CacheMode: true})
 	if err != nil {
 		return nil, fmt.Errorf("open thumb cache: %w", err)
 	}
-	// 同時書き込みの競合を避けるため接続は1本に絞る
-	// (キャッシュの読み書きは軽く、外部取得は DB の外)。
-	db.SetMaxOpenConns(1)
 	if _, err := db.ExecContext(context.Background(), `
 		CREATE TABLE IF NOT EXISTS thumb_cache (
 			username TEXT NOT NULL,

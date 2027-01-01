@@ -345,7 +345,7 @@ func TestUserDeleteRecreateThumbWiring(t *testing.T) {
 	}
 
 	// 同名再作成: 前任者掃除 (Delete) の後に作成成功で Revive。
-	post(url.Values{"action": {"create"}, "username": {"alice"}, "password": {"alice2-pass"}})
+	post(url.Values{"action": {"create"}, "username": {"alice"}, "password": {"K9#mP2$vL7@q"}})
 	if len(stub.deleted) != 2 || stub.deleted[1] != "alice" {
 		t.Fatalf("deleted = %v, want [alice alice]", stub.deleted)
 	}

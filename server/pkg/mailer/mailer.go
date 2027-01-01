@@ -22,6 +22,7 @@ const (
 	SubjectSignupCode         = "なんJ Sync の招待コードやで"
 	SubjectVerifyCode         = "なんJ Sync の確認コードやで"
 	SubjectEmailChangedNotice = "なんJ Sync のメールアドレス変更やで"
+	SubjectWithdrawConfirm    = "なんJ Sync の退会確認やで"
 
 	defaultDialTimeout = 15 * time.Second
 )
@@ -260,7 +261,7 @@ func buildRawMessage(from string, msg Message) ([]byte, string, error) {
 // クエリやコードは含めず、指定パスだけを付ける。Host に改行や空白が混じっていれば空を返す。
 func GuideURL(isTLS bool, host, path string) string {
 	h := strings.TrimSpace(host)
-	if h == "" || strings.ContainsAny(h, " \t\r\n/@\\") {
+	if h == "" || strings.ContainsAny(h, " \t\r\n/@\\?#") {
 		return ""
 	}
 	scheme := "http"
@@ -324,5 +325,44 @@ func BuildEmailChangedNoticeMessage(to string) Message {
 		To:      to,
 		Subject: SubjectEmailChangedNotice,
 		Body:    "なんJ Sync に登録されとるメールアドレスが変更されたで。\n",
+	}
+}
+
+// WithdrawConfirmURL はセルフ退会確認画面の URL を組み立てる。
+// トークンに改行や空白が混入していないことも検査し、不正なら空を返す。
+func WithdrawConfirmURL(isTLS bool, host, rawToken string) string {
+	tok := strings.TrimSpace(rawToken)
+	if tok == "" || strings.ContainsAny(tok, " \t\r\n&?#/") {
+		return ""
+	}
+	base := GuideURL(isTLS, host, "/withdraw/confirm")
+	if base == "" {
+		return ""
+	}
+	return base + "?token=" + tok
+}
+
+// BuildWithdrawConfirmMessage はセルフ退会確認 URL を含むメール（プレーンテキスト）を組み立てる。
+func BuildWithdrawConfirmMessage(to, username, confirmURL string) Message {
+	var b strings.Builder
+	b.WriteString("なんJ Sync のセルフ退会（アカウント削除）確認メールやで。\n\n")
+	if username != "" {
+		b.WriteString("対象ユーザー: ")
+		b.WriteString(username)
+		b.WriteString("\n")
+	}
+	b.WriteString("有効期限: 30分\n")
+	if confirmURL != "" {
+		b.WriteString("\n退会を確定する確認画面:\n")
+		b.WriteString(confirmURL)
+		b.WriteString("\n")
+	}
+	b.WriteString("\nURL を開いただけでは退会は確定せえへん。確認画面で確定ボタンを押したときだけ実行されるで。\n")
+	b.WriteString("退会しても、退会前に記録された読み込み履歴・書き込み履歴・同期ログはサーバー側のログとして残るで。\n")
+	b.WriteString("心当たりがなければこのメールは無視してや。\n")
+	return Message{
+		To:      to,
+		Subject: SubjectWithdrawConfirm,
+		Body:    b.String(),
 	}
 }

@@ -399,3 +399,239 @@ func TestLoadSMTPConfig(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadPublicMode(t *testing.T) {
+	cases := []struct {
+		name     string
+		val      string
+		want     bool
+		wantWarn bool
+	}{
+		{"unset", "", false, false},
+		{"zero", "0", false, false},
+		{"false upper", "FALSE", false, false},
+		{"one", "1", true, false},
+		{"true mixed", " True ", true, false},
+		{"invalid", "yes", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MONASYNC_USER", "super")
+			t.Setenv("MONASYNC_PASSWORD", "pass")
+			t.Setenv("MONASYNC_PUBLIC_MODE", tc.val)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.PublicMode != tc.want {
+				t.Errorf("PublicMode = %v, want %v", cfg.PublicMode, tc.want)
+			}
+			if (len(cfg.Warnings) > 0) != tc.wantWarn {
+				t.Errorf("Warnings = %v, wantWarn = %v", cfg.Warnings, tc.wantWarn)
+			}
+		})
+	}
+}
+
+func TestLoadContactEmail(t *testing.T) {
+	cases := []struct {
+		name string
+		val  string
+		want string
+	}{
+		{"unset", "", ""},
+		{"spaces only", "   ", ""},
+		{"trimmed", "  contact@example.com  ", "contact@example.com"},
+		{"no format validation", "not-an-email-address", "not-an-email-address"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MONASYNC_USER", "super")
+			t.Setenv("MONASYNC_PASSWORD", "pass")
+			t.Setenv("MONASYNC_CONTACT_EMAIL", tc.val)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.ContactEmail != tc.want {
+				t.Errorf("ContactEmail = %q, want %q", cfg.ContactEmail, tc.want)
+			}
+			if len(cfg.Warnings) != 0 {
+				t.Errorf("unexpected warnings: %v", cfg.Warnings)
+			}
+		})
+	}
+}
+
+func TestLoadTrustProxy(t *testing.T) {
+	cases := []struct {
+		name     string
+		val      string
+		want     bool
+		wantWarn bool
+	}{
+		{"empty", "", false, false},
+		{"zero", "0", false, false},
+		{"false", "false", false, false},
+		{"one", "1", true, false},
+		{"true", "true", true, false},
+		{"upper_true", "TRUE", true, false},
+		{"invalid", "invalid", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MONASYNC_USER", "admin")
+			t.Setenv("MONASYNC_PASSWORD", "pass")
+			t.Setenv("MONASYNC_TRUST_PROXY", tc.val)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.TrustProxy != tc.want {
+				t.Errorf("TrustProxy = %v, want %v", cfg.TrustProxy, tc.want)
+			}
+			if (len(cfg.Warnings) > 0) != tc.wantWarn {
+				t.Errorf("Warnings = %v, wantWarn = %v", cfg.Warnings, tc.wantWarn)
+			}
+		})
+	}
+}
+
+func TestEnvAccountAPIPasswords(t *testing.T) {
+	t.Run("unset shares login password", func(t *testing.T) {
+		t.Setenv("MONASYNC_USER", "super")
+		t.Setenv("MONASYNC_PASSWORD", "super-pw")
+		t.Setenv("MONASYNC_API_PASSWORD", "")
+		t.Setenv("MONASYNC_ADMIN1_USER", "mgr1")
+		t.Setenv("MONASYNC_ADMIN1_PASSWORD", "mgr1-pw")
+		t.Setenv("MONASYNC_ADMIN1_API_PASSWORD", "")
+		t.Setenv("MONASYNC_ADMIN2_USER", "")
+		t.Setenv("MONASYNC_ADMIN2_PASSWORD", "")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if _, ok := cfg.VerifyEnvLoginAccount("super", "super-pw"); !ok {
+			t.Errorf("super login with Password failed")
+		}
+		if _, ok := cfg.VerifyEnvAPIAccount("super", "super-pw"); !ok {
+			t.Errorf("super API with Password failed when unset")
+		}
+		if _, ok := cfg.VerifyEnvLoginAccount("mgr1", "mgr1-pw"); !ok {
+			t.Errorf("mgr1 login with Password failed")
+		}
+		if _, ok := cfg.VerifyEnvAPIAccount("mgr1", "mgr1-pw"); !ok {
+			t.Errorf("mgr1 API with Password failed when unset")
+		}
+		if len(cfg.Warnings) != 0 {
+			t.Errorf("unexpected warnings: %v", cfg.Warnings)
+		}
+	})
+
+	t.Run("set separates login and API passwords strictly", func(t *testing.T) {
+		t.Setenv("MONASYNC_USER", "super")
+		t.Setenv("MONASYNC_PASSWORD", "super-login")
+		t.Setenv("MONASYNC_API_PASSWORD", "super-api")
+		t.Setenv("MONASYNC_ADMIN1_USER", "mgr1")
+		t.Setenv("MONASYNC_ADMIN1_PASSWORD", "mgr1-login")
+		t.Setenv("MONASYNC_ADMIN1_API_PASSWORD", "mgr1-api")
+		t.Setenv("MONASYNC_ADMIN2_USER", "")
+		t.Setenv("MONASYNC_ADMIN2_PASSWORD", "")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if acc, ok := cfg.EnvAccountByUsername("super"); !ok || acc.APIPassword != "super-api" {
+			t.Fatalf("EnvAccountByUsername(super) = %+v, %v", acc, ok)
+		}
+		if _, ok := cfg.VerifyEnvLoginAccount("super", "super-login"); !ok {
+			t.Errorf("super login should accept Password")
+		}
+		if _, ok := cfg.VerifyEnvLoginAccount("super", "super-api"); ok {
+			t.Errorf("super login must reject APIPassword")
+		}
+		if _, ok := cfg.VerifyEnvAccount("super", "super-api"); ok {
+			t.Errorf("VerifyEnvAccount must reject APIPassword")
+		}
+		if _, ok := cfg.VerifyEnvAPIAccount("super", "super-api"); !ok {
+			t.Errorf("super API should accept APIPassword")
+		}
+		if _, ok := cfg.VerifyEnvAPIAccount("super", "super-login"); ok {
+			t.Errorf("super API must reject Password fallback")
+		}
+
+		if _, ok := cfg.VerifyEnvLoginAccount("mgr1", "mgr1-login"); !ok {
+			t.Errorf("mgr1 login should accept Password")
+		}
+		if _, ok := cfg.VerifyEnvLoginAccount("mgr1", "mgr1-api"); ok {
+			t.Errorf("mgr1 login must reject APIPassword")
+		}
+		if _, ok := cfg.VerifyEnvAPIAccount("mgr1", "mgr1-api"); !ok {
+			t.Errorf("mgr1 API should accept APIPassword")
+		}
+		if _, ok := cfg.VerifyEnvAPIAccount("mgr1", "mgr1-login"); ok {
+			t.Errorf("mgr1 API must reject Password fallback")
+		}
+		if len(cfg.Warnings) != 0 {
+			t.Errorf("unexpected warnings: %v", cfg.Warnings)
+		}
+	})
+
+	t.Run("struct literal fallback preserves APIPassword", func(t *testing.T) {
+		cfg := Config{User: "u", Password: "lp", APIPassword: "ap"}
+		if _, ok := cfg.VerifyEnvLoginAccount("u", "lp"); !ok {
+			t.Errorf("login failed")
+		}
+		if _, ok := cfg.VerifyEnvLoginAccount("u", "ap"); ok {
+			t.Errorf("login must reject APIPassword")
+		}
+		if _, ok := cfg.VerifyEnvAPIAccount("u", "ap"); !ok {
+			t.Errorf("API failed")
+		}
+		if _, ok := cfg.VerifyEnvAPIAccount("u", "lp"); ok {
+			t.Errorf("API must reject Password")
+		}
+	})
+
+	t.Run("same password warns for super and numbered admin", func(t *testing.T) {
+		t.Setenv("MONASYNC_USER", "super")
+		t.Setenv("MONASYNC_PASSWORD", "same-pw")
+		t.Setenv("MONASYNC_API_PASSWORD", "same-pw")
+		t.Setenv("MONASYNC_ADMIN1_USER", "mgr1")
+		t.Setenv("MONASYNC_ADMIN1_PASSWORD", "mgr-same")
+		t.Setenv("MONASYNC_ADMIN1_API_PASSWORD", "mgr-same")
+		t.Setenv("MONASYNC_ADMIN2_USER", "")
+		t.Setenv("MONASYNC_ADMIN2_PASSWORD", "")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if len(cfg.Warnings) != 2 {
+			t.Fatalf("Warnings = %v, want 2 warnings for identical passwords", cfg.Warnings)
+		}
+	})
+
+	t.Run("orphaned admin API password warns", func(t *testing.T) {
+		t.Setenv("MONASYNC_USER", "super")
+		t.Setenv("MONASYNC_PASSWORD", "super-pw")
+		t.Setenv("MONASYNC_API_PASSWORD", "")
+		t.Setenv("MONASYNC_ADMIN1_USER", "bad name")
+		t.Setenv("MONASYNC_ADMIN1_PASSWORD", "pw1")
+		t.Setenv("MONASYNC_ADMIN1_API_PASSWORD", "api1")
+		t.Setenv("MONASYNC_ADMIN2_USER", "")
+		t.Setenv("MONASYNC_ADMIN2_PASSWORD", "")
+		t.Setenv("MONASYNC_ADMIN3_API_PASSWORD", "api3")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		// 1 warning (bad name) + 2 orphan warnings (ADMIN1 and ADMIN3)
+		if len(cfg.Warnings) != 3 {
+			t.Fatalf("Warnings = %v, want 3 warnings", cfg.Warnings)
+		}
+	})
+}

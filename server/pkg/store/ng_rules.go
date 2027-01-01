@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // NGRuleKindWord / NGRuleKindID / NGRuleKindName / NGRuleKindWatchoi は NGルールの種類
@@ -55,22 +56,58 @@ func (s *Store) ListNGRules(ctx context.Context, username string) ([]NGRule, err
 	return rules, nil
 }
 
-// AddNGRule は NGルールを1件追加する。
-func (s *Store) AddNGRule(ctx context.Context, username, kind, value string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+// MaxNGRuleValueRunes は NG ルール 1 件の値に許容する最大文字数 (rune)。
+const MaxNGRuleValueRunes = 200
+
+// hasForbiddenNGControl は NG ルール値・入力行に許可されない制御文字が含まれるか返す。
+// 水平タブ (\t) 以外の C0 制御文字 (0x00〜0x1F) と DEL (0x7F) を拒否する。
+func hasForbiddenNGControl(s string) bool {
+	for _, r := range s {
+		if (r < 0x20 && r != '\t') || r == 0x7F {
+			return true
+		}
+	}
+	return false
+}
+
+func isValidNGRuleKind(kind string) bool {
 	switch kind {
 	case NGRuleKindWord, NGRuleKindID, NGRuleKindName, NGRuleKindWatchoi:
+		return true
 	default:
+		return false
+	}
+}
+
+// AddNGRule は NGルールを1件追加する。
+// 上限判定より先に既存重複を確認するため、200件登録済みでも同一ルールの再送信は冪等に成功する。
+func (s *Store) AddNGRule(ctx context.Context, username, kind, value string) error {
+	if !isValidNGRuleKind(kind) {
 		return fmt.Errorf("unknown ng rule kind %q", kind)
+	}
+	if hasForbiddenNGControl(value) {
+		return fmt.Errorf("ng rule value contains control character")
 	}
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return fmt.Errorf("ng rule value is empty")
 	}
-	return retryOnLockedErr(ctx, func() error {
+	if utf8.RuneCountInString(value) > MaxNGRuleValueRunes {
+		return fmt.Errorf("ng rule value exceeds %d characters", MaxNGRuleValueRunes)
+	}
+	return s.withWriteTx(ctx, func(tx *sql.Tx) error {
+		var exists int
+		err := tx.QueryRowContext(ctx, `
+			SELECT 1 FROM ng_rules WHERE username = ? AND kind = ? AND value = ?
+		`, username, kind, value).Scan(&exists)
+		if err == nil {
+			return nil
+		}
+		if err != sql.ErrNoRows {
+			return fmt.Errorf("add ng rule: %w", err)
+		}
 		var count int
-		if err := s.db.QueryRowContext(ctx, `
+		if err := tx.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM ng_rules WHERE username = ?
 		`, username).Scan(&count); err != nil {
 			return fmt.Errorf("add ng rule: %w", err)
@@ -79,10 +116,13 @@ func (s *Store) AddNGRule(ctx context.Context, username, kind, value string) err
 			return fmt.Errorf("ng rule limit reached (%d)", MaxNGRules)
 		}
 		now := nowFunc().UTC().Format(time.RFC3339Nano)
-		if _, err := s.db.ExecContext(ctx, `
-			INSERT OR IGNORE INTO ng_rules (username, kind, value, created_at)
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO ng_rules (username, kind, value, created_at)
 			VALUES (?, ?, ?, ?)
 		`, username, kind, value, now); err != nil {
+			return fmt.Errorf("add ng rule: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("add ng rule: %w", err)
 		}
 		return nil

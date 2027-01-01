@@ -108,6 +108,11 @@ type posterState struct {
 	factory posterFactory
 }
 
+type postLimitState struct {
+	mu     sync.Mutex
+	byUser map[string]*sync.Mutex
+}
+
 // freshCheckState はオンデマンドの新着チェックジョブの状態を守る
 // (freshcheck.go)。状態はユーザー別 (WishList 06):
 // 同時実行は全体で1つだが、ステータスは自分のものだけ見える。
@@ -148,15 +153,18 @@ type Server struct {
 
 	summarize   summarizeState
 	poster      posterState
+	postLimit   postLimitState
 	userAdminMu sync.Mutex
 	fresh       freshCheckState
 	lifecycle   lifecycleState
-	authFail    authFailState
-	linkSecret  linkSecretState
+	authFail      authFailState
+	linkSecret    linkSecretState
+	searchSemOnce sync.Once
+	searchSem     chan struct{}
 }
 
 func New(cfg config.Config, store *store.Store) *Server {
-	return &Server{cfg: cfg, store: store}
+	return &Server{cfg: cfg, store: store, searchSem: make(chan struct{}, searchMaxConcurrency)}
 }
 
 func NewWithDat(cfg config.Config, store *store.Store, datService *dat.Service) *Server {
@@ -191,25 +199,56 @@ func (s *Server) SetPosterFactory(factory func(username string) (*post.Service, 
 	}
 }
 
+func (s *Server) lockUserPost(username string) func() {
+	s.postLimit.mu.Lock()
+	if s.postLimit.byUser == nil {
+		s.postLimit.byUser = make(map[string]*sync.Mutex)
+	}
+	mu := s.postLimit.byUser[username]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		s.postLimit.byUser[username] = mu
+	}
+	s.postLimit.mu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+// postAccess は書き込み権限の単一判定入口。
+// unavailable=true は書き込み機能全体が無効（503）、allowed=false は未解禁（403）を示す。
+func (s *Server) postAccess(ctx context.Context, username string) (isEnv bool, allowed bool, unavailable bool, err error) {
+	if s.poster.factory == nil {
+		return false, false, true, nil
+	}
+	if s.cfg.IsEnvAccount(username) {
+		return true, true, false, nil
+	}
+	if s.store == nil {
+		return false, false, true, nil
+	}
+	user, found, err := s.store.GetUser(ctx, username)
+	if err != nil {
+		return false, false, false, err
+	}
+	return false, found && user.PostEnabled, false, nil
+}
+
 func (s *Server) posterFor(username string) threadPoster {
 	s.poster.mu.Lock()
 	defer s.poster.mu.Unlock()
-	if poster, ok := s.poster.byUser[username]; ok {
-		return poster
-	}
 	if s.poster.factory == nil {
 		return nil
 	}
-	// 削除済みユーザーのサービスは作らない。削除前に認証を
-	// 通ったリクエストが削除後にここへ来ても、残っている jar を
-	// 読み込んだサービスをキャッシュし、同名再作成ユーザーに
-	// 前任者の投稿アイデンティティを渡してはならないため。
-	// 環境変数アカウント（スーパー管理者・管理者）は DB 行が無くても
-	// 認証が通るため対象外。
+	// 削除済み・未解禁の一般 DB ユーザーのサービスは返さず、作りもしない。
+	// 環境変数アカウントは DB 行が無くても従来どおり許可する。
 	if !s.cfg.IsEnvAccount(username) && s.store != nil {
-		if _, found, err := s.store.GetUser(context.Background(), username); err != nil || !found {
+		user, found, err := s.store.GetUser(context.Background(), username)
+		if err != nil || !found || !user.PostEnabled {
 			return nil
 		}
+	}
+	if poster, ok := s.poster.byUser[username]; ok {
+		return poster
 	}
 	poster, err := s.poster.factory(username)
 	if err != nil {
@@ -239,6 +278,8 @@ func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleAdminPage)
 	mux.HandleFunc("/healthz", s.handleHealthz)
+	mux.HandleFunc("/favicon.ico", s.handleFaviconICO)
+	mux.HandleFunc("/favicon-512.png", s.handleFaviconPNG)
 	mux.HandleFunc("/login", s.handleLogin)
 	mux.HandleFunc("/logout", s.handleLogout)
 	mux.HandleFunc("/signup", s.handleSignup)
@@ -254,14 +295,28 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/board", s.handleBoardPage)
 	mux.HandleFunc("/trash", s.handleTrashPage)
 	mux.HandleFunc("/history", s.handleHistoryPage)
+	mux.HandleFunc("/replies", s.handleRepliesPage)
+	mux.HandleFunc("/search", s.handleSearchPage)
 	mux.HandleFunc("/settings", s.handleSettings)
 	mux.HandleFunc("/settings/email", s.handleSettingsEmail)
 	mux.HandleFunc("/settings/email/verify", s.handleSettingsEmailVerify)
+	mux.HandleFunc("/settings/withdraw", s.handleSettingsWithdraw)
+	mux.HandleFunc("/withdraw/confirm", s.handleWithdrawConfirm)
 	mux.HandleFunc("/settings/theme", s.handleSettingsTheme)
+	mux.HandleFunc("/settings/snapshots", s.handleSnapshotsPage)
+	mux.HandleFunc("/settings/snapshots/restore", s.handleSnapshotRestore)
+	mux.HandleFunc("/settings/api-password", s.handleAPIPassword)
 	mux.HandleFunc("/settings/users", s.handleUsers)
+	mux.HandleFunc("/help", s.handleHelpPage)
+	mux.HandleFunc("/about", s.handleAboutPage)
 	mux.HandleFunc("/settings/ng/add", s.handleNGAdd)
 	mux.HandleFunc("/settings/ng/delete", s.handleNGDelete)
+	mux.HandleFunc("/settings/ng/import", s.handleNGImport)
+	mux.HandleFunc("/settings/ng/export", s.handleNGExport)
+	mux.HandleFunc("/settings/post-defaults/save", s.handlePostDefaultSave)
+	mux.HandleFunc("/settings/post-defaults/delete", s.handlePostDefaultDelete)
 	mux.HandleFunc("/threads/check-fresh", s.handleFreshCheckStart)
+	mux.HandleFunc("/threads/check-fresh-one", s.handleSingleFreshCheck)
 	mux.HandleFunc("/threads/check-fresh/status", s.handleFreshCheckStatus)
 	mux.HandleFunc("/threads/summarize", s.handleSummarizeStart)
 	mux.HandleFunc("/threads/summarize/status", s.handleSummarizeStatus)

@@ -109,6 +109,10 @@ func resolveInternalAbsoluteURL(rawHref string, opts RenderOptions) (string, boo
 }
 
 func resolveRelativeReadcgi(href string, opts RenderOptions) (string, bool) {
+	u, err := url.Parse(href)
+	if err != nil || u.Scheme != "" || u.Host != "" {
+		return "", false
+	}
 	numStr, _, hasNum := readcgiPostNumber(href)
 	if !hasNum {
 		return "", false
@@ -116,10 +120,7 @@ func resolveRelativeReadcgi(href string, opts RenderOptions) (string, bool) {
 	if !opts.InternalLinks {
 		return "#res" + numStr, true
 	}
-	pathStr := href
-	if u, err := url.Parse(href); err == nil {
-		pathStr = u.Path
-	}
+	pathStr := u.Path
 	segments, idx, ok := readcgiSegments(pathStr)
 	if !ok {
 		return "", false
@@ -171,26 +172,37 @@ func buildInternalThreadHref(canonURL, postNum string, opts RenderOptions) strin
 	return target
 }
 
-func renderAnchor(href, inner string, opts RenderOptions) string {
-	href = html.UnescapeString(strings.TrimSpace(href))
+// resolveAnchorOpenTag は検証済み（HTML5 デコード済み）の href から、
+// 安全な開き <a> タグと外部画像リンク直後に出すサムネイル HTML を返す。
+// 危険なスキームや解決不能な相対リンクは ok=false を返す。
+func resolveAnchorOpenTag(rawHref string, opts RenderOptions) (openTag, thumbAfter string, ok bool) {
+	href := strings.TrimSpace(rawHref)
 	if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") {
 		if opts.InternalLinks {
-			if internalHref, ok := resolveInternalAbsoluteURL(href, opts); ok {
-				return `<a href="` + html.EscapeString(internalHref) + `">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
+			if internalHref, okInternal := resolveInternalAbsoluteURL(href, opts); okInternal {
+				return `<a href="` + html.EscapeString(internalHref) + `">`, "", true
 			}
-		} else if numStr, _, ok := readcgiPostNumber(href); ok {
-			return `<a href="#res` + numStr + `">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
+		} else if numStr, _, okPost := readcgiPostNumber(href); okPost {
+			return `<a href="#res` + numStr + `">`, "", true
 		}
-		// 入れ子 <a> を防ぐため内側テキストはプレーンエスケープにし、
-		// サムネイルは外側リンクの直後に1つだけ出す (WishList 13)。
-		link := `<a href="` + html.EscapeString(href) + `" rel="noopener noreferrer" target="_blank">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
+		openTag = `<a href="` + html.EscapeString(href) + `" rel="noopener noreferrer" target="_blank">`
 		if opts.Thumbs && IsImageURL(href) {
-			link += thumbHTML(href, opts.Mosaic)
+			thumbAfter = thumbHTML(href, opts.Mosaic)
 		}
-		return link
+		return openTag, thumbAfter, true
 	}
-	if internalHref, ok := resolveRelativeReadcgi(href, opts); ok {
-		return `<a href="` + html.EscapeString(internalHref) + `">` + html.EscapeString(html.UnescapeString(inner)) + `</a>`
+	if internalHref, okRel := resolveRelativeReadcgi(href, opts); okRel {
+		return `<a href="` + html.EscapeString(internalHref) + `">`, "", true
+	}
+	return "", "", false
+}
+
+func renderAnchor(href, inner string, opts RenderOptions) string {
+	decoded := html.UnescapeString(strings.TrimSpace(href))
+	if openTag, thumbAfter, ok := resolveAnchorOpenTag(decoded, opts); ok {
+		// 入れ子 <a> を防ぐため内側テキストはプレーンエスケープにし、
+		// サムネイルは外側リンクの直後に1つだけ出す。
+		return openTag + html.EscapeString(html.UnescapeString(inner)) + "</a>" + thumbAfter
 	}
 	return renderText(inner, opts)
 }

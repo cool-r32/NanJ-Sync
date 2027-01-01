@@ -25,7 +25,7 @@ func TestProductionComposePassesEnvFile(t *testing.T) {
 	// 接尾辞なし UPLIFT_* の列挙が残っていると env_file の値と
 	// 二重管理になる (environment が優先されて空で上書きする
 	// 事故のもと) ため、列挙はないはず。
-	for _, name := range []string{"UPLIFT_EMAIL:", "UPLIFT_PASSWORD:", "DONGURI_EMAIL:", "DONGURI_PASSWORD:", "DONGURI_ACORN:", "MONASYNC_USER:", "MONASYNC_PASSWORD:"} {
+	for _, name := range []string{"UPLIFT_EMAIL:", "UPLIFT_PASSWORD:", "DONGURI_EMAIL:", "DONGURI_PASSWORD:", "DONGURI_ACORN:", "MONASYNC_USER:", "MONASYNC_PASSWORD:", "MONASYNC_DB_KEY:", "MONASYNC_DB_KEY_FILE:"} {
 		if strings.Contains(body, name) {
 			t.Errorf("compose still enumerates %s in environment; env_file should carry it", name)
 		}

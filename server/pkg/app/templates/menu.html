@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>なんJ Sync — メニューから板を探すで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
   {{.FontStyle}}<!--__THEME_STYLE_HTML__-->
   <style>
     :root { color-scheme: light; --ink: #1d1a17; --muted: #6b6258; --line: rgba(77,57,36,0.16); --accent: #0f766e; --accent-strong: #115e59; }
@@ -39,6 +42,7 @@
     <nav class="links"><a href="/boards">← 板一覧やで</a></nav>
     <h1>メニューから板を探すで</h1>
     <div class="sub">bbsmenu の板一覧やで。板を選んだらスレ一覧が開いて、そのままお気に入りに追加できるで</div>
+    {{if .PublicMode}}<div class="sub">このサーバーからは machi.to と open2ch のスレは取れへんで</div>{{end}}
     {{range .Menus}}
     <h2 class="menu-src">{{.URL}}</h2>
     {{if .Failed}}

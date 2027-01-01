@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>なんJ Sync — 退会確認やで</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png">
+  <link rel="apple-touch-icon" href="/favicon-512.png">
+  <!--__THEME_STYLE_HTML__-->
+  <style>
+    * { box-sizing: border-box; }
+    .panel {
+      border: 1px solid var(--line);
+      padding: 18px;
+    }
+    .login-error {
+      margin: 0 0 12px;
+      color: var(--danger);
+      font-weight: 700;
+    }
+    .withdraw-list {
+      margin: 10px 0 0;
+      padding-left: 20px;
+      font-size: 0.92rem;
+      line-height: 1.6;
+    }
+    .withdraw-box {
+      margin: 12px 0 0;
+      padding: 12px;
+      border: 1px solid var(--line);
+      font-size: 0.92rem;
+      line-height: 1.6;
+    }
+    .withdraw-box h2 {
+      margin: 0;
+      font-size: 0.98rem;
+    }
+    /* 退会確定ボタンは theme.go の .delete-button（段階 L）に統一した。 */
+    .auth-links {
+      margin: 16px 0 0;
+      font-size: 0.92rem;
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <h1>なんJ Sync <span style="white-space: nowrap;">(´・ω・｀)</span></h1>
+    <section class="panel">
+      {{if .Done}}
+      <p><strong>退会できたで。</strong>ユーザー情報・お気に入り・既読位置・設定は消えたで。</p>
+      <p>退会前に記録された読み込み履歴・書き込み履歴（書き込み時の IP アドレス等の記録を含む）や同期ログは、不正利用対策のためサーバー側のログとして残しとるで。</p>
+      <p class="auth-links"><a href="/login">ログイン画面へ</a></p>
+      {{else if .Invalid}}
+      <p class="login-error" role="alert">{{.Error}}</p>
+      <p class="auth-links"><a href="/login">ログイン画面へ</a></p>
+      {{else}}
+      <p>対象ユーザー: <strong>{{.Username}}</strong></p>
+      <p>下のボタンを押したらセルフ退会が確定するで。この操作は取り消せへんで。</p>
+      <div class="withdraw-box">
+        <h2>消えるもの</h2>
+        <ul class="withdraw-list">
+          <li>アカウント情報（ユーザー名・メールアドレス・パスワード）</li>
+          <li>お気に入り・既読位置・ゴミ箱・フォルダ・設定・NG ルール・セッション</li>
+          <li>投稿用 Cookie ジャー・サムネイルキャッシュ</li>
+        </ul>
+      </div>
+      <div class="withdraw-box">
+        <h2>ログとして残るもの（消えへんで）</h2>
+        <ul class="withdraw-list">
+          <li>退会前の読み込み履歴・同期ログ</li>
+          <li>退会前の書き込み履歴（書き込み時の IP アドレス等の記録を含む）</li>
+          <li>同じユーザー名の再取得防止用の予約（メールアドレス等は保持せえへんで）</li>
+        </ul>
+      </div>
+      <form method="post" action="/withdraw/confirm" style="margin-top: 16px;">
+        <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+        <input type="hidden" name="token" value="{{.Token}}">
+        <button type="submit" class="delete-button">ほんまに退会するで</button>
+      </form>
+      <p class="auth-links">
+        <a href="/settings">やめて設定に戻るで</a>
+        <a href="/login">ログイン画面へ</a>
+      </p>
+      {{end}}
+    </section>
+  </main>
+</body>
+</html>

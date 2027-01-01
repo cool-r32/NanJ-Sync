@@ -86,13 +86,17 @@ type Confirmation struct {
 
 // Result は Post または Confirm の結果である。
 type Result struct {
-	Kind         Kind
-	ThreadURL    string
-	Message      string
-	Detail       string
-	PostedBody   string
-	Subject      string
-	Confirmation *Confirmation
+	Kind          Kind
+	ThreadURL     string
+	BoardURL      string // 新規スレ立て時の元板 URL（確認中継経由でも保持する）
+	Message       string
+	Detail        string
+	PostedName    string
+	PostedMail    string
+	PostedBody    string
+	DefaultAction string
+	Subject       string
+	Confirmation  *Confirmation
 }
 
 func postedBody(fields []formField) string {
@@ -157,6 +161,14 @@ type PostOptions struct {
 	// それを提示する。したらば投稿はこのオプションを
 	// 無視する。どんぐりはもともとそちらには適用されないためである。
 	NoDonguri bool
+	// StrictCredentials は解禁された一般 DB ユーザー向けの一時資格情報中継モード。
+	// true のとき永続 jar と環境変数資格情報を使わず、ログイン失敗時はエラー停止する。
+	// DefaultAction は投稿成功後に適用する名前・メール既定値の保存指示文字列。
+	// pkg/post 自身は内容を解釈せず、確認画面中継（pendingPost → Result）をまたいで引き継ぐ。
+	DefaultAction     string
+	StrictCredentials bool
+	EphemeralUplift   *UpliftConfig
+	EphemeralDonguri  *DonguriConfig
 }
 
 func (s *Service) Post(ctx context.Context, threadURL, name, mail, message string) (*Result, error) {
@@ -169,7 +181,7 @@ func (s *Service) PostWithOptions(ctx context.Context, threadURL, name, mail, me
 	// 板 ID が 5ch 形式チェックを通ってしまう可能性があり、
 	// ずれたパスから導出された誤った bbs.cgi へ投稿されてしまう。
 	if loc, ok := dat.ParseShitarabaURL(threadURL); ok {
-		return s.postJBBS(ctx, threadURL, loc, name, mail, message)
+		return s.postJBBS(ctx, threadURL, loc, name, mail, message, opts.DefaultAction)
 	}
 	if !SupportedThreadURL(threadURL) {
 		return nil, fmt.Errorf("thread URL %q is not a board form this module can post to", threadURL)
@@ -194,7 +206,8 @@ func (s *Service) PostWithOptions(ctx context.Context, threadURL, name, mail, me
 		{Name: "bbs", Value: loc.Board},
 		{Name: "time", Value: strconv.FormatInt(time.Now().Unix(), 10)},
 	}
-	return s.submit(ctx, threadURL, bbsURL, threadURL, fields, opts.NoUplift, opts.NoDonguri)
+	meta := submittedMeta{name: name, mail: mail, defaultAction: opts.DefaultAction}
+	return s.doSubmitWithState(ctx, threadURL, bbsURL, threadURL, fields, opts, nil, ephemeralState{}, meta, false)
 }
 
 func (s *Service) Confirm(ctx context.Context, token string) (*Result, error) {
@@ -219,8 +232,14 @@ func (s *Service) confirm(ctx context.Context, token string, expectNewThread *bo
 			Message: "確認画面の期限が切れとるか、もう送ってもうたやつや。すまんけど、もう一回書き直してや",
 		}, nil
 	}
+	eph := ephemeralState{
+		active: pending.ephemeral,
+		sid:    pending.ephemeralSID,
+		acorn:  pending.ephemeralAcorn,
+		jar:    pending.ephemeralJar,
+	}
 	if pending.jbbs {
-		return s.submitJBBS(ctx, pending.threadURL, pending.action, pending.action, pending.fields)
+		return s.submitJBBSWithState(ctx, pending.threadURL, pending.action, pending.action, pending.fields, eph, pending.meta)
 	}
 	// 新規スレ立ての確認 (WishList 16): 再送信も新規スレとして
 	// 分類し、成功時は新しいスレの URL を抽出する。抽出できなければ
@@ -231,12 +250,14 @@ func (s *Service) confirm(ctx context.Context, token string, expectNewThread *bo
 			nt = &newThreadInfo{boardURL: pending.threadURL, board: loc.Board, subject: pending.subject}
 		}
 	}
-	result, err := s.doSubmit(ctx, pending.threadURL, pending.action, pending.action, pending.fields, pending.noUplift, pending.noDonguri, nt)
+	result, err := s.doSubmitWithState(ctx, pending.threadURL, pending.action, pending.action, pending.fields,
+		PostOptions{NoUplift: pending.noUplift, NoDonguri: pending.noDonguri}, nt, eph, pending.meta, true)
 	if err != nil {
 		return nil, err
 	}
 	if nt != nil {
-		result = s.resolveNewThreadResult(ctx, nt, result)
+		result = s.resolveNewThreadResult(ctx, nt, result, eph.jar)
+		applySubmittedMeta(result, pending.meta)
 	}
 	return result, nil
 }
@@ -265,13 +286,13 @@ func (s *Service) doFormPost(ctx context.Context, client *http.Client, target, r
 	return resp, raw, nil
 }
 
-func (s *Service) getBoundedPage(ctx context.Context, target, label string) ([]byte, error) {
+func (s *Service) getBoundedPageWithJar(ctx context.Context, jar http.CookieJar, target, label string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build %s request: %w", label, err)
 	}
 	req.Header.Set("User-Agent", s.userAgent())
-	resp, err := s.httpClient().Do(req)
+	resp, err := s.httpClientForJar(jar, target, "", "").Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch %s: %w", label, err)
 	}
@@ -290,28 +311,62 @@ func (s *Service) getBoundedPage(ctx context.Context, target, label string) ([]b
 }
 
 func (s *Service) submit(ctx context.Context, threadURL, target, referer string, fields []formField, noUplift, noDonguri bool) (*Result, error) {
-	return s.doSubmit(ctx, threadURL, target, referer, fields, noUplift, noDonguri, nil)
+	return s.submitWithOptions(ctx, threadURL, target, referer, fields, PostOptions{NoUplift: noUplift, NoDonguri: noDonguri})
+}
+
+func (s *Service) submitWithOptions(ctx context.Context, threadURL, target, referer string, fields []formField, opts PostOptions) (*Result, error) {
+	return s.doSubmitWithState(ctx, threadURL, target, referer, fields, opts, nil, ephemeralState{}, submittedMeta{defaultAction: opts.DefaultAction}, false)
 }
 
 func (s *Service) doSubmit(ctx context.Context, threadURL, target, referer string, fields []formField, noUplift, noDonguri bool, nt *newThreadInfo) (*Result, error) {
+	return s.doSubmitWithState(ctx, threadURL, target, referer, fields, PostOptions{NoUplift: noUplift, NoDonguri: noDonguri}, nt, ephemeralState{}, submittedMeta{}, false)
+}
+
+func (s *Service) doSubmitWithState(ctx context.Context, threadURL, target, referer string, fields []formField, opts PostOptions, nt *newThreadInfo, eph ephemeralState, meta submittedMeta, fromConfirm bool) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 
-	sid := s.upliftSID(ctx, target, !noUplift)
-	donguriAcorn := s.donguriAcorn(ctx, target, !noDonguri)
+	var sid, donguriAcorn string
+	if eph.active || s.ephemeral || opts.StrictCredentials {
+		eph.active = true
+		if eph.jar == nil {
+			eph.jar = newEphemeralJar()
+		}
+		if fromConfirm {
+			sid = eph.sid
+			donguriAcorn = eph.acorn
+		} else {
+			var errMsg string
+			sid, donguriAcorn, errMsg = s.resolveEphemeralCredentials(ctx, target, opts)
+			if errMsg != "" {
+				res := &Result{Kind: KindError, ThreadURL: threadURL, Message: errMsg}
+				applySubmittedMeta(res, meta)
+				return res, nil
+			}
+			eph.sid = sid
+			eph.acorn = donguriAcorn
+		}
+	} else {
+		sid = s.upliftSID(ctx, target, !opts.NoUplift)
+		donguriAcorn = s.donguriAcorn(ctx, target, !opts.NoDonguri)
+	}
 
 	body, err := encodeForm(fields)
 	if err != nil {
 		return nil, fmt.Errorf("encode post form: %w", err)
 	}
-	resp, raw, err := s.doFormPost(ctx, s.httpClientFor(target, sid, donguriAcorn), target, referer, body, "bbs.cgi")
+	resp, raw, err := s.doFormPost(ctx, s.httpClientForJar(eph.jar, target, sid, donguriAcorn), target, referer, body, "bbs.cgi")
 	if err != nil {
 		return nil, err
 	}
 	page := dat.DecodeSJIS(raw)
-	staleTicket := s.scrubRejectedTicket(target, resp)
-	result := s.classify(threadURL, target, resp, page, noUplift, noDonguri, nt)
+	staleTicket := false
+	if !eph.active {
+		staleTicket = s.scrubRejectedTicket(target, resp)
+	}
+	result := s.classifyWithMeta(threadURL, target, resp, page, opts.NoUplift, opts.NoDonguri, nt, eph, meta)
 	result.PostedBody = postedBody(fields)
+	applySubmittedMeta(result, meta)
 	if staleTicket && result.Kind == KindError {
 		result.Message = "5ch 側に古いセッション（MonaTicket）を拒否されたわ。セッションは捨てたから、もう一回書き込んでや"
 	}
@@ -320,8 +375,10 @@ func (s *Service) doSubmit(ctx context.Context, threadURL, target, referer strin
 	}
 	if result.Kind == KindError && donguriBroken(page) {
 		if donguriAcorn != "" {
-			s.donguri.invalidate(donguriAcorn)
-		} else {
+			if s.donguri != nil {
+				s.donguri.invalidate(donguriAcorn)
+			}
+		} else if !eph.active {
 			s.scrubBrokenAcorn(target)
 		}
 	}
@@ -372,7 +429,11 @@ func (s *Service) scrubRejectedTicket(target string, resp *http.Response) bool {
 	return true
 }
 
-func (s *Service) classify(threadURL, target string, resp *http.Response, page string, noUplift, noDonguri bool, nt *newThreadInfo) *Result {
+func (s *Service) classify(threadURL, target string, resp *http.Response, page string, noUplift, noDonguri bool, nt *newThreadInfo, eph ephemeralState) *Result {
+	return s.classifyWithMeta(threadURL, target, resp, page, noUplift, noDonguri, nt, eph, submittedMeta{})
+}
+
+func (s *Service) classifyWithMeta(threadURL, target string, resp *http.Response, page string, noUplift, noDonguri bool, nt *newThreadInfo, eph ephemeralState, meta submittedMeta) *Result {
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		// リダイレクトが無効であるため、3xx は bbs.cgi が投稿者を先へ送っていることを意味する。
 		// 成功した投稿の後にスレッドへ送るのが既知の挙動である。新規スレ立ての場合は
@@ -414,7 +475,7 @@ func (s *Service) classify(threadURL, target string, resp *http.Response, page s
 		return &Result{Kind: KindError, ThreadURL: threadURL, Message: "スレ立てには UPLIFT 会員登録が要るみたいや。UPLIFT にチェックを入れて（会員設定済みなら）もう一回やってや"}
 	}
 	if confirmation, ok := extractConfirmation(page, target); ok {
-		return s.buildConfirmationResult(threadURL, confirmation, false, noUplift, noDonguri, nt, "5ch の書き込み確認画面が出たで。内容を見て、ボタンを押してや")
+		return s.buildConfirmationResultWithMeta(threadURL, confirmation, false, noUplift, noDonguri, nt, eph, meta, "5ch の書き込み確認画面が出たで。内容を見て、ボタンを押してや")
 	}
 	if strings.Contains(page, "書きこみました") {
 		threadURL := threadURL
@@ -441,11 +502,37 @@ func pageHasErrorTitle(page string) bool {
 		strings.Contains(strings.ToUpper(match[1]), "ERROR")
 }
 
+func errorMarkerIndex(text string) int {
+	asciiIdx := strings.Index(text, "ERROR")
+	fullIdx := strings.Index(text, "ＥＲＲＯＲ")
+	switch {
+	case asciiIdx < 0:
+		return fullIdx
+	case fullIdx < 0:
+		return asciiIdx
+	case asciiIdx < fullIdx:
+		return asciiIdx
+	default:
+		return fullIdx
+	}
+}
+
+func errorDetailExcerpt(full, body string, max int) string {
+	src := full
+	if body != "" {
+		src = body
+	}
+	if idx := errorMarkerIndex(src); idx >= 0 {
+		src = src[idx:]
+	}
+	return excerptRunes(src, max)
+}
+
 // classifyError は bbs.cgi エラーページを WebUI の言葉で名付け、5ch 自身のテキストを detail として残す。分類は
 // 必然的にキーワードベースである（bbs.cgi の応答は散文 HTML であるため）。既知のパターンに一致しないものは、推測せず汎用エラーとしてそのまま表示する。リトライが規制を深める恐れがあるため、自動リトライは行わない。
 func classifyError(page string) (message, detail string) {
-	text := visibleText(page)
-	detail = excerptRunes(text, 300)
+	text, bodyText := extractVisibleTexts(page)
+	detail = errorDetailExcerpt(text, bodyText, 300)
 	switch {
 	case !strings.Contains(text, "ERROR") && !strings.Contains(text, "ＥＲＲＯＲ"):
 		return "5ch 側が変な応答返してきたわ草", detail

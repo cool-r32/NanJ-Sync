@@ -31,6 +31,9 @@ type signupPageData struct {
 	Email     string
 	Error     string
 	CSRFToken string
+	Full      bool
+	Agreed    bool
+	TermsText string
 }
 
 type signupVerifyPageData struct {
@@ -68,9 +71,28 @@ var rawFeatureDisabledPageTmpl string
 var (
 	signupPageTmpl          = template.Must(template.New("signup-page").Parse(buildAuthFlowTemplate(rawSignupPageTmpl)))
 	signupVerifyPageTmpl    = template.Must(template.New("signup-verify-page").Parse(buildAuthFlowTemplate(rawSignupVerifyPageTmpl)))
-	signupPasswordPageTmpl  = template.Must(template.New("signup-password-page").Parse(buildAuthFlowTemplate(rawSignupPasswordPageTmpl)))
+	signupPasswordPageTmpl  = buildAuthFlowWithMeterTemplate(rawSignupPasswordPageTmpl)
 	featureDisabledPageTmpl = template.Must(template.New("feature-disabled-page").Parse(buildAuthFlowTemplate(rawFeatureDisabledPageTmpl)))
 )
+
+func (s *Server) isEnvCollision(username string) bool {
+	_, collides := s.cfg.CollidesWithEnvAccount(username)
+	return collides
+}
+
+func (s *Server) isSignupFull(r *http.Request) (bool, error) {
+	count, err := s.store.CountRegisteredUsers(r.Context(), s.isEnvCollision)
+	if err != nil {
+		return false, err
+	}
+	return count >= store.MaxRegisteredUsers, nil
+}
+
+func (s *Server) renderSignupFull(w http.ResponseWriter, status int) {
+	renderHTML(w, status, true, signupPageTmpl, signupPageData{
+		Full: true,
+	}, "サインアップ満員画面描けんかったわ")
+}
 
 func buildAuthFlowTemplate(raw string) string {
 	tmpl := normalizeLF(raw)
@@ -123,12 +145,25 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
+		full, err := s.isSignupFull(r)
+		if err != nil {
+			log.Printf("サインアップ人数確認でエラーや: %v", err)
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		if full {
+			s.renderSignupFull(w, http.StatusOK)
+			return
+		}
 		token, ok := s.ensureCSRFTokenOrError(w, r)
 		if !ok {
 			return
 		}
+		agreed := r.URL.Query().Get("agreed") == "1"
 		renderHTML(w, http.StatusOK, true, signupPageTmpl, signupPageData{
 			CSRFToken: token,
+			Agreed:    agreed,
+			TermsText: signupTermsText,
 		}, "サインアップ画面描けんかったわ")
 
 	case http.MethodPost:
@@ -136,10 +171,20 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}
-		ip := clientIPKey(r.RemoteAddr)
+		ip := s.clientIPKey(r)
 		if s.authRateLimited(ip) {
 			w.Header().Set("Retry-After", "60")
 			http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+			return
+		}
+		full, ferr := s.isSignupFull(r)
+		if ferr != nil {
+			log.Printf("サインアップ人数確認でエラーや: %v", ferr)
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		if full {
+			s.renderSignupFull(w, http.StatusConflict)
 			return
 		}
 		// 発行系 POST は成功・失敗を問わず IP レート制限へカウントする（決定）。
@@ -147,6 +192,15 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 
 		token, ok := s.ensureCSRFTokenOrError(w, r)
 		if !ok {
+			return
+		}
+		if r.FormValue("agreed_terms") != "1" {
+			renderHTML(w, http.StatusBadRequest, true, signupPageTmpl, signupPageData{
+				Error:     errMsgTermsRequired,
+				CSRFToken: token,
+				Agreed:    false,
+				TermsText: signupTermsText,
+			}, "サインアップ画面描けんかったわ")
 			return
 		}
 		username := strings.TrimSpace(r.FormValue("username"))
@@ -157,6 +211,8 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 				Email:     strings.TrimSpace(rawEmail),
 				Error:     msg,
 				CSRFToken: token,
+				Agreed:    true,
+				TermsText: signupTermsText,
 			}, "サインアップ画面描けんかったわ")
 		}
 
@@ -164,7 +220,8 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, store.ErrInvalidUsername) ||
 				errors.Is(err, errUsernameReserved) ||
 				errors.Is(err, store.ErrUserExists) ||
-				errors.Is(err, store.ErrUsernameCollision) {
+				errors.Is(err, store.ErrUsernameCollision) ||
+				errors.Is(err, store.ErrUsernameWithdrawn) {
 				renderErr(http.StatusBadRequest, errMsgUsernameUnavailable)
 				return
 			}
@@ -225,7 +282,7 @@ func (s *Server) handleSignupVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := clientIPKey(r.RemoteAddr)
+	ip := s.clientIPKey(r)
 	switch r.Method {
 	case http.MethodGet:
 		token, ok := s.ensureCSRFTokenOrError(w, r)
@@ -345,7 +402,7 @@ func (s *Server) handleSignupPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := clientIPKey(r.RemoteAddr)
+	ip := s.clientIPKey(r)
 	username := strings.TrimSpace(r.FormValue("username"))
 	email := strings.TrimSpace(r.FormValue("email"))
 	password := r.FormValue("password")
@@ -380,15 +437,29 @@ func (s *Server) handleSignupPassword(w http.ResponseWriter, r *http.Request) {
 		renderErr(http.StatusBadRequest, errMsgPasswordMismatch)
 		return
 	}
+	if msg, ok := validateStrongPassword(verified.Username, verified.Email, password); !ok {
+		renderErr(http.StatusBadRequest, msg)
+		return
+	}
 
 	s.userAdminMu.Lock()
 	defer s.userAdminMu.Unlock()
+
+	if full, ferr := s.isSignupFull(r); ferr != nil {
+		log.Printf("サインアップ完了時の人数確認でエラーや: %v", ferr)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	} else if full {
+		s.renderSignupFull(w, http.StatusConflict)
+		return
+	}
 
 	if cerr := s.checkUsernameAvailable(r.Context(), verified.Username); cerr != nil {
 		if errors.Is(cerr, store.ErrInvalidUsername) ||
 			errors.Is(cerr, errUsernameReserved) ||
 			errors.Is(cerr, store.ErrUserExists) ||
-			errors.Is(cerr, store.ErrUsernameCollision) {
+			errors.Is(cerr, store.ErrUsernameCollision) ||
+			errors.Is(cerr, store.ErrUsernameWithdrawn) {
 			renderErr(http.StatusBadRequest, errMsgUsernameUnavailable)
 			return
 		}
@@ -410,13 +481,18 @@ func (s *Server) handleSignupPassword(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.store.CompleteSignup(r.Context(), verified.ID, verified.Username, password, verified.Email, ip); err != nil {
+	if err := s.store.CompleteSignupWithLimit(r.Context(), verified.ID, verified.Username, password, verified.Email, ip, store.MaxRegisteredUsers, s.isEnvCollision); err != nil {
 		if errors.Is(err, store.ErrCodeExpired) {
 			w.Header().Set("Cache-Control", "no-store")
 			http.Redirect(w, r, "/signup/verify", http.StatusSeeOther)
 			return
 		}
-		if errors.Is(err, store.ErrUserExists) || errors.Is(err, store.ErrUsernameCollision) || errors.Is(err, store.ErrInvalidUsername) {
+		if errors.Is(err, store.ErrUserLimitReached) {
+			s.renderSignupFull(w, http.StatusConflict)
+			return
+		}
+		if errors.Is(err, store.ErrUserExists) || errors.Is(err, store.ErrUsernameCollision) ||
+			errors.Is(err, store.ErrUsernameWithdrawn) || errors.Is(err, store.ErrInvalidUsername) {
 			renderErr(http.StatusBadRequest, errMsgUsernameUnavailable)
 			return
 		}

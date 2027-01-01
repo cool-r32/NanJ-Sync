@@ -52,11 +52,11 @@
     .thread-toolbar { position: sticky; top: var(--app-header-height, calc(1.0625rem + 23px)); z-index: 5; background: var(--bar-bg, var(--panel, #fffbf5)); border-bottom: 1px solid var(--line); padding: 6px 8px; margin-bottom: 10px; }
     .thread-toolbar-title { font-size: 0.9rem; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 0 6px; }
     .search-bar { display: flex; gap: 8px; align-items: center; margin: 0; }
-    .search-bar input[type="search"] { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper, #fff); color: inherit; }
-    .search-bar button { border: 1px solid var(--line); padding: 8px 10px; font: inherit; background: var(--paper, #fff); color: var(--accent); font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .search-bar input[type="search"] { flex: 1; min-width: 0; font: inherit; line-height: 1.5; min-height: calc(1.5em + 18px); padding: 8px 10px; border-radius: 0; border: 1px solid var(--line); background: var(--input-bg); color: var(--ink); }
+    .search-bar button { border: 1px solid var(--line); padding: 8px 10px; font: inherit; line-height: 1.5; min-height: calc(1.5em + 18px); background: var(--input-bg); color: var(--accent); font-weight: 700; cursor: pointer; white-space: nowrap; }
     .search-count { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
     .summarize-bar { display: flex; gap: 8px; align-items: center; margin: 6px 0 0; flex-wrap: wrap; }
-    .summarize-bar button { border: 1px solid var(--line); padding: 6px 12px; font: inherit; font-weight: 700; background: var(--input-bg); color: var(--ink); cursor: pointer; }
+    .summarize-bar button { border: 1px solid var(--line); padding: 6px 12px; font: inherit; line-height: 1.5; min-height: calc(1.5em + 14px); font-weight: 700; background: var(--input-bg); color: var(--ink); cursor: pointer; }
     .summarize-bar button:disabled { opacity: 0.6; cursor: default; }
     .summarize-panel { border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 10px 12px; margin: 0 0 12px; background: var(--panel); scroll-margin-top: calc(var(--app-header-height, 40px) + var(--toolbar-height, 0px) + 8px); }
     .summarize-panel[hidden] { display: none; }
@@ -95,9 +95,8 @@
     .reply-popup .ng-btn { color: var(--accent); font-weight: 700; text-decoration: none; padding: 6px 10px; border-radius: 0; background: rgba(15, 118, 110, 0.08); }
     .reply-popup .ng-btn:active { background: rgba(15, 118, 110, 0.16); }
     .reply-popup .ng-btn[hidden] { display: none; }
-    /* アンカー先ポップアップ: 返信ポップアップと同じ画面下部
-       （フロートバーの上）固定パネルや */
-    .anchor-popup { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 20; display: flex; flex-direction: column; gap: 8px; background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 0; padding: 10px 12px; font-size: 0.92rem; width: min(640px, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: min(55vh, 420px); }
+    /* アンカー先ポップアップ: クリックした >>N アンカーの隣に文書座標（absolute）で配置し、スクロールに追従させる。JS 有効時はクラシック縦スクロールバー幅を除いた clientWidth 基準で max-width を上書きする。 */
+    .anchor-popup { position: absolute; top: 0; left: 0; z-index: 20; display: flex; flex-direction: column; gap: 8px; background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 0; padding: 10px 12px; font-size: 0.92rem; width: min(640px, calc(100vw - 16px)); max-width: calc(100vw - 16px); max-height: min(55vh, 420px); }
     .anchor-popup[hidden] { display: none; }
     .anchor-popup-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-bottom: 1px dashed var(--line); padding-bottom: 6px; }
     .anchor-popup-title { font-weight: 700; color: var(--ink); }
@@ -125,6 +124,10 @@
     .post-head a.name-link:active, .post-head a.trip-link:active, .post-head a.filter-link:active { background: rgba(15, 118, 110, 0.16); }
     .post-body { line-height: 1.65; word-break: break-word; overflow-wrap: anywhere; }
     .post-body a { color: #1d4ed8; }
+    .post-body hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+    .post-body mark.bbs-mark { background: var(--panel-light); color: var(--ink); border: 1px solid var(--line); padding: 0 3px; }
+    .post-body mark.bbs-mark mark { background: #fde047; color: #1d1a17; border: 0; padding: 0; }
+    .post-body mark.bbs-mark mark.current { background: #f97316; color: #fff; }
     /* 画像サムネイルや (WishList 13): 固定枠の中に原寸中継の
        画像を CSS で縮小して入れる。枠の高さが固定やから、
        画像が読み込まれてもレイアウトがずれてツリー表示の

@@ -565,7 +565,7 @@ func TestSessionRevokedByAdminActionsAndDemotionImmediate(t *testing.T) {
 	}
 
 	// パスワード変更で alice の既存セッションが即座に無効化されること。
-	if rec := postAdmin(url.Values{"action": {"password"}, "username": {"alice"}, "password": {"alice-new"}}); rec.Code != http.StatusSeeOther {
+	if rec := postAdmin(url.Values{"action": {"password"}, "username": {"alice"}, "password": {"A9#mP2$vL7@q"}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("password change = %d, want 303", rec.Code)
 	}
 	req := httptest.NewRequest(http.MethodGet, "http://example.local/", nil)

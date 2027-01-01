@@ -96,14 +96,11 @@ func darkThemeRules(sel string) string {
 	var b strings.Builder
 	// パレット変数の差し替え (決まったダーク配色) と、
 	// ベースが使う新しい変数 (試作の値を写す)。
-	b.WriteString(sel + " { color-scheme: dark; --ink: #ede6da; --muted: #a89d8d; --line: rgba(237, 230, 218, 0.18); --accent: #14b8a6; --accent-strong: #2dd4bf; --paper: rgba(42, 36, 31, 0.92); --shadow: 0 24px 60px rgba(0, 0, 0, 0.45); --danger: #fca5a5; --danger-bg: rgba(252, 165, 165, 0.12); --input-bg: #2a241f; --bar-bg: #2a241f; --bar-active: rgba(45, 212, 191, 0.16); --bar-pressed: rgba(45, 212, 191, 0.16); --page-bg: radial-gradient(circle at top left, rgba(20, 184, 166, 0.20), transparent 26%), linear-gradient(160deg, #1c1815 0%, #2a241f 52%, #1c1815 100%); --page: #1c1815; --panel: #2a241f; --panel-light: #453b32; --on-accent: #1c1815; --visited: #a89d8d; --card-bg: #1c1815; --card-unread-bg: #322c27; --h1-size: clamp(1.5rem, 4vw, 2rem); --font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Hiragino Sans\", \"Hiragino Kaku Gothic ProN\", \"Yu Gothic UI\", \"Yu Gothic\", \"Noto Sans JP\", \"Noto Sans CJK JP\", Roboto, sans-serif; }\n")
+	b.WriteString(sel + " { color-scheme: dark; --ink: #ede6da; --muted: #a89d8d; --line: rgba(237, 230, 218, 0.18); --accent: #14b8a6; --accent-strong: #2dd4bf; --paper: rgba(42, 36, 31, 0.92); --shadow: 0 24px 60px rgba(0, 0, 0, 0.45); --danger: #fca5a5; --danger-bg: rgba(252, 165, 165, 0.12); --restore-bg: rgba(45, 212, 191, 0.12); --input-bg: #2a241f; --bar-bg: #2a241f; --bar-active: rgba(45, 212, 191, 0.16); --bar-pressed: rgba(45, 212, 191, 0.16); --page-bg: radial-gradient(circle at top left, rgba(20, 184, 166, 0.20), transparent 26%), linear-gradient(160deg, #1c1815 0%, #2a241f 52%, #1c1815 100%); --page: #1c1815; --panel: #2a241f; --panel-light: #453b32; --on-accent: #1c1815; --visited: #a89d8d; --card-bg: #1c1815; --card-unread-bg: #322c27; --h1-size: clamp(1.5rem, 4vw, 2rem); --font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Hiragino Sans\", \"Hiragino Kaku Gothic ProN\", \"Yu Gothic UI\", \"Yu Gothic\", \"Noto Sans JP\", \"Noto Sans CJK JP\", Roboto, sans-serif; }\n")
 	// 新しいレスのハイライト (黄色系の tint) は、ベースが角だけ
 	// 丸め直すため色はここに残す。
 	b.WriteString(sel + " article.post.new { background: rgba(250, 204, 21, 0.12); border-color: rgba(250, 204, 21, 0.4); }\n")
-	// 「戻すで」ボタンはティール tint のまま。button.sub は
-	// ベースの B' 規則 (入力欄色の地) に統一したためここには
-	// 入れない (§2.2.3・§2.6.1)。
-	b.WriteString(sel + " button.restore { background: rgba(45, 212, 191, 0.12); }\n")
+	// 「戻すで」ボタンの地色は --restore-bg でベース規則に統合済み。
 	// 主操作の濃色文字はベースの B 規則が --on-accent で決める
 	// ようになったため、ダーク固有の列挙規則と .save-button の
 	// 背景・hover は削除した (§2.2.2・§2.6.1)。塗りつぶしでない
@@ -123,7 +120,7 @@ func darkThemeRules(sel string) string {
 func haiThemeRules(sel string) string {
 	var b strings.Builder
 	// パレット変数の差し替え (2005年の8色だけ。試作の値を写す)。
-	b.WriteString(sel + " { color-scheme: light; --ink: #000000; --muted: #000000; --line: #808080; --accent: #FF9900; --accent-strong: #FFFFFF; --paper: #999999; --shadow: none; --danger: #8f1d12; --danger-bg: #f5c6c0; --input-bg: #888888; --bar-bg: #999999; --bar-active: #FF9900; --bar-pressed: #FF9900; --page-bg: #808080; --page: #808080; --panel: #999999; --panel-light: #C0C0C0; --on-accent: #000000; --visited: #995522; --card-bg: #666666; --card-unread-bg: #a3a3a3; --h1-size: 2em; --font-family: \"Tahoma\", \"MS UI Gothic\", sans-serif; }\n")
+	b.WriteString(sel + " { color-scheme: light; --ink: #000000; --muted: #000000; --line: #808080; --accent: #FF9900; --accent-strong: #FFFFFF; --paper: #999999; --shadow: none; --danger: #8f1d12; --danger-bg: #f5c6c0; --restore-bg: var(--panel-light); --input-bg: #888888; --bar-bg: #999999; --bar-active: #FF9900; --bar-pressed: #FF9900; --page-bg: #808080; --page: #808080; --panel: #999999; --panel-light: #C0C0C0; --on-accent: #000000; --visited: #995522; --card-bg: #666666; --card-unread-bg: #a3a3a3; --h1-size: 2em; --font-family: \"Tahoma\", \"MS UI Gothic\", sans-serif; }\n")
 	// 主操作の色はベースの B 規則が --on-accent (灰では #000000)
 	// で決めるようになったため、灰の .save-button 上書きと
 	// 列挙規則は削除した (§2.2.2・§2.6.1)。灰の保存ボタンは
@@ -145,11 +142,7 @@ func haiThemeRules(sel string) string {
 	// 同じ押下フィードバックのため同じオレンジにする
 	// （統一性レビュー F3：ページ CSS のティールが漏れていた）。
 	b.WriteString(sel + " .post-head a.name-link:active, " + sel + " .post-head a.trip-link:active, " + sel + " .post-head a.filter-link:active { background: rgba(255, 153, 0, 0.16); }\n")
-	// 「戻すで」（B'''）の地は灰パレットのグレーにする
-	// （統一性レビュー F2：灰テーマはグレー系だけという原則で、
-	// ページ CSS のティール tint がそのまま出ていた）。
-	// light/dark の B''' はティール tint のまま変えない。
-	b.WriteString(sel + " button.restore { background: var(--panel-light); }\n")
+	// 「戻すで」（B'''）の地色は --restore-bg（灰では --panel-light）でベース規則に統合済み。
 	// 返信ポップアップのリンクと NG ボタンは灰色地に黒文字。
 	// 角はベースが 0 にする。
 	b.WriteString(sel + " .reply-popup a, " + sel + " .reply-popup .ng-btn { color: #000000; background: #888888; }\n")
@@ -223,7 +216,7 @@ func baseThemeRules() string {
 	// 入力欄・セレクト・テキストエリアは 2005 年の入力欄の扱い
 	// (角なし・テーマの入力欄色・罫・本文色)。ラジオとチェック
 	// ボックスはここに入れない (UA 既定の形のまま)。
-	b.WriteString(baseSel("input[type=\"text\"]", "input[type=\"password\"]", "input[type=\"url\"]", "input[type=\"search\"]", "select", "textarea") + " { background: var(--input-bg); border: 1px solid var(--line); color: var(--ink); border-radius: 0; }\n")
+	b.WriteString(baseSel("input[type=\"text\"]", "input[type=\"password\"]", "input[type=\"url\"]", "input[type=\"search\"]", "input[type=\"email\"]", "input[type=\"number\"]", "select", "textarea") + " { background: var(--input-bg); border: 1px solid var(--line); color: var(--ink); border-radius: 0; }\n")
 	// フォントサイズのスライダーも 2005 年の入力欄の言葉遣い：
 	// 角なし・灰色系のバーに、本文色の四角いツマミ。
 	// ブラウザ既定の青くて丸い見た目は appearance: none で消す。
@@ -290,8 +283,8 @@ func baseThemeRules() string {
 	// B／B'／B'' の役割規則側で明示して全ボタンを rem 連動に
 	// 統一する。font-weight 等の個別指定は font より後に置く
 	// （shorthand が後勝ちで太さを消してしまうため）。
-	bTargets := []string{".save-button", "button.add", "form.post button", "form.confirm button", "form.stack button", "table.users button:not(.danger):not(.sub)"}
-	b.WriteString(baseSel(bTargets...) + " { font: inherit; background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); border-radius: 0; padding: 10px 18px; font-weight: 700; cursor: pointer; }\n")
+	bTargets := []string{".save-button", "button.add", "form.post button", "form.confirm button", "form.stack button", "table.users button:not(.delete-button):not(.sub)"}
+	b.WriteString(baseSel(bTargets...) + " { font: inherit; background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); border-radius: 0; padding: 10px 18px; font-weight: 700; cursor: pointer; line-height: 1.5; min-height: calc(1.5em + 22px); }\n")
 	// B の hover はテーマ別に分ける：ライト／ダーク／auto は
 	// --accent-strong、灰だけ --accent。灰の --accent-strong は
 	// #FFFFFF で、共通にすると灰の主操作の hover 地が白になってしまう。
@@ -327,31 +320,36 @@ func baseThemeRules() string {
 	// DAT落ちバッジは .arr の扱い。
 	b.WriteString(baseSel(".archived-badge") + " { background: var(--panel-light); border-color: var(--line); color: var(--ink); border-radius: 0; }\n")
 	// フォルダ操作と削除ボタンも 2005 年の input の扱い。
-	b.WriteString(baseSel(".folder-delete-button") + " { background: var(--input-bg); color: var(--ink); border-radius: 0; font-size: 1rem; }\n")
+	// .folder-delete-button は段階 S に揃え、font: inherit で文字サイズ競合を解消する。
+	b.WriteString(baseSel(".folder-delete-button") + " { font: inherit; background: var(--input-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 0; padding: 6px 12px; font-weight: 700; cursor: pointer; line-height: 1.5; min-height: calc(1.5em + 14px); }\n")
 	b.WriteString(baseSel(".folder-form button") + " { background: var(--input-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 0; }\n")
 	// B': ユーザー管理の button.sub (補助操作) は入力欄色の地・
-	// 本文色・罫 (§2.2.3)。
-	// 意味づけの定義（統一性レビュー F8）：表の行内ボタンは
-	// 「その行の対象への補助操作」のため B' に置き、B はページの
-	// 主操作（ユーザー管理なら「追加するで」）だけに使う。
-	// 行内ボタンを B に寄せないのは意図的な格の区別。
-	b.WriteString(baseSel("button.sub") + " { font: inherit; background: var(--input-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 0; font-weight: 700; }\n")
-	// B'': 破壊的操作は危険 tint 地・危険文字 (§2.2.4)。
-	// padding は 10px 14px が基準で、ページ側の同役割ボタン
-	// （ゴミ箱の button.purge、ユーザー管理の button.danger）も
-	// 同じ値に揃える（統一性レビュー F7）。例外はスレカード
-	// 行内だけ（§10.8、下の例外規則）。
-	b.WriteString(baseSel(".delete-button") + " { font: inherit; background: var(--danger-bg); color: var(--danger); border: 1px solid var(--line); border-radius: 0; padding: 10px 14px; font-weight: 700; }\n")
+	// 本文色・罫・基準 padding（段階 L）をベース規則側で定義する。
+	// 表の行内では段階修飾クラス (.btn-s) を併記して高さを揃える。
+	b.WriteString(baseSel("button.sub") + " { font: inherit; background: var(--input-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 0; padding: 10px 14px; font-weight: 700; cursor: pointer; line-height: 1.5; min-height: calc(1.5em + 22px); }\n")
+	// B'': 破壊的操作は危険 tint 地・危険文字・1px 罫・基準 padding（段階 L）。
+	// ゴミ箱・ユーザー管理・設定・スナップショット・API パスワード・
+	// 退会確認のすべてで .delete-button に一本化する。
+	b.WriteString(baseSel(".delete-button") + " { font: inherit; background: var(--danger-bg); color: var(--danger); border: 1px solid var(--line); border-radius: 0; padding: 10px 14px; font-weight: 700; cursor: pointer; line-height: 1.5; min-height: calc(1.5em + 22px); }\n")
 	b.WriteString(baseSel(".delete-button:hover") + " { background: var(--danger-bg); }\n")
-	// カード行内のボタンの例外（§10.8、決定 2026-12-20）：
+	// B''': ゴミ箱の「戻すで」ボタンは役割が異なるためクラスを分け、
+	// padding・罫・行間は B'' と同じ形に揃える。地色は --restore-bg を使う。
+	b.WriteString(baseSel("button.restore") + " { font: inherit; background: var(--restore-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 0; padding: 10px 14px; font-weight: 700; cursor: pointer; line-height: 1.5; min-height: calc(1.5em + 22px); }\n")
+	// ボタン形リンク: NG 書き出しの保存リンクなど、同一行のボタンと高さを揃えるためのリンク書式。
+	b.WriteString(baseSel("a.btn-link", "a.btn-link:link", "a.btn-link:visited") + " { display: inline-flex; align-items: center; font: inherit; background: var(--input-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 0; padding: 10px 14px; font-weight: 700; text-decoration: none; cursor: pointer; white-space: nowrap; line-height: 1.5; min-height: calc(1.5em + 22px); }\n")
+	b.WriteString(baseSel("a.btn-link:hover") + " { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }\n")
+	// カード行内のボタンの例外（決定 2026-12-20）:
 	// スレカードの行では「消すで」（B''）と「保存するで」（B）も、
-	// 行の他の操作（フォルダ移動フォームのボタン：6px 10px）と
-	// 高さを揃えるため、padding だけ 6px 10px にする。色・役割の
-	// 基準は変えない。カード以外の B／B'' は基準どおり。
-	// ページ CSS（threadcards.go）の同名規則は詳細度でこの
-	// 役割規則に負けるため、例外も役割規則側に置く（値は
-	// threadcards.go 側の宣言と一致させてある）。
-	b.WriteString(baseSel(".thread-card .delete-button", ".thread-card .save-button") + " { padding: 6px 10px; }\n")
+	// 行の他の操作（フォルダ移動フォームのボタン: 6px 10px）と
+	// 高さを揃えるため、padding だけ 6px 10px（段階 S）にする。
+	b.WriteString(baseSel(".thread-card .delete-button", ".thread-card .save-button") + " { padding: 6px 10px; line-height: 1.5; min-height: calc(1.5em + 14px); }\n")
+	// 段階修飾クラス（案 A）: 役割規則（B / B' / B'' / B''' / .btn-link）より
+	// 後ろに baseSel 経由で定義し、詳細度負けを防ぐ。
+	// M: 入力行・ヒーロー行（縦 8px）、S: 一覧行・表の行・カード行（縦 6px）。
+	b.WriteString(baseSel(".btn-m", "button.btn-m", "a.btn-m", "a.btn-m:link", "a.btn-m:visited", "input.btn-m", "select.btn-m") + " { padding-top: 8px; padding-bottom: 8px; line-height: 1.5; min-height: calc(1.5em + 18px); }\n")
+	b.WriteString(baseSel("a.btn-m") + " { display: inline-flex; align-items: center; }\n")
+	b.WriteString(baseSel(".btn-s", "button.btn-s", "a.btn-s", "a.btn-s:link", "a.btn-s:visited", "input.btn-s", "select.btn-s") + " { padding-top: 6px; padding-bottom: 6px; line-height: 1.5; min-height: calc(1.5em + 14px); }\n")
+	b.WriteString(baseSel("a.btn-s") + " { display: inline-flex; align-items: center; }\n")
 	b.WriteString(baseSel(".edit-toggle") + " { background: var(--input-bg); color: var(--ink); border-radius: 0; font-weight: 700; }\n")
 	b.WriteString(baseSel(".edit-toggle.active") + " { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }\n")
 	// a.edit-toggle は削除した (§2.4.1・§2.6.1)：「ゴミ箱やん」は
@@ -362,6 +360,11 @@ func baseThemeRules() string {
 	b.WriteString(baseSel(".pager a", ".kind-switch a") + " { border-radius: 0; }\n")
 	b.WriteString(baseSel(".kind-switch a.active") + " { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }\n")
 	b.WriteString(baseSel(".new-chip") + " { background: var(--accent); color: var(--on-accent); border-radius: 0; }\n")
+	b.WriteString(baseSel(".reply-badge") + " { display: inline-block; background: var(--accent); color: var(--on-accent); padding: 1px 8px; font-size: 0.8rem; font-weight: 700; white-space: nowrap; border-radius: 0; }\n")
+	b.WriteString(baseSel(".mine-chip") + " { display: inline-block; padding: 0 6px; font-size: 0.72rem; font-weight: 700; vertical-align: 1px; background: var(--panel-light); color: var(--ink); border: 1px solid var(--line); border-radius: 0; }\n")
+	b.WriteString(baseSel(".reply-chip") + " { display: inline-block; padding: 0 6px; font-size: 0.72rem; font-weight: 700; vertical-align: 1px; background: var(--panel-light); color: var(--ink); border: 1px solid var(--accent); border-radius: 0; }\n")
+	b.WriteString(baseSel("article.post.mine:not(.context)") + " { border-left: 4px solid var(--muted); }\n")
+	b.WriteString(baseSel("article.post.reply-to-me:not(.context)") + " { border-left: 4px solid var(--accent); }\n")
 	b.WriteString(baseSel("article.post.new") + " { border-radius: 0; }\n")
 	b.WriteString(baseSel(".reply-popup a", ".reply-popup .ng-btn") + " { border-radius: 0; }\n")
 	b.WriteString(baseSel(".anchor-popup-bar a") + " { border-radius: 0; }\n")
@@ -381,7 +384,7 @@ func baseThemeRules() string {
 // 差し込まれるが、ページ側が持っていない変数だけのため
 // 競合はしない)。
 var themeStyleHTML = "<style>\n" +
-	":root { --ink: #1f1b16; --muted: #5d534a; --line: #d8c8b6; --accent: #0f766e; --accent-strong: #115e59; --danger: #b42318; --danger-bg: #fef3f2; --paper: #fffdf8; --input-bg: #fff; --bar-bg: #fffbf5; --bar-active: rgba(15, 118, 110, 0.10); --bar-pressed: rgba(15, 118, 110, 0.16); --page-bg: radial-gradient(circle at top left, rgba(15, 118, 110, 0.18), transparent 26%), radial-gradient(circle at bottom right, rgba(180, 35, 24, 0.14), transparent 22%), linear-gradient(160deg, #fbf6ee 0%, #f3e6d6 52%, #efe3d7 100%); --page: #f6efe3; --panel: #fffbf5; --panel-light: #f3e6d6; --on-accent: #ffffff; --visited: #6b6258; --card-bg: #e8dcc9; --card-unread-bg: #ffffff; --h1-size: clamp(1.5rem, 4vw, 2rem); --font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Hiragino Sans\", \"Hiragino Kaku Gothic ProN\", \"Yu Gothic UI\", \"Yu Gothic\", \"Noto Sans JP\", \"Noto Sans CJK JP\", Roboto, sans-serif; }\n" +
+	":root { --ink: #1f1b16; --muted: #5d534a; --line: #d8c8b6; --accent: #0f766e; --accent-strong: #115e59; --danger: #b42318; --danger-bg: #fef3f2; --restore-bg: rgba(15, 118, 110, 0.12); --paper: #fffdf8; --input-bg: #fff; --bar-bg: #fffbf5; --bar-active: rgba(15, 118, 110, 0.10); --bar-pressed: rgba(15, 118, 110, 0.16); --page-bg: radial-gradient(circle at top left, rgba(15, 118, 110, 0.18), transparent 26%), radial-gradient(circle at bottom right, rgba(180, 35, 24, 0.14), transparent 22%), linear-gradient(160deg, #fbf6ee 0%, #f3e6d6 52%, #efe3d7 100%); --page: #f6efe3; --panel: #fffbf5; --panel-light: #f3e6d6; --on-accent: #ffffff; --visited: #6b6258; --card-bg: #e8dcc9; --card-unread-bg: #ffffff; --h1-size: clamp(1.5rem, 4vw, 2rem); --font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Hiragino Sans\", \"Hiragino Kaku Gothic ProN\", \"Yu Gothic UI\", \"Yu Gothic\", \"Noto Sans JP\", \"Noto Sans CJK JP\", Roboto, sans-serif; }\n" +
 	darkThemeRules(`html[data-theme="dark"]`) +
 	haiThemeRules(`html[data-theme="hai"]`) +
 	baseThemeRules() +

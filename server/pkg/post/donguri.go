@@ -185,6 +185,10 @@ func (d *Donguri) ua() string {
 // 落ちる。認証情報が無ければ、運営者が環境変数を
 // 貼り直して再起動するまで、警備員○投稿へ劣化する。
 func (d *Donguri) session(ctx context.Context) (acorn string, ok bool) {
+	return d.sessionWithLog(ctx, "post donguri: ログインに失敗したわ。警備員●セッションなしで投稿するで")
+}
+
+func (d *Donguri) sessionWithLog(ctx context.Context, failLog string) (acorn string, ok bool) {
 	if !d.Enabled() {
 		return "", false
 	}
@@ -196,7 +200,7 @@ func (d *Donguri) session(ctx context.Context) (acorn string, ok bool) {
 			return "", false, true
 		}
 		return "", false, false
-	}, d.login, errDonguriBudgetOrCanceled, "post donguri: ログインに失敗したわ。警備員●セッションなしで投稿するで")
+	}, d.login, errDonguriBudgetOrCanceled, failLog)
 }
 
 func (d *Donguri) invalidate(rejected string) {
